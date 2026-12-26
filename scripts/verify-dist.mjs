@@ -11,10 +11,11 @@ import path from 'node:path';
 import vm from 'node:vm';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { BCO_ARTIFACT_URL, BCO_MATCH_PATTERNS } from '../src/shared/constants.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DIST_PATH = path.join(ROOT, 'dist', 'bco.user.js');
-const EXPECTED_URL = 'https://raw.githubusercontent.com/AliciaxxBC/BCO-Bondage-Club-Optimised-/main/dist/bco.user.js';
+const EXPECTED_URL = BCO_ARTIFACT_URL;
 const ALLOWED_HOSTS = [
   'bondageprojects.com',
   'bondageprojects.elementfx.com',
@@ -57,6 +58,17 @@ function parseMetadata(code) {
     fields.get(key).push(value);
   }
   return { match, fields };
+}
+
+function hostnameOf(pattern) {
+  const match = /^https:\/\/([^/]+)\//.exec(pattern);
+  if (!match) return '';
+  const host = match[1].toLowerCase();
+  return host.includes('*') ? '' : host;
+}
+
+function hostIsAllowed(host) {
+  return ALLOWED_HOSTS.some((allowed) => host === allowed || host === `www.${allowed}`);
 }
 
 function isOverlyBroadMatch(pattern) {
@@ -109,8 +121,8 @@ async function run() {
       const broad = matches.filter(isOverlyBroadMatch);
       check('no overly broad @match patterns', broad.length === 0, broad.join(', '));
       const valid = matches.filter((pattern) => {
-        if (!/^https:\/\//.test(pattern)) return false;
-        return ALLOWED_HOSTS.some((host) => pattern.includes(host));
+        const host = hostnameOf(pattern);
+        return host.length > 0 && hostIsAllowed(host);
       });
       check(
         'every @match targets a Bondage Club host over https',
@@ -118,9 +130,23 @@ async function run() {
         matches.filter((pattern) => !valid.includes(pattern)).join(', '),
       );
       const missingFamilies = REQUIRED_HOST_FAMILIES.filter(
-        (host) => !matches.some((pattern) => pattern.includes(host)),
+        (family) =>
+          !matches.some((pattern) => {
+            const host = hostnameOf(pattern);
+            return host === family || host === `www.${family}`;
+          }),
       );
       check('@match covers every official game server family', missingFamilies.length === 0, missingFamilies.join(', '));
+      const canonical = [...BCO_MATCH_PATTERNS];
+      const canonicalMatch =
+        matches.length === canonical.length && matches.every((pattern, index) => pattern === canonical[index]);
+      check(
+        '@match list matches the canonical BCO match patterns',
+        canonicalMatch,
+        canonicalMatch
+          ? `${canonical.length} canonical patterns from src/shared/constants.js`
+          : `header has ${matches.length} pattern(s); see src/shared/constants.js`,
+      );
     }
 
     check('@run-at is document-end', one('run-at') === 'document-end', one('run-at') || 'missing');

@@ -98,7 +98,11 @@ describe('startBco', () => {
     expect(dispose).toHaveBeenCalledTimes(1);
     expect(api.unload).toHaveBeenCalledTimes(1);
     expect(window.__BCO_LOADED__).toBe(false);
-    expect(controller.status).toBe('active');
+    expect(controller.status).toBe('disposed');
+    expect(window.BCO.status).toBe('disposed');
+    const disposedDiagnostics = window.BCO.getDiagnostics();
+    expect(disposedDiagnostics.status).toBe('disposed');
+    expect(disposedDiagnostics.modules).toEqual([{ id: 'mod-a', status: 'disposed', stats: null }]);
   });
 
   it('keeps other modules active when one module fails to initialise', async () => {

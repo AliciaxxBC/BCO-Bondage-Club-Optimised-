@@ -11,6 +11,27 @@ export const BCO_REPOSITORY = 'https://github.com/AliciaxxBC/BCO-Bondage-Club-Op
 export const BCO_RAW_BASE = 'https://raw.githubusercontent.com/AliciaxxBC/BCO-Bondage-Club-Optimised-/main';
 export const BCO_ARTIFACT_URL = `${BCO_RAW_BASE}/dist/bco.user.js`;
 
+/** Userscript description written into the metadata block by scripts/build.mjs. */
+export const BCO_DESCRIPTION =
+  'Makes Bondage Club faster and more stable in long sessions. Same game, same look, same features.';
+
+/**
+ * Canonical @match patterns for the official Bondage Club game pages (HTTPS
+ * only). The launcher page is not matched. scripts/build.mjs writes these into
+ * the userscript header; scripts/verify-dist.mjs checks the artifact against
+ * this list and separately validates hosts against its own allow-list.
+ */
+export const BCO_MATCH_PATTERNS = Object.freeze([
+  'https://bondageprojects.elementfx.com/R*/BondageClub/*',
+  'https://www.bondageprojects.elementfx.com/R*/BondageClub/*',
+  'https://bondageeurope.com/R*/BondageClub/*',
+  'https://www.bondageeurope.com/R*/BondageClub/*',
+  'https://bondage-europe.com/R*/BondageClub/*',
+  'https://www.bondage-europe.com/R*/BondageClub/*',
+  'https://bondage-asia.com/club/R*/*',
+  'https://www.bondage-asia.com/club/R*/*',
+]);
+
 /**
  * Hard bounds used by optimisation modules. Keep every long-lived cache bounded.
  */

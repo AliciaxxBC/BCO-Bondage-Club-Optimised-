@@ -5,6 +5,9 @@
   "private": true,
   "type": "module",
   "license": "MIT",
+  "engines": {
+    "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
+  },
   "repository": {
     "type": "git",
     "url": "https://github.com/AliciaxxBC/BCO-Bondage-Club-Optimised-.git"

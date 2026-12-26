@@ -15,7 +15,9 @@ import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import {
   BCO_ARTIFACT_URL,
+  BCO_DESCRIPTION,
   BCO_FULL_NAME,
+  BCO_MATCH_PATTERNS,
   BCO_REPOSITORY,
   BCO_VERSION,
 } from '../src/shared/constants.js';
@@ -33,35 +35,16 @@ if (pkg.version !== BCO_VERSION) {
   process.exit(1);
 }
 
-/**
- * @match patterns for every official Bondage Club game server family.
- * These cover the game page only (versioned /R<n>/BondageClub/ paths, and the
- * Asia server's /club/R<n>/ path). The launcher page is not matched.
- */
-const MATCH_PATTERNS = [
-  'https://bondageprojects.elementfx.com/R*/BondageClub/*',
-  'https://www.bondageprojects.elementfx.com/R*/BondageClub/*',
-  'https://bondageeurope.com/R*/BondageClub/*',
-  'https://www.bondageeurope.com/R*/BondageClub/*',
-  'https://bondage-europe.com/R*/BondageClub/*',
-  'https://www.bondage-europe.com/R*/BondageClub/*',
-  'https://bondage-asia.com/club/R*/*',
-  'https://www.bondage-asia.com/club/R*/*',
-];
-
-const DESCRIPTION =
-  'Makes Bondage Club faster and more stable in long sessions. Same game, same look, same features.';
-
 const metadata = [
   '// ==UserScript==',
   `// @name         BCO - ${BCO_FULL_NAME}`,
   `// @namespace    ${BCO_REPOSITORY}`,
   `// @version      ${BCO_VERSION}`,
-  `// @description  ${DESCRIPTION}`,
+  `// @description  ${BCO_DESCRIPTION}`,
   '// @author       AliciaxxBC',
   `// @homepageURL  ${BCO_REPOSITORY}`,
   `// @supportURL   ${BCO_REPOSITORY}/issues`,
-  ...MATCH_PATTERNS.map((pattern) => `// @match        ${pattern}`),
+  ...BCO_MATCH_PATTERNS.map((pattern) => `// @match        ${pattern}`),
   '// @run-at       document-end',
   '// @grant        none',
   `// @downloadURL  ${BCO_ARTIFACT_URL}`,

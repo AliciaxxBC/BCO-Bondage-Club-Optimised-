@@ -32,6 +32,16 @@
   var BCO_REPOSITORY = "https://github.com/AliciaxxBC/BCO-Bondage-Club-Optimised-";
   var BCO_RAW_BASE = "https://raw.githubusercontent.com/AliciaxxBC/BCO-Bondage-Club-Optimised-/main";
   var BCO_ARTIFACT_URL = `${BCO_RAW_BASE}/dist/bco.user.js`;
+  var BCO_MATCH_PATTERNS = Object.freeze([
+    "https://bondageprojects.elementfx.com/R*/BondageClub/*",
+    "https://www.bondageprojects.elementfx.com/R*/BondageClub/*",
+    "https://bondageeurope.com/R*/BondageClub/*",
+    "https://www.bondageeurope.com/R*/BondageClub/*",
+    "https://bondage-europe.com/R*/BondageClub/*",
+    "https://www.bondage-europe.com/R*/BondageClub/*",
+    "https://bondage-asia.com/club/R*/*",
+    "https://www.bondage-asia.com/club/R*/*"
+  ]);
   var BCO_LIMITS = Object.freeze({
     /** Maximum number of dialogue/system messages kept as rendered DOM entries. */
     CHAT_ACTIVE_MESSAGES: 50,
@@ -516,7 +526,10 @@
         if (!win) return;
         win.BCO = Object.freeze({
           version: BCO_VERSION,
-          status,
+          // Live status of the controller (for example 'disposed' after dispose()).
+          get status() {
+            return typeof controller.getStatus === "function" ? controller.getStatus() : status;
+          },
           dispose: () => controller.dispose(),
           getDiagnostics: () => controller.getDiagnostics()
         });
@@ -526,6 +539,9 @@
     };
     const standaloneController = (status) => ({
       status,
+      getStatus() {
+        return status;
+      },
       dispose() {
       },
       getDiagnostics() {
@@ -590,7 +606,12 @@
       win.__BCO_LOADED__ = true;
       let disposed = false;
       const activeController = {
-        status: "active",
+        get status() {
+          return disposed ? "disposed" : "active";
+        },
+        getStatus() {
+          return disposed ? "disposed" : "active";
+        },
         dispose() {
           if (disposed) return;
           disposed = true;
@@ -612,7 +633,7 @@
         getDiagnostics() {
           return {
             version: BCO_VERSION,
-            status: "active",
+            status: disposed ? "disposed" : "active",
             modules: registry.list(),
             diagnostics: diagnostics.snapshot()
           };

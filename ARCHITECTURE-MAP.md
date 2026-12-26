@@ -165,7 +165,7 @@ All hooks are registered only after an existence check, only through `api.hookFu
 7. **Observation-only networking.** No argument changes, no queue changes, no retries, no extra traffic, no rate-limit bypass.
 8. **Event-driven only.** No permanent timers, polling or rAF loops. The only timer is `waitForGame`'s bounded retry, cleaned up when it settles; the only rAF is the one-shot pending input resize.
 9. **Failure isolation.** A BCO callback error disables that hook and is reported once; base-game errors propagate unchanged; a failing module is disabled without affecting others.
-10. **Deterministic distribution.** `dist/bco.user.js` is generated from source by `scripts/build.mjs`, version-locked to `package.json`, and verified by `scripts/verify-dist.mjs` locally and with `--remote`.
+10. **Deterministic distribution.** `dist/bco.user.js` is generated from source by `scripts/build.mjs`, version-locked to `package.json`, and verified by `scripts/verify-dist.mjs` locally and with `--remote`. `BCO_VERSION`, `BCO_ARTIFACT_URL`, `BCO_DESCRIPTION` and `BCO_MATCH_PATTERNS` in `src/shared/constants.js` are the single source used by the build and verification scripts; the verifier still checks host policy against its own allow-list.
 
 ## Verification and release flow
 

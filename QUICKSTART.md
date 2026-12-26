@@ -27,7 +27,7 @@ Open Bondage Club. BCO starts automatically. Details and limitations are in [REA
 
 ## Build
 
-Requirements: Node.js 20 or newer (developed on Node 26) and npm.
+Requirements: Node.js 22.22 or newer (supported ranges: 22.22+, 24.15+, or 26+; developed and tested on Node 26.15.1) and npm.
 
 ```bash
 npm install
@@ -41,8 +41,8 @@ To release a new version, change the version in both `package.json` and `src/sha
 ## Essential tests and checks
 
 ```bash
-npm test                     # build, then all Vitest unit and integration tests (15 files, 148 tests at v1.0.0)
-npm run verify               # 18 checks on dist/bco.user.js metadata and syntax
+npm test                     # build, then all Vitest unit and integration tests
+npm run verify               # metadata, match, size and syntax checks on dist/bco.user.js
 npm run verify -- --remote   # same checks against the raw file on GitHub main
 npm run check                # build + all tests + local verify
 npm run benchmark            # JSDOM simulation benchmark -> benchmarks/results.md

@@ -37,7 +37,7 @@ src/optimisations/memory/        memory area: history-cap, room-cleanup, resourc
 src/optimisations/rendering/     rendering area: input-resize, index
 src/optimisations/networking/    networking area: send-monitor, connection-monitor, server-state, index
 scripts/build.mjs                lead: production build -> dist/bco.user.js
-scripts/verify-dist.mjs          verification: 18 metadata/size/syntax checks, optional --remote
+scripts/verify-dist.mjs          verification: metadata/size/match/syntax checks, optional --remote
 scripts/benchmark.mjs            verification: JSDOM chat benchmark
 scripts/benchmark-browser.mjs    lead: headless Chrome/Edge layout benchmark
 tests/helpers/bc-chat-sim.js     verification: R135-like JSDOM simulation of the chat pipeline
@@ -62,7 +62,7 @@ Ownership rule: one owner per file area. Do not edit another area's module files
    - registers the mod once through `registerBcoMod` (`name: 'BCO'`, `fullName: 'Bondage Club Optimised'`, `version: BCO_VERSION`, `repository`). It checks `sdk.getModsInfo()` for an existing `BCO` first and never passes `allowReplace`;
    - creates diagnostics, the hook manager and the registry, registers modules in order `chat-retention`, `memory`, `rendering`, `networking`, and calls `registry.initAll()`;
    - sets `window.__BCO_LOADED__ = true`, exposes a frozen `window.BCO`, and writes one info line: `[BCO] v1.0.0 active: 4/4 modules.`
-4. `window.BCO` is `{ version, status, dispose(), getDiagnostics() }`. `status` is `'active'`, `'skipped'` (no Mod SDK) or `'failed'`. `getDiagnostics()` returns `{ version, status, modules: [{ id, status, stats }], diagnostics: { counters, state, events } }` as a detached copy. `dispose()` disposes modules (reverse order), removes their hooks, calls `api.unload()` and clears `__BCO_LOADED__`; the page must be reloaded to load BCO again.
+4. `window.BCO` is `{ version, status, dispose(), getDiagnostics() }`. `status` is a live getter: `'active'`, `'skipped'` (no Mod SDK), `'failed'`, or `'disposed'` after `dispose()`. `getDiagnostics()` returns `{ version, status, modules: [{ id, status, stats }], diagnostics: { counters, state, events } }` as a detached copy. `dispose()` disposes modules (reverse order), removes their hooks, calls `api.unload()` and clears `__BCO_LOADED__`; the public handle then reports `'disposed'`, and the page must be reloaded to load BCO again.
 5. `startBco` never rejects and never alerts. A failed module is marked `failed`, its hooks are removed and the other modules keep running.
 
 ## 5. Mod SDK integration rules
@@ -103,7 +103,8 @@ Invariants and limits:
 
 - Bounded chat display is the only retention system. Do not add a second chat-history store, a duplicate message cache or a background history index.
 - Do not inspect or prune messages older than the active window from any shared game array. `ChatRoomChatLog` (6 recent entries) and `ChatRoomLastMessage` (input recall, capped to 200) are separate structures that BCO does not remove messages from except the documented history cap.
-- Known limitation: the reply indicator button in the game UI queries `#TextAreaChatLog [msgid=...]` directly, so clicking it for an archived message does nothing (the preview text and sending the reply still work). Browser find and DOM-reading addons see only the 50 rendered messages. Messages older than 300 retired entries return no reply lookup, and the game shows its normal "message not found" behaviour.
+- Known limitation: the reply indicator button in the game UI queries `#TextAreaChatLog [msgid=...]` directly, so clicking it for an archived message does nothing. Reply previews and `ChatRoomMessageSetReply` still resolve archived messages through `ChatRoomMessageGetById`, so a reply can be set and sent. Browser find and DOM-reading addons see only the 50 rendered messages. Messages older than 300 retired entries return no reply lookup, and the game shows its normal "message not found" behaviour.
+- Known limitation: when a room separator is collapsed, the game hides new non-player messages (`hidden` attribute) and keeps counting them in the separator header (`button.dataset.messages`). Those hidden `.ChatMessage` nodes count toward BCO's 50-message window and retire like any other message. After more than 50 messages in a collapsed room, uncollapsing shows the newest 50 while the header still shows the game's total. BCO does not edit the game's counter.
 
 ## 8. CRABS compatibility requirements
 
@@ -174,11 +175,12 @@ Rules:
 - `scripts/verify-dist.mjs` enforces metadata, 150 KB size limit, classic-script parsing and no `eval(`; `--remote` runs the same checks against the raw GitHub artifact.
 - Essential commands: `npm test` (build + all tests), `npm run verify`, `npm run check`, `npm run benchmark`, `npm run benchmark:browser`. `npm run verify -- --remote` requires network and a pushed artifact.
 - When behaviour changes, add or adjust tests for that behaviour and keep existing assertions meaningful. Never weaken assertions or hide errors to make a test pass.
-- Evidence honesty: unit and integration tests are simulated evidence (JSDOM, no layout/paint/network). The browser benchmark is a real layout engine but a proxy harness, not the game. No live Bondage Club, real CRABS or real BCX browser test has been run yet; say so in reports.
+- Evidence honesty: unit and integration tests are simulated evidence (JSDOM, no layout/paint/network). The browser benchmark is a real layout engine but a proxy harness, not the game. A live R135 page startup smoke test was run in headless Chrome without logging in: the built userscript registered BCO, activated 4/4 modules, installed 11 hooks through the game's Mod SDK, and logged only the one `[BCO]` info line with no SDK warnings. Live gameplay with an account (chat messages, room changes, replies), real CRABS and real BCX were **not** exercised; say so in reports.
 
 ## 15. Build and release
 
 - `npm run build` (`scripts/build.mjs`): fails if `package.json` version differs from `BCO_VERSION`; bundles `src/entry/userscript.js` with esbuild (IIFE, browser, ES2020, no minify, no external dependencies) and prepends the Violentmonkey metadata block; writes `dist/bco.user.js` (deterministic, LF, UTF-8).
+- `BCO_ARTIFACT_URL`, `BCO_DESCRIPTION` and `BCO_MATCH_PATTERNS` in `src/shared/constants.js` are the single source for the userscript URL, description and @match list. `scripts/build.mjs` writes them into the header; `scripts/verify-dist.mjs` imports them and independently validates every pattern's host against its own allow-list and required server families.
 - Metadata requirements checked by `verify-dist.mjs`: `@name` mentions BCO, `@namespace`, `@version` = package version, `@description`, eight `@match` patterns over HTTPS for the official game hosts, `@run-at document-end`, exactly one `@grant none`, `@downloadURL` and `@updateURL` equal to `https://raw.githubusercontent.com/AliciaxxBC/BCO-Bondage-Club-Optimised-/main/dist/bco.user.js`, no `@require`, body under 150 KB, no `eval(`.
 - Do not widen `@match` patterns, add grants, add `@require`, or change the artifact URL. If game hosts change, update the patterns and `scripts/verify-dist.mjs` together.
 - Version bump: change `package.json` version and `BCO_VERSION` in `src/shared/constants.js` together; rebuild `dist/bco.user.js`; run `npm run check`; commit source and artifact; push to `main` (no force-push); run `npm run verify -- --remote` and confirm the raw URL serves the same bytes as the local artifact.

@@ -141,11 +141,20 @@ const ctx = {
 - Room separators are direct children of `#TextAreaChatLog`:
   `.ChatMessage.chat-room-sep`. They are not dialogue messages. `ChatRoomSep.ActiveElem`
   points to the active separator (`window.ChatRoomSep`).
+- Collapsed separators: `ChatRoomSep.Collapse(roomSep)` sets `hidden` on every following
+  sibling up to the next separator. While the active separator is collapsed,
+  `ChatRoomAppendChat` hides new non-player messages (`hidden` attribute) and increments
+  `button.dataset.messages` on `.chat-room-sep-header`; a player message uncollapses it.
+  Hidden messages remain `.ChatMessage` children of `#TextAreaChatLog`.
 - Message IDs: `msgid` attribute on a `.chat-room-message-content` element inside the message div.
 - Reply lookup is DOM-based: `ChatRoomMessageGetById(id)` runs
   `chatLog.querySelector('[msgid="..."]')?.parentElement ?? null`.
   `ChatRoomMessageGetReplyName`, `ChatRoomMessageGetReplyContent`, `ChatRoomMessageGetType`,
   `ChatRoomMessageSetReply`, and `ChatRoomMessageDisplay` all use `GetById`.
+- The `#chat-room-reply-indicator-text` click handler queries
+  `#TextAreaChatLog [msgid="..."]` directly instead of `ChatRoomMessageGetById`; if the
+  target is not rendered it returns without scrolling. `ChatRoomMessageSetReply` uses
+  `ChatRoomMessageGetById`, so an archived target can still be set as a reply.
 - `ChatRoomScrollToReplyID(msg)` calls `msg.scrollIntoView(...)` and then subtracts the
   separator height from the chat log scroll position.
 - `ChatRoomClearAllElements()` removes `#chat-room-wrapper` only when

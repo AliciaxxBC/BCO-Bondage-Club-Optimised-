@@ -170,6 +170,11 @@ describe('BCO built userscript - chat retention and history compatibility', () =
     expect(ids[0]).toBe('m-451');
     expect(ids[49]).toBe('m-500');
     expect(chatLog.lastElementChild).toBe(replyDiv);
+
+    // Setting a reply to an archived message resolves through the archive.
+    win.ChatRoomMessageSetReply('m-300');
+    expect(win.document.getElementById('InputChat').getAttribute('reply-id')).toBe('m-300');
+    expect(win.document.querySelector('#chat-room-reply-indicator-text .button-label').textContent).toContain('Alice');
   });
 
   it('keeps room separators and never retires the active separator', async () => {
@@ -566,6 +571,32 @@ describe('BCO built userscript - graceful failure and duplicate protection', () 
     }
     expect(sim.countRenderedMessages()).toBe(50);
     expect(sim.renderedMessageIds()[49]).toBe('d-59');
+  });
+
+  it('reports disposed status and removes hooks after BCO.dispose()', async () => {
+    const sim = track(await bootSim());
+    const { window: win } = sim;
+    const renderedBefore = sim.countRenderedMessages();
+
+    expect(win.BCO.status).toBe('active');
+    win.BCO.dispose();
+
+    expect(win.BCO.status).toBe('disposed');
+    expect(win.__BCO_LOADED__).toBe(false);
+    const diag = win.BCO.getDiagnostics();
+    expect(diag.status).toBe('disposed');
+    expect(diag.modules.map((m) => m.status)).toEqual(['disposed', 'disposed', 'disposed', 'disposed']);
+    for (const info of win.bcModSdk.getPatchingInfo().values()) {
+      expect(info.hookedByMods).not.toContain('BCO');
+    }
+
+    // After disposal the game behaves as without BCO: chat grows unbounded again.
+    for (let i = 0; i < 70; i++) {
+      sim.sendMessage({ sender: BOB_MEMBER_NUMBER, text: `after dispose ${i}`, msgId: `ad-${i}` });
+    }
+    expect(sim.countRenderedMessages()).toBe(renderedBefore + 70);
+    expect(sim.capture.error.filter((line) => line.includes('[BCO]'))).toEqual([]);
+    expect(sim.capture.alerts).toEqual([]);
   });
 });
 

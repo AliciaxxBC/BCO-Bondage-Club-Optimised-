@@ -68,7 +68,10 @@ export async function startBco(options = {}) {
       if (!win) return;
       win.BCO = Object.freeze({
         version: BCO_VERSION,
-        status,
+        // Live status of the controller (for example 'disposed' after dispose()).
+        get status() {
+          return typeof controller.getStatus === 'function' ? controller.getStatus() : status;
+        },
         dispose: () => controller.dispose(),
         getDiagnostics: () => controller.getDiagnostics(),
       });
@@ -84,6 +87,9 @@ export async function startBco(options = {}) {
    */
   const standaloneController = (status) => ({
     status,
+    getStatus() {
+      return status;
+    },
     dispose() {},
     getDiagnostics() {
       return {
@@ -156,7 +162,12 @@ export async function startBco(options = {}) {
 
     let disposed = false;
     const activeController = {
-      status: 'active',
+      get status() {
+        return disposed ? 'disposed' : 'active';
+      },
+      getStatus() {
+        return disposed ? 'disposed' : 'active';
+      },
       dispose() {
         if (disposed) return;
         disposed = true;
@@ -179,7 +190,7 @@ export async function startBco(options = {}) {
       getDiagnostics() {
         return {
           version: BCO_VERSION,
-          status: 'active',
+          status: disposed ? 'disposed' : 'active',
           modules: registry.list(),
           diagnostics: diagnostics.snapshot(),
         };
