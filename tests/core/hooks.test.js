@@ -1,0 +1,210 @@
+import { describe, expect, it, vi } from 'vitest';
+import { createHookManager, isFunctionPath, resolvePath } from '../../src/core/hooks.js';
+
+function makeDiagnostics() {
+  return {
+    info: vi.fn(),
+    warn: vi.fn(),
+    error: vi.fn(),
+    event: vi.fn(),
+    counter: vi.fn(),
+    note: vi.fn(),
+  };
+}
+
+function makeApi({ throwOnHook = false } = {}) {
+  const registrations = [];
+  const removed = [];
+  const api = {
+    registrations,
+    removed,
+    hookFunction: vi.fn((target, priority, hook) => {
+      if (throwOnHook) throw new Error('SDK refused hook');
+      const record = { target, priority, hook, active: true };
+      registrations.push(record);
+      return vi.fn(() => {
+        record.active = false;
+        removed.push(target);
+      });
+    }),
+  };
+  return api;
+}
+
+describe('function path helpers', () => {
+  it('resolves plain and dotted paths', () => {
+    const win = { A: () => 1, Nested: { B: () => 2, Value: 3 } };
+    expect(isFunctionPath(win, 'A')).toBe(true);
+    expect(isFunctionPath(win, 'Nested.B')).toBe(true);
+    expect(isFunctionPath(win, 'Nested.Value')).toBe(false);
+    expect(isFunctionPath(win, 'Missing')).toBe(false);
+    expect(isFunctionPath(win, 'Nested.Missing.Deep')).toBe(false);
+    expect(isFunctionPath(null, 'A')).toBe(false);
+    expect(resolvePath(win, 'Nested.B').found).toBe(true);
+  });
+});
+
+describe('createHookManager', () => {
+  it('skips missing targets without calling the SDK and logs once', () => {
+    const win = {};
+    const api = makeApi();
+    const diagnostics = makeDiagnostics();
+    const manager = createHookManager({ win, api, diagnostics });
+
+    expect(manager.hook('ChatRoomAppendChat', 0, () => 1, 'm1')).toBe(false);
+    expect(manager.hook('ChatRoomAppendChat', 0, () => 1, 'm2')).toBe(false);
+    expect(manager.hook('Nope.NotThere', 0, () => 1)).toBe(false);
+
+    expect(api.hookFunction).not.toHaveBeenCalled();
+    expect(diagnostics.counter).toHaveBeenCalledWith('hooks.skipped');
+    expect(diagnostics.info).toHaveBeenCalledTimes(2);
+    expect(diagnostics.info.mock.calls[0][0]).toContain('ChatRoomAppendChat');
+    expect(manager.size()).toBe(0);
+  });
+
+  it('rejects invalid hook arguments', () => {
+    const api = makeApi();
+    const diagnostics = makeDiagnostics();
+    const manager = createHookManager({ win: { Fn() {} }, api, diagnostics });
+    expect(manager.hook('', 0, () => 1)).toBe(false);
+    expect(manager.hook('Fn', Number.NaN, () => 1)).toBe(false);
+    expect(manager.hook('Fn', 0, null)).toBe(false);
+    expect(diagnostics.counter).toHaveBeenCalledWith('hooks.invalid');
+    expect(api.hookFunction).not.toHaveBeenCalled();
+  });
+
+  it('registers through the SDK, preserves context/args/result, and passes next once', () => {
+    const win = { Game: { Append() {} } };
+    const api = makeApi();
+    const diagnostics = makeDiagnostics();
+    const manager = createHookManager({ win, api, diagnostics });
+    const context = { tag: 'ctx' };
+    const result = { appended: true };
+    const next = vi.fn(() => result);
+    const callback = vi.fn(function (args, nextFn) {
+      expect(this).toBe(context);
+      expect(args).toEqual(['x', 2]);
+      return nextFn(args);
+    });
+
+    expect(manager.hook('Game.Append', 7, callback, 'chat')).toBe(true);
+    expect(api.hookFunction).toHaveBeenCalledTimes(1);
+    const registration = api.registrations[0];
+    expect(registration.target).toBe('Game.Append');
+    expect(registration.priority).toBe(7);
+    expect(manager.size()).toBe(1);
+
+    const returned = registration.hook.call(context, ['x', 2], next);
+    expect(returned).toBe(result);
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(next).toHaveBeenCalledWith(['x', 2]);
+    expect(callback).toHaveBeenCalledTimes(1);
+    expect(diagnostics.error).not.toHaveBeenCalled();
+  });
+
+  it('allows a hook to filter by returning without calling next', () => {
+    const api = makeApi();
+    const manager = createHookManager({ win: { Filter: () => {} }, api, diagnostics: makeDiagnostics() });
+    manager.hook('Filter', 1, () => 'blocked', 'm1');
+    const wrapped = api.registrations[0].hook;
+    const next = vi.fn(() => 'base');
+    expect(wrapped.call(null, [], next)).toBe('blocked');
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it('disables a callback that throws before next, still runs the base function, and reports once', () => {
+    const api = makeApi();
+    const diagnostics = makeDiagnostics();
+    const manager = createHookManager({ win: { Chat: () => {} }, api, diagnostics });
+    const error = new Error('callback bug');
+    const callback = vi.fn(() => { throw error; });
+    manager.hook('Chat', 0, callback, 'mod-a');
+    const wrapped = api.registrations[0].hook;
+    const next = vi.fn(() => 'base-result');
+
+    expect(wrapped.call(null, [1], next)).toBe('base-result');
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(diagnostics.error).toHaveBeenCalledTimes(1);
+    expect(diagnostics.error).toHaveBeenCalledWith(expect.stringContaining("Hook 'Chat' failed"), error);
+    expect(diagnostics.counter).toHaveBeenCalledWith('hooks.errors');
+
+    // Second call: BCO callback is bypassed, base still runs, no extra error.
+    expect(wrapped.call(null, [2], next)).toBe('base-result');
+    expect(callback).toHaveBeenCalledTimes(1);
+    expect(next).toHaveBeenCalledTimes(2);
+    expect(diagnostics.error).toHaveBeenCalledTimes(1);
+  });
+
+  it('returns the base result when a callback throws after next was called', () => {
+    const api = makeApi();
+    const diagnostics = makeDiagnostics();
+    const manager = createHookManager({ win: { Chat: () => {} }, api, diagnostics });
+    const callback = vi.fn((args, next) => {
+      next(args);
+      throw new Error('post-processing bug');
+    });
+    manager.hook('Chat', 0, callback, 'mod-a');
+    const wrapped = api.registrations[0].hook;
+    const next = vi.fn(() => 'base-result');
+
+    expect(wrapped.call(null, [1], next)).toBe('base-result');
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(diagnostics.error).toHaveBeenCalledTimes(1);
+  });
+
+  it('rethrows base-game errors unchanged and keeps the hook enabled', () => {
+    const api = makeApi();
+    const diagnostics = makeDiagnostics();
+    const manager = createHookManager({ win: { Chat: () => {} }, api, diagnostics });
+    const callback = vi.fn((args, next) => next(args));
+    manager.hook('Chat', 0, callback, 'mod-a');
+    const wrapped = api.registrations[0].hook;
+    const baseError = new Error('base game exploded');
+    const next = vi.fn(() => { throw baseError; });
+
+    expect(() => wrapped.call(null, [1], next)).toThrow(baseError);
+    expect(diagnostics.error).not.toHaveBeenCalled();
+    expect(diagnostics.counter).not.toHaveBeenCalledWith('hooks.errors');
+
+    // The hook remains active for later calls.
+    const nextOk = vi.fn(() => 'ok');
+    expect(wrapped.call(null, [2], nextOk)).toBe('ok');
+    expect(callback).toHaveBeenCalledTimes(2);
+  });
+
+  it('catches SDK registration failures without throwing', () => {
+    const api = makeApi({ throwOnHook: true });
+    const diagnostics = makeDiagnostics();
+    const manager = createHookManager({ win: { Chat: () => {} }, api, diagnostics });
+    expect(manager.hook('Chat', 0, () => 1, 'm')).toBe(false);
+    expect(diagnostics.counter).toHaveBeenCalledWith('hooks.failed');
+    expect(diagnostics.warn).toHaveBeenCalledTimes(1);
+    expect(manager.size()).toBe(0);
+  });
+
+  it('removes hooks per module and all together, tolerating remover errors', () => {
+    const api = makeApi();
+    const diagnostics = makeDiagnostics();
+    const manager = createHookManager({ win: { A: () => {}, B: () => {}, C: () => {} }, api, diagnostics });
+    manager.hook('A', 0, () => {}, 'm1');
+    manager.hook('B', 0, () => {}, 'm2');
+    manager.hook('C', 0, () => {}, 'm1');
+    expect(manager.size()).toBe(3);
+
+    manager.removeModule('m1');
+    expect(manager.size()).toBe(1);
+    expect(api.removed).toEqual(['C', 'A']);
+
+    manager.removeModule('m2');
+    expect(manager.size()).toBe(0);
+
+    // Register a hook whose SDK remover throws, then confirm removeAll tolerates it.
+    const realHookFunction = api.hookFunction;
+    api.hookFunction = vi.fn(() => () => { throw new Error('remover failed'); });
+    manager.hook('B', 0, () => {}, 'm4');
+    api.hookFunction = realHookFunction;
+    expect(() => manager.removeAll()).not.toThrow();
+    expect(manager.size()).toBe(0);
+    expect(diagnostics.event).toHaveBeenCalledWith(expect.stringContaining('Hook removal failed'));
+  });
+});

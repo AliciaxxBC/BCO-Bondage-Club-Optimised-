@@ -1,0 +1,101 @@
+# BCO benchmark methodology
+
+This document explains what `scripts/benchmark.mjs` (JSDOM simulation) and
+`scripts/benchmark-browser.mjs` (real headless Chromium layout proxy) measure, how to
+reproduce them, and what the numbers do not prove.
+
+## What is measured
+
+The benchmark compares two variants inside the same JSDOM simulation of the Bondage Club
+R135 chat pipeline (`tests/helpers/bc-chat-sim.js`):
+
+- **Baseline (unbounded):** the simulated R135-style `ChatRoomMessageDisplay` ->
+  `ChatRoomAppendChat` pipeline with no BCO userscript. Every message stays in
+  `#TextAreaChatLog`.
+- **BCO:** the same simulation with the built `dist/bco.user.js` userscript evaluated in
+  the page, using the official Mod SDK v1.2.0 (`tests/vendor/bcmodsdk-1.2.0.js`).
+
+For each message count (default 50, 500, 1,000 and 5,000), with a fresh simulation per run
+and default 3 repetitions:
+
+| Metric | Definition |
+| --- | --- |
+| Median total (ms) | Median wall time of the append loop for `N` messages (after 20 warm-up messages), using `performance.now()`. |
+| Mean (ms/msg) | Median total divided by `N`. |
+| Rendered messages | Direct `.ChatMessage` children of `#TextAreaChatLog` that are not `.chat-room-sep`. |
+| Chat log DOM nodes | Number of element nodes inside `#TextAreaChatLog`, including the log element itself. |
+| Archive entries | BCO chat module `getStats().archiveSize` when exposed (`n/a` for baseline). |
+| Active lookup (µs) | Mean time of `ChatRoomMessageGetById` for an active message (`N-5`), 60 iterations after 5 warm-up calls. |
+| Old/archived lookup (µs) | Mean time of `ChatRoomMessageGetById` for message `N-80` (`n/a` for `N < 100`). With BCO this message is outside the rendered window and is served from the bounded archive; for baseline it is still in the DOM. |
+| Heap delta (MB) | Optional: only when Node runs with `--expose-gc`; forced GC before the append loop and after lookups, median across runs. |
+
+## Reproduction
+
+```bash
+npm run build
+node scripts/benchmark.mjs
+# optional heap readings:
+node --expose-gc scripts/benchmark.mjs
+```
+
+Results are printed and written to `benchmarks/results.md` with the exact date, Node.js
+version, jsdom version and configuration.
+
+## Real-browser layout benchmark
+
+JSDOM has no layout engine, so `scripts/benchmark-browser.mjs` repeats the DOM-size part of
+the comparison in a real headless Chromium browser (Chrome or Edge, found automatically or
+set with `BCO_BROWSER`):
+
+- The harness renders a Bondage-Club-like chat log: `.ChatMessage` rows with a 32px avatar,
+  bold `.ChatMessageName`, `.chat-room-message-content` text, timestamp, a fixed-height
+  scrolling container and wrapping text.
+- **Unbounded baseline:** every message stays in the log.
+- **Bounded (50):** before each append, the oldest `.ChatMessage` is removed when 50 are
+  already rendered (the same retire-before-append boundary as BCO). Archive bookkeeping is
+  not included; this isolates layout and DOM cost.
+- **Append+autoscroll:** each message is built and appended, then
+  `log.scrollTop = log.scrollHeight` forces synchronous layout and autoscroll, once per
+  message. The median total over 3 repetitions is reported.
+- **Resize relayout:** after the append loop, the chat container height is toggled between
+  320px and 318px and `scrollHeight` is read to force a full relayout, 20 times. This
+  approximates the cost of container resizes (for example the chat input growing) with a
+  large rendered log.
+- Final active message count and chat DOM node count are recorded.
+
+Results are written to `benchmarks/browser-results.md`. Reproduce with:
+
+```bash
+npm run benchmark:browser
+# optional:
+BCO_BROWSER="C:/path/to/chrome.exe" BCO_BROWSER_SIZES=500,1000,2000,5000 BCO_BROWSER_REPS=3 npm run benchmark:browser
+```
+
+Limits of the browser benchmark:
+
+- It is a layout proxy, not Bondage Club: it does not load the real game, its CSS, its Mod
+  SDK, CRABS, BCX or `dist/bco.user.js`.
+- It excludes BCO's retention script time (measured separately in JSDOM), paint/raster
+  time, GPU work, networking and multi-addon behaviour.
+- Absolute numbers depend on machine, browser version and power settings; compare the two
+  variants within the same run.
+
+## Limitations
+
+- **No layout engine in JSDOM.** JSDOM does not compute CSS layout, paint, scrolling, or
+  font metrics. Append and lookup timings in `benchmarks/results.md` exclude layout/paint
+  cost; that cost is measured separately by the real-browser benchmark above.
+- **Simulation, not the live game.** The simulated pipeline follows the R135 source
+  functions that BCO interacts with, but it is not Bondage Club and it does not include
+  network I/O, canvas drawing, or other add-ons.
+- **No live CRABS or BCX.** Add-on coexistence is covered separately by the simulated
+  compatibility tests in `tests/integration/bco.integration.test.js`; the real add-ons are
+  not executed here.
+- **Timing noise.** JSDOM and Node timings vary between runs and machines. Only medians of
+  repeated runs should be compared, and small differences should not be treated as
+  significant.
+- **Heap numbers are rough.** Without `--expose-gc` they are not reported. With it, JSDOM
+  and Node internal allocations are included and vary between runs.
+- **Archive limit.** The BCO archive is bounded (`BCO_LIMITS.CHAT_ARCHIVE_ENTRIES`), so
+  lookups for messages older than the archive intentionally return `null`; the benchmark
+  uses `N-80`, which stays inside the archive for the tested sizes.

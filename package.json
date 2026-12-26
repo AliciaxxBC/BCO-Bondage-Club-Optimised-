@@ -1,0 +1,26 @@
+{
+  "name": "bco-bondage-club-optimised",
+  "version": "1.0.0",
+  "description": "Bondage Club Optimised (BCO) - a modular performance and reliability userscript for Bondage Club.",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/AliciaxxBC/BCO-Bondage-Club-Optimised-.git"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node scripts/build.mjs && vitest run",
+    "test:unit": "vitest run",
+    "benchmark": "node scripts/benchmark.mjs",
+    "benchmark:browser": "node scripts/benchmark-browser.mjs",
+    "verify": "node scripts/verify-dist.mjs",
+    "check": "node scripts/build.mjs && vitest run && node scripts/verify-dist.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "jsdom": "^31.3.0",
+    "vitest": "^5.1.2"
+  }
+}
