@@ -1,202 +1,171 @@
-# BCO Architecture Map
+# BCO Architecture Map (v1.1.0)
 
-Architecture of BCO v1.0.0 as implemented in this repository. Update this file whenever modules, hooks, ownership, limits or data flow change.
+BCO is a single Violentmonkey userscript that registers one Mod SDK mod (`BCO`) and starts six small modules. This map shows how the pieces interlock, which module owns each hook, the event/data flows and the cleanup rules.
 
-## Mind map
-
-```mermaid
-mindmap
-  root((BCO))
-    Distribution
-      GitHub main
-        dist_bco_user_js["dist/bco.user.js"]
-          Userscript metadata
-          Bundled IIFE body
-        Raw install and update URL
-      Build
-        scripts_build["scripts/build.mjs"]
-        esbuild bundle
-        Version check package.json vs constants
-    Runtime entry
-      Violentmonkey document-end grant none
-      src_entry["src/entry/userscript.js"]
-      startBco
-    Core
-      bootstrap_js["bootstrap.js"]
-        Duplicate guard
-        Register once
-        Public BCO handle
-      sdk_js["sdk.js"]
-        getGameSdk
-        registerBcoMod
-      lifecycle_js["lifecycle.js"]
-        waitForGame
-      hooks_js["hooks.js"]
-        Existence guard
-        Error isolation
-        Removers
-      registry_js["registry.js"]
-        Module validation
-        init dispose getStats
-      diagnostics_js["diagnostics.js"]
-        Counters state events
-    Optimisations
-      chat_retention["chat-retention"]
-        retention_js
-        archive_js
-      memory
-        history_cap_js
-        room_cleanup_js
-        resource_report_js
-      rendering
-        input_resize_js
-      networking
-        send_monitor_js
-        connection_monitor_js
-        server_state_js
-    Shared
-      constants_js["src/shared/constants.js"]
-        Identity and URLs
-        BCO_LIMITS
-    Game and addons
-      Bondage Club R135
-        window.bcModSdk v1.2.0
-        ChatRoom functions and DOM
-      CRABS boundaries
-      BCX boundaries
-    Verification
-      Unit tests
-      Sim tests_helpers_bc_chat_sim_js
-      Integration tests built dist
-      verify_dist_mjs
-      JSDOM benchmark
-      Browser layout benchmark
-```
-
-## Startup lifecycle
+## High-level diagram
 
 ```mermaid
 flowchart TD
-  A["Violentmonkey injects dist/bco.user.js at document-end"] --> B["src/entry/userscript.js collects module arrays"]
-  B --> C["startBco({ modules })"]
-  C --> D{"window.__BCO_LOADED__ already true?"}
-  D -- yes --> D1["warn once and stop"]
-  D -- no --> E{"window.bcModSdk usable? apiVersion === 1 and registerMod"}
-  E -- no --> E1["warn, expose BCO with status skipped, stop"]
-  E -- yes --> F["waitForGame: chat functions ready or 15 s timeout"]
-  F --> G["registerBcoMod: name BCO, duplicate check, no allowReplace"]
-  G --> H["create diagnostics, hook manager, registry"]
-  H --> I["register modules in order: chat-retention, memory, rendering, networking"]
-  I --> J["initAll: each module registers guarded hooks via ctx.hook"]
-  J --> K["set __BCO_LOADED__, expose frozen window.BCO, one info line"]
-  K --> L["Idle unless game calls a hooked function or an input event is pending"]
-  L --> M["BCO.dispose(): module disposal, hooks removed, api.unload(), flag cleared"]
+  VM["Violentmonkey (@run-at document-end)"] --> Entry["src/entry/userscript.js"]
+  Entry --> Bootstrap["startBco (src/core/bootstrap.js)"]
+  Entry --> Mods["6 production modules"]
+
+  Bootstrap --> Lifecycle["waitForGame (src/core/lifecycle.js): DOMContentLoaded/load + bounded retry"]
+  Bootstrap --> Sdk["src/core/sdk.js: getGameSdk + registerBcoMod"]
+  Sdk --> GameSdk["window.bcModSdk v1.2.0 (official, in game)"]
+  Bootstrap --> Registry["src/core/registry.js"]
+  Bootstrap --> Diagn["src/core/diagnostics.js"]
+  Bootstrap --> Public["window.BCO (frozen)"]
+
+  Mods --> Registry
+  Registry --> HookMgr["src/core/hooks.js"]
+  HookMgr --> GameSdk
+  Registry --> Public
+  Diagn --> Public
+  Registry --> LifecycleDispose["dispose: onDispose callbacks, hooks, api.unload()"]
+
+  Chat["chat-retention"] --> Targets["Game targets: ChatRoomAppendChat, ChatRoomMessageGetById, ChatRoomScrollToReplyID, ChatRoomClearAllElements, document click capture"]
+  Mem["memory"] --> Targets2["ChatRoomSendChat, ChatRoomLeave"]
+  Rend["rendering"] --> Targets3["ChatRoomChatInputChangeHandler"]
+  RendText["rendering-text"] --> Targets4["fragmentText"]
+  Runtime["runtime"] --> Targets5["ServerSendQueueProcess"]
+  Net["networking"] --> Targets6["ServerSend, ChatRoomMessage, ServerConnect, ServerDisconnect, ServerReconnecting"]
+  HookMgr --> Chat
+  HookMgr --> Mem
+  HookMgr --> Rend
+  HookMgr --> RendText
+  HookMgr --> Runtime
+  HookMgr --> Net
 ```
 
-## Chat lifecycle and CRABS boundary
+## Startup and lifecycle
 
-```mermaid
-flowchart TD
-  In["Server or local chat message"] --> Msg["ChatRoomMessage handlers"]
-  Msg --> Disp["ChatRoomMessageDisplay builds the new message div"]
-  Disp --> Outer["Higher-priority hooks wrap BCO, e.g. CRABS ChatRoomAppendChat beep filter at 10000"]
-  Outer --> BCO["BCO ChatRoomAppendChat priority -10000: prune older messages, then next(args)"]
-  BCO --> Base["Base ChatRoomAppendChat: appends the new div, autoscrolls"]
-  Base --> Ret["Return new div unchanged up the chain"]
-  Ret --> Post["CRABS ChatRoomMessageDisplay post-processing: highlight, notifications, music"]
-  BCO -. "retires only older, already processed elements" .-> Archive["Bounded archive: FIFO 300 detached elements with msgid index"]
-  Archive -. "ChatRoomMessageGetById fallback" .-> Reply["Reply previews: name, content, type"]
-  Archive -. "ChatRoomScrollToReplyID" .-> Scroll["Archived detached target: scroll skipped safely"]
-```
+1. Violentmonkey evaluates `dist/bco.user.js` at `document-end`. The IIFE bundle calls `startBco({ modules: [...all six arrays...] })`.
+2. `startBco` guards duplicate loads with `win.__BCO_LOADED__`, resolves `window.bcModSdk` (must expose `registerMod` and `apiVersion === 1`) and registers mod metadata `{ name: 'BCO', fullName: 'Bondage Club Optimised', version: BCO_VERSION, repository }`. No other SDK copy is loaded. Never `allowReplace`.
+3. `waitForGame` waits for `ChatRoomAppendChat` and `ChatRoomMessageDisplay`: immediate check, then `DOMContentLoaded`/`load` listeners plus one bounded 250 ms startup retry timer (15 s timeout). All listeners/timers are removed on success, timeout or dispose. This is the only startup loop; there is no permanent polling.
+4. Core creates diagnostics, a hook manager and a registry, then registers/inits the production modules in order: `chat-retention`, `memory`, `rendering`, `rendering-text`, `runtime`, `networking`.
+5. During init, each module calls `ctx.hook(...)`; the hook manager verifies the target exists as a function before calling `api.hookFunction`. Missing targets increment `hooks.skipped` and write one info line; they never throw. A module's `init` failure is isolated (`modules.failed`, module status `failed`) and other modules continue.
+6. `registry.getPublicApi()` collects `publicApi` functions from active modules only (first name wins; duplicates skipped with an event). Bootstrap filters invalid names and reserved names (`version`, `status`, `dispose`, `getDiagnostics`) and exposes a frozen `window.BCO`.
+7. When active, bootstrap logs one line: `[BCO] v1.1.0 active: 6/6 modules.` and sets `__BCO_LOADED__ = true`.
+8. If the SDK is missing, bootstrap warns once, exposes `BCO.status === 'skipped'` and stops without throwing. A duplicate load warns once and returns `null`.
+9. `BCO.dispose()` runs module dispose callbacks and `onDispose` cleanups (listeners, timers, caches, pending references), removes all BCO hooks via the SDK, calls `api.unload()`, clears `__BCO_LOADED__` and marks status `disposed`.
 
-Key point: higher-priority Mod SDK hooks run earlier (outer). CRABS's new-message post-processing happens outside BCO on the returned element. BCO's prune is placed immediately around the base append and only removes older entries, which were already fully processed when they were new.
+## Core files
 
-## Hook targets
+| File | Responsibility |
+| --- | --- |
+| `src/entry/userscript.js` | Imports the six module arrays in production order and calls `startBco`. |
+| `src/core/sdk.js` | Validate/resolve the game SDK; register/unload the single `BCO` mod; duplicate check. |
+| `src/core/lifecycle.js` | Startup readiness wait and cleanup; `isGameReady`. |
+| `src/core/hooks.js` | Central hook registry: `HOOK_POLICIES` (owner/purpose/dependencies for production targets), wrapped hooks with error isolation, duplicate-target and wrong-module rejection (`hooks.conflicts`), per-module hook tracking/removal, lifecycle/failure metadata and `describe()` for `BCO.getDiagnostics().hooks`. |
+| `src/core/registry.js` | Module validation, init/dispose isolation, status/stats snapshots, active-module `publicApi` merge. |
+| `src/core/diagnostics.js` | Bounded counters/states (`DIAGNOSTIC_KEYS`), bounded event ring (`DIAGNOSTIC_EVENTS`), console helpers, snapshot copies. |
+| `src/core/bootstrap.js` | Orchestration, public handle, startup line, controller/dispose. |
+| `src/shared/constants.js` | Version, repository, all `BCO_LIMITS`, diagnostics budgets. |
 
-| Target | Priority | Module | Own code timing | Purpose | Missing target |
-| --- | --- | --- | --- | --- | --- |
-| `ChatRoomAppendChat` | -10000 | `chat-retention` | before `next` (base) | Retire excess messages and orphaned separators; archive them | Hook skipped; active chat grows unbounded |
-| `ChatRoomMessageGetById` | 0 | `chat-retention` | after base returns `null` | Archive fallback for reply helpers | Hook skipped; only active messages resolve |
-| `ChatRoomScrollToReplyID` | 0 | `chat-retention` | replaces base only for archived detached targets; otherwise calls `next` | Avoid scrolling a detached node | Hook skipped |
-| `ChatRoomClearAllElements` | 0 | `chat-retention` | after `next` | Clear archive if the chat log is removed | Hook skipped; archive still cleared on replacement/dispose |
-| `ChatRoomSendChat` | -100 | `memory` | after `next` | Trim `ChatRoomLastMessage` to 200 and clamp its index | Hook skipped; history grows |
-| `ChatRoomLeave` | -100 | `memory` | after `next`, when `args[0] !== true` and `ChatRoomData == null` | Call `CharacterDeleteAllOnline()` | Hook skipped; `Online-*` entries stay |
-| `ChatRoomChatInputChangeHandler` | 0 | `rendering` | defers `next` to one pending rAF (16 ms timer fallback), latest call wins | Coalesce input resize layout work | Hook skipped; base runs per event |
-| `ServerSend` | 0 | `networking` | after `next` | Counters, queue stats, one warning per backpressure episode | Hook skipped; no send diagnostics |
-| `ServerConnect` | 0 | `networking` | after `next` | Connected state, reconnect count | Hook skipped |
-| `ServerDisconnect` | 0 | `networking` | reads queue before `next`, observes after | One warning if messages were queued | Hook skipped |
-| `ServerReconnecting` | 0 | `networking` | after `next` | Attempt counter and event | Hook skipped |
+## Modules and hook ownership
 
-All hooks are registered only after an existence check, only through `api.hookFunction`, and only via `ctx.hook`. Higher priority means outer/earlier in the Mod SDK chain; priority -10000 is innermost, directly around the original function.
-
-## Modules, ownership and coupling
-
-| Area | Owner | Files | Depends on | Independent? |
+| Module id | Source | Hooks (priority) | Non-hook resources | Public API |
 | --- | --- | --- | --- | --- |
-| Entry and shared | Lead | `src/entry/userscript.js`, `src/shared/constants.js` | Core | Entry wires all modules |
-| Core | Architecture agent (Agent 1) | `src/core/{bootstrap,sdk,lifecycle,hooks,registry,diagnostics}.js` | `constants.js` | Shared infrastructure for all modules |
-| Chat | Chat agent (Agent 2) | `src/optimisations/chat/{retention,archive,index}.js` | `ctx`, `constants.js` | Yes, can fail or be removed alone |
-| Memory | Memory agent (Agent 3) | `src/optimisations/memory/{history-cap,room-cleanup,resource-report,index}.js` | `ctx`, `constants.js` | Yes |
-| Rendering | Rendering agent (Agent 4) | `src/optimisations/rendering/{input-resize,index}.js` | `ctx`, `constants.js` | Yes |
-| Networking | Networking agent (Agent 5) | `src/optimisations/networking/{send-monitor,connection-monitor,server-state,index}.js` | `ctx`, `constants.js` | Yes |
-| Verification | Verification agent (Agent 6) | `tests/**`, `scripts/verify-dist.mjs`, `scripts/benchmark.mjs`, `benchmarks/{methodology,results}.md` | Built dist, core/module files | Separate from runtime |
-| Build and browser benchmark | Lead | `scripts/build.mjs`, `scripts/benchmark-browser.mjs`, `benchmarks/browser-results.md`, root docs | `constants.js`, `package.json` | Build and release only |
+| `chat-retention` | `src/optimisations/chat/` (`archive.js`, `retention.js`, `index.js`) | `ChatRoomAppendChat` (-10000), `ChatRoomMessageGetById` (0), `ChatRoomScrollToReplyID` (0), `ChatRoomClearAllElements` (0) | One passive `document` click capture listener; one optional 6 s timeout for a restored node | `searchChat` |
+| `memory` | `src/optimisations/memory/` (`history-cap.js`, `room-cleanup.js`, `memo-caches.js`, `memory-report.js`, `index.js`) | `ChatRoomSendChat` (20), `ChatRoomLeave` (-100) | Disposes memo caches on module dispose | — |
+| `rendering` | `src/optimisations/rendering/input-resize.js` | `ChatRoomChatInputChangeHandler` (0) | One rAF id (not a loop) | — |
+| `rendering-text` | `src/optimisations/rendering/text-wrap.js` | `fragmentText` (0) | Bounded 256-entry Map cache | — |
+| `runtime` | `src/optimisations/runtime/server-queue.js` | `ServerSendQueueProcess` (-10000) | None | — |
+| `networking` | `src/optimisations/networking/` (`send-monitor.js`, `connection-monitor.js`, `echo-monitor.js`, `index.js`) | `ServerSend` (0), `ChatRoomMessage` (0), `ServerConnect` (0), `ServerDisconnect` (0), `ServerReconnecting` (0) | Bounded 32-entry pending list; cleared on dispose | — |
 
-- No optimisation module imports another optimisation module or any core file. Each talks only to its `ctx` and `src/shared/constants.js`.
-- The registry initialises modules independently; a failed module is marked `failed`, its hooks are removed and the rest stay active.
-- Core dependency direction: `entry -> bootstrap -> {sdk, lifecycle, diagnostics, hooks, registry}`; `hooks` and `registry` use `diagnostics`. `api` (the frozen Mod SDK mod API) is passed into `hooks` and exposed as `ctx.api`.
+SDK priority order: higher priority wraps lower priority. Pre-`next` code runs high → low, the base runs last, post-`next` code unwinds low → high. `-10000` is innermost (nearest the base function).
 
-## Data and control flows
+Central hook registry: each record tracks owner (`BCO`), module, target, priority, purpose, dependencies, lifecycle (`active`/`disabled`/`removed`), failure message and cleanup remover. Registering a second hook for an existing target, or a hook from a module other than the `HOOK_POLICIES` owner, is rejected and counted as `hooks.conflicts`; missing targets are skipped before policy checks. `BCO.getDiagnostics().hooks` returns the metadata snapshot.
 
-- **Chat data**: game message -> `ChatRoomMessageDisplay` -> `ChatRoomAppendChat` -> active `#TextAreaChatLog` (max 50 messages) -> retired oldest elements -> `MessageArchive` (max 300, detached). Reply lookups: base DOM lookup -> archive fallback. Archive clears on chat log removal, chat log replacement, module dispose.
-- **Memory data**: game `ChatRoomLastMessage` trimmed after each send (max 200); game `Character` array cleaned by the game's own `CharacterDeleteAllOnline()` after a normal leave; stats collected only inside `getStats()`.
-- **Rendering data**: DOM `input` events -> coalescer keeps latest `(args, next)` -> one rAF flush -> base handler -> layout work once per frame.
-- **Network data**: `ServerSend`/connection hooks only read the game's queue length and rate limit (`server-state.js`) and increment bounded counters. BCO never writes to the queue or calls the network layer.
-- **Diagnostics flow**: modules -> `ctx.diagnostics.{counter, note, event, warn, error, info}` -> bounded Maps (max 64 keys) and event ring (max 50) -> `window.BCO.getDiagnostics()` returns detached copies. Console output only comes from `info`/`warn`/`error`.
+## Data flows
 
-## Critical integration contracts
-
-1. **One mod, one SDK.** Register `BCO` once with the game's `window.bcModSdk` v1.2.0; never bundle a second SDK, never pass `allowReplace`, never use `patchFunction`.
-2. **Clean console by correct use.** No hook for a missing target, no duplicate registration, no hidden SDK output; one info line at startup, one concise warning per incident.
-3. **Append boundary.** Prune only older messages before the base append at priority -10000. The new message must reach higher-priority consumers and CRABS display post-processing untouched.
-4. **No message mutation.** Retired elements stay intact; archive stores the game's own processed nodes and never alters game message objects or shared arrays.
-5. **No competing chat history.** The archive exists only so the game's reply lookup keeps working; no second history store, no persistence, no background indexing.
-6. **Bounded everything.** Active 50, archive 300, sent history 200, diagnostics 64 keys / 50 events. No unbounded cache may be added.
-7. **Observation-only networking.** No argument changes, no queue changes, no retries, no extra traffic, no rate-limit bypass.
-8. **Event-driven only.** No permanent timers, polling or rAF loops. The only timer is `waitForGame`'s bounded retry, cleaned up when it settles; the only rAF is the one-shot pending input resize.
-9. **Failure isolation.** A BCO callback error disables that hook and is reported once; base-game errors propagate unchanged; a failing module is disabled without affecting others.
-10. **Deterministic distribution.** `dist/bco.user.js` is generated from source by `scripts/build.mjs`, version-locked to `package.json`, and verified by `scripts/verify-dist.mjs` locally and with `--remote`. `BCO_VERSION`, `BCO_ARTIFACT_URL`, `BCO_DESCRIPTION` and `BCO_MATCH_PATTERNS` in `src/shared/constants.js` are the single source used by the build and verification scripts; the verifier still checks host policy against its own allow-list.
-
-## Verification and release flow
+### Chat append and retention
 
 ```mermaid
-flowchart LR
-  Src["src/**"] --> Build["scripts/build.mjs"]
-  Build --> Dist["dist/bco.user.js"]
-  Dist --> Unit["Unit tests: tests/core, chat, memory, rendering, networking"]
-  Dist --> Integ["Integration tests via tests/helpers/bc-chat-sim.js"]
-  Dist --> Verify["scripts/verify-dist.mjs"]
-  Dist --> Bench["scripts/benchmark.mjs -> benchmarks/results.md"]
-  Src --> BrowserBench["scripts/benchmark-browser.mjs -> benchmarks/browser-results.md"]
-  Bench --> Sim["tests/helpers/bc-chat-sim.js + vendor SDK"]
-  Integ --> Sim
-  Dist --> Push["git push origin main"]
-  Push --> Raw["raw.githubusercontent.com .../main/dist/bco.user.js"]
-  Raw --> RemoteVerify["verify-dist.mjs --remote"]
+sequenceDiagram
+  participant Game as R135 ChatRoomMessage / Display / Append
+  participant Addons as CRABS / BCX display-time hooks
+  participant BCO as chat-retention (Append -10000)
+  participant DOM as #TextAreaChatLog + archive
+
+  Game->>Addons: Display hooks + Append outer hook (e.g. CRABS 10000)
+  Addons->>BCO: next() reaches inner hook
+  BCO->>BCO: remove previous temporary restored node
+  alt whole log is one collapsed separator plus only its protected messages and cached shape matches
+    BCO->>BCO: skip child scan (protected-only fast path)
+  else general scan
+    BCO->>DOM: count unprotected messages and collapsed sections
+    BCO->>DOM: retire oldest unprotected messages above the 50-message active window
+  end
+  BCO->>DOM: convert each retired element to a plain record, store in archive (max 300), detach node
+  BCO->>Game: next() appends new message normally
+  Game->>DOM: #TextAreaChatLog updated, autoscroll unchanged
 ```
 
-`tests/vendor/bcmodsdk-1.2.0.js` is an unmodified copy of the official release used only by the simulation. It is not part of the production bundle.
+- **Record extraction** reads `msgid`, class string, `data-sender`, `data-target`, `data-time`, last `.ChatMessageName` text and last `.chat-room-message-content` text. No element references are kept.
+- **Collapsed separator protection:** a section is everything after a `.ChatMessage.chat-room-sep` whose `.chat-room-sep-collapse` has `aria-expanded="false"` until the next separator; `ChatRoomSep.IsCollapsed(sep)` is a fallback. Those messages and the collapsed separator are not retired. The 50-message active bound counts only unprotected messages; protected messages stay in the DOM on top of that window, so the DOM can exceed 50 while collapsed. After uncollapse, later appends prune the now-unprotected log back to 50. Orphan separator retirement excludes protected/collapsed sections and the active separator.
+- **Protected-only fast path:** when the whole log is one collapsed separator followed only by its protected messages, retention caches the separator identity, direct-child count and collapsed state and skips the child scan on later appends while that shape stays valid. Any separator append, uncollapse, log reset or child-count mismatch invalidates it. Logs that also contain unprotected messages are scanned each append (direct children only). The excess calculation is `unprotectedCount + 1 - 50`; because pruning runs before the base append, a pending append can free one slot even if the incoming message later becomes protected under a collapsed active separator.
+- **Archive lookups:** `ChatRoomMessageGetById` calls the base DOM lookup first. On miss, the archive returns the newest record with a matching `msgId` and materialises a detached lightweight element (same class names, data attributes, `.ChatMessageName`, `.chat-room-message-content[msgid]` text, no `innerHTML`). Those nodes are tracked in a `WeakSet`. This keeps reply name/content/type/set-reply and whisper data working for retained messages.
+- **Reply indicator click:** the game handler queries `#TextAreaChatLog [msgid]` and stops if missing. BCO's document click capture listener checks whether the click is inside `#chat-room-reply-indicator-text`, finds the reply id (`ChatRoomMessageGetReplyId()` or `#InputChat[reply-id]`), and if the id is not in the active log but is in the archive, restores one temporary node (`bco-restored-message`, `data-bco-restored="true"`) as the first element child and scrolls to it; the game handler then finds it. The node is removed on the next append, clear, 6 s timeout or dispose. The timeout handle is cleared whenever the node is removed.
+- **Reply preview buttons:** `ChatRoomScrollToReplyID` receives the element captured at display time. If it is an archived materialised node or disconnected node whose `msgid` is retained, BCO restores one node and calls the base function with the connected node. Otherwise base runs unchanged.
+- **Search:** `BCO.searchChat(query, { limit = 20 })` clamps limit to 1..50, does a case-insensitive substring match over active rendered normal messages (excluding temporary restored nodes) newest first, then archived records newest first, returning `{ msgId, name, content, time, archived }`. Empty/non-string query returns `[]`. It never returns DOM nodes or mutates the chat.
+- **Clear:** `ChatRoomClearAllElements` clears archive data and removes any restored node, then delegates to the base clear. State: `chat.archiveSize`; counters include `chat.appended`, `chat.retired`, `chat.separatorsRetired`, `chat.archiveEvicted`, `chat.restored`, `chat.searchCalls`.
 
-## Settings and persistence
+### Rendering
 
-None in v1.0.0. BCO writes no local storage, cookies or IndexedDB and has no settings screen. The userscript metadata uses `@grant none` and no `@require`, enforced by `scripts/verify-dist.mjs`. Future user-configurable behaviour would need a new module, an explicit contract update and review of storage/permission implications.
+- **Input resize (`rendering`):** `ChatRoomChatInputChangeHandler` runs on every `input` event and forces layout by reading/writing height. BCO schedules at most one `requestAnimationFrame` callback per frame for the latest event (cancels stale frame handles; no permanent loop; disposed cleanup). The base handler still runs with preserved `this`/args, so input text and height behavior are unchanged.
+- **Text wrap (`rendering-text`):** R135 `fragmentText(text, maxWidth)` repeatedly calls `MainCanvas.measureText` in loops from `GetWrapTextSize`/`DrawTextWrap`; `DrawTextFit` already uses the memoised `DrawingGetTextSize` and is not touched. BCO's hook computes the current font:
+  - Live R135 has a `MainCanvas` drawing 2D context in a global lexical binding (`Scripts/Drawing.js`) **and** a different `window.MainCanvas` object without `.font`. `readFont` checks `win.MainCanvas`, then the lexical `MainCanvas`, and accepts only an object whose `.font` is a non-empty string. This was found by the live R135 smoke test; the simulator's lexical-only case and the window-object case are both tested.
+  - Key: length-prefixed `font`, `text`, `maxWidth`, so no delimiter collisions and no stale wrap after font/size changes. Cache is a FIFO `Map` bounded to 256. Hits return `cached.slice()` (fresh array); misses call `next(args)` once, store a copy when the base returns an array, and return the base result unchanged. Base errors propagate. Cache lookup/store errors bypass the cache and are reported once. Dispose/clear empties the cache. Stats: `cacheSize`, `cacheLimit`, `hits`, `misses`, `evictions`, `hookRegistered`.
 
-## Safe extension points
+### Runtime
 
-- **New optimisation module**: add `src/optimisations/<area>/<feature>.js` exporting a module object, add its array to `src/entry/userscript.js` (new area) or the area's `index.js`, and add unit tests with a fake `ctx`. Follow section 16 of `AGENTS.md`.
-- **New limit**: add it to `BCO_LIMITS` in `src/shared/constants.js` and document it; do not hard-code magic numbers in modules.
-- **New hook target**: verify it exists in live R135 source, add the fact to `docs/INTEGRATION-CONTRACT.md`, register via `ctx.hook` so missing targets skip gracefully, and record the hook in this map and in `AGENTS.md`.
-- **New diagnostic counter/state**: use `ctx.diagnostics.counter`/`note` with a fixed name; keep the total under the 64-key cap and never log per message.
-- **New build check**: add it to `scripts/verify-dist.mjs`; keep `scripts/build.mjs` deterministic.
+- R135 `ServerSendQueueProcess()` runs every animation frame from `GameRun`/`GameRunBackground` and after every `ServerSend`. Each base call filters `ServerSendRateLimitTimes` into a new array even when the queue is empty.
+- The `runtime` hook at priority `-10000` reads `ServerSendRateLimitQueue` read-only (window property if an array, else the safe lexical binding). If it is readable and `length === 0`, the hook returns `undefined` without calling `next` (delta `runtime.idlePumpsSkipped`). If non-empty or unreadable, or any check throws, it calls `next(args)` once and returns the base result (delta `runtime.basePumps`). It never modifies the queue, timestamps, limits or ordering, and has no timers/observers.
 
-Do not extend the architecture by adding a second chat-retention mechanism, a second SDK instance, a global event bus, permanent observers or tight coupling between optimisation modules. If a new optimisation needs shared state, it belongs in core and the contract must be updated and reviewed first.
+### Memory
+
+- **History cap:** `ChatRoomSendChat` at priority `20` runs `next(args)` first (base + lower-priority addon code, including CRABS/BCX writes at 0–10) then trims `ChatRoomLastMessage` to the newest 200 entries, shifting `ChatRoomLastMessageIndex` into range and counting `memory.historyTrimmed`. Even if an inner addon hook returns without calling the base (BCX slash-command path), the trim runs after `next`. Base errors propagate unchanged.
+- **Room leave:** `ChatRoomLeave` at `-100` runs the base first, then:
+  - Existing character cleanup: when normal leave (`args[0] !== true`) and `ChatRoomData == null`, releases `Online-*` characters through `CharacterDeleteAllOnline()` if present (`memory.onlineCharactersReleased`).
+  - Memo caches: when `win.ChatRoomData == null`, safely looks up the lexical `DrawingGetTextSize`, `RectFitIntoRect` and `ExtendedItemRequirementCheckMessageMemo`; each is a `CommonMemoize` wrapper with `clearCache()`. Calls `clearCache()` where available and counts `memory.memoCachesCleared`. These hold only recomputable text-size, rectangle-fit and extended-item requirement results; no images/audio/characters/addon state. Missing targets or exceptions are isolated. Module dispose clears them once more.
+- **Not touched:** `DrawImageCache`/`GLDrawImageCache` (BC purges them hourly; CRABS also prunes on transitions), outfit/background/animation assets, or shared character maps that may still be in use.
+
+### Networking and reliability
+
+- R135 `ServerSend(Message, ...args)` queues the payload and starts the pump. The pump adds a dictionary `{ Tag: 'MsgId', MsgId }` only when a `ChatRoomChat` payload of type Chat/Emote/Whisper is actually emitted. Incoming echoes carry the same `MsgId` and `ChatRoomMessage` exposes it as `metadata.MsgId`. Chat has no client ack.
+- `ServerSend` hook (0, read-only): counts outbound totals/chat kinds and rate-limit episodes; calls `next`; after `next`, if the payload is `ChatRoomChat` with kind Chat, Emote or self-Whisper (`Whisper` with `Target === Player.MemberNumber`), adds `{ data, type, at }` to a FIFO pending list capped at 32 (no time-based expiry). Whispers to other members are skipped: R135 displays them locally and the server does not echo them back. If the dictionary already gained the `MsgId` after `next`, the message was emitted immediately; otherwise it is counted as queued (`net.chat.queued`). Oldest eviction increments `net.chat.unconfirmed` and records one event. A `ChatRoomMessage` call carrying the same payload object as a pending entry (the game's local display copy) is ignored so echoes are not falsely matched.
+- `ChatRoomMessage` hook (0, read-only): calls `next` once and observes the result; only the player's own echoed chat/emote/self-whisper message with a dictionary `MsgId` can confirm. Matching pending payloads (using their current dictionary MsgId, which the game may add later when emitting from the queue) are removed and counted `net.chat.confirmed`. Unknown MsgIds and other senders are ignored. If the `ChatRoomMessage` target is missing, echo tracking is disabled (no false unconfirmed counts).
+- `ServerConnect`/`ServerDisconnect`/`ServerReconnecting` (0): update connection state/counters. Disconnect keeps one existing warning; if messages were queued or chat is pending echo, it adds the counts and states that BCO does not resend. Pending entries at disconnect increment `net.chat.atRisk` and remain tracked (they may still echo after reconnect). Dispose clears pending references and state note `net.chat.pending`.
+- **Never:** no resend, no retry, no duplicate send, no protocol change, no rate-limit bypass, no extra network requests, no ordering change, no claim that random voids are fixed or delivery is exactly-once.
+
+## Diagnostics and public handle
+
+`window.BCO` is frozen and contains:
+
+- `version` (string), `status` getter (`active` / `skipped` / `failed` / `disposed`).
+- `getDiagnostics()` → `{ version, status, modules: [{ id, status, stats }], hooks: [{ owner, module, target, priority, purpose, dependencies, lifecycle, failure, cleanup }], diagnostics: { counters, state, events } }` (bounded copies).
+- `dispose()` → unloads modules/hooks/mod.
+- Module public APIs from active modules; currently `searchChat(query, { limit })`.
+
+Notable counters: `runtime.idlePumpsSkipped`, `runtime.basePumps`, `memory.memoCachesCleared`, `memory.historyTrimmed`, `memory.onlineCharactersReleased`, `chat.appended`, `chat.retired`, `chat.separatorsRetired`, `chat.archiveEvicted`, `chat.restored`, `chat.searchCalls`, `net.chat.queued`, `net.chat.confirmed`, `net.chat.unconfirmed`, `net.chat.atRisk`, outbound/rate-limit/connection counters, rendering input counters, hook skip/error counters. State keys include `game.ready`, `modules.active`, `modules.total`, `chat.archiveSize`, `net.connected`, `net.queueSize`, `net.queueMax`, `net.chat.pending`, connection timestamps.
+
+## Shared game functions and invariants
+
+| Shared item | Owner | BCO access |
+| --- | --- | --- |
+| `#TextAreaChatLog` | Game | Bounded child operations; remove retired message nodes (except collapsed-section messages); insert at most one temporary restored node as first child; never rebuild existing messages. |
+| `ChatRoomMessageGetById` / reply helpers | Game + addons | BCO hook returns base result first; archive fallback materialises a lightweight node. |
+| `ChatRoomLastMessage` / Index | Game + addons | Trim to 200 after lower-priority writers; clamp index. |
+| `CommonMemoize` caches (`DrawingGetTextSize`, `RectFitIntoRect`, `ExtendedItemRequirementCheckMessageMemo`) | Game | Call `clearCache()` only after room leave with `ChatRoomData == null` and on dispose. |
+| `ServerSendRateLimitQueue` / `ServerSendRateLimitTimes` | Game | Read-only queue length check in runtime; networking reads sent payload metadata after `next`; never mutate queue, times, limits or payloads. |
+| Pending chat payload list | BCO networking | Holds payload references only (max 32); read-only MsgId observation; cleared on dispose. |
+| Materialised/restored nodes | BCO chat | WeakSet tracks materialised archive nodes; restored node marked `bco-restored-message`/`data-bco-restored="true"`, at most one, temporary. |
+
+## Dependencies and boundaries
+
+- Modules depend only on their `ctx` and shared helpers (`src/shared/constants.js` and the read-only queue reader `src/shared/server-queue.js` used by runtime and networking); no module imports another module.
+- Cross-module coordination is only through shared targets/priority ownership above, the registry/diagnostics and the core hook manager.
+- Diagnostics never throws into game paths; module failures are isolated; base-game errors propagate unchanged.
+- Source facts and addon contracts are maintained in `docs/INTEGRATION-CONTRACT.md`; v1.1 design decisions in `docs/V11-CONTRACT.md` (historical design record). Live R135 smoke testing found the dual `MainCanvas` object issue fixed in `rendering-text`.

@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import {
   createRenderingModule,
   renderingModules,
-} from '../../src/optimisations/rendering/input-resize.js';
+} from '../../src/optimisations/rendering/index.js';
 
 function createFakeCtx({ hookResult = true } = {}) {
   const frames = new Map();
@@ -61,14 +61,15 @@ function createFakeCtx({ hookResult = true } = {}) {
 }
 
 describe('rendering module', () => {
-  it('exports the production module from renderingModules', () => {
+  it('exports the production modules from renderingModules', () => {
     expect(Array.isArray(renderingModules)).toBe(true);
-    expect(renderingModules).toHaveLength(1);
-    const [module] = renderingModules;
+    expect(renderingModules).toHaveLength(2);
+    const [module, textModule] = renderingModules;
     expect(module.id).toBe('rendering');
     expect(typeof module.init).toBe('function');
     expect(typeof module.dispose).toBe('function');
     expect(typeof module.getStats).toBe('function');
+    expect(textModule.id).toBe('rendering-text');
   });
 
   it('registers ChatRoomChatInputChangeHandler at priority 0', () => {

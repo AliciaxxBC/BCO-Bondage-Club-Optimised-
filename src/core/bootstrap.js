@@ -52,6 +52,33 @@ export async function startBco(options = {}) {
   const readyTimeoutMs = options && options.readyTimeoutMs !== undefined ? options.readyTimeoutMs : 15000;
   const readyIntervalMs = options && options.readyIntervalMs !== undefined ? options.readyIntervalMs : 250;
   const diagnostics = createDiagnostics({ logger, now });
+  /** @type {Record<string, Function>} */
+  let publicApiMethods = {};
+  const RESERVED_PUBLIC_NAMES = new Set(['version', 'status', 'dispose', 'getDiagnostics']);
+
+  /**
+   * Keep only valid, non-reserved module API functions.
+   *
+   * @param {unknown} candidate
+   * @returns {Record<string, Function>}
+   */
+  const collectPublicApi = (candidate) => {
+    /** @type {Record<string, Function>} */
+    const result = {};
+    if (!candidate || typeof candidate !== 'object') return result;
+    for (const [name, value] of Object.entries(candidate)) {
+      if (
+        typeof value !== 'function' ||
+        RESERVED_PUBLIC_NAMES.has(name) ||
+        !/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name)
+      ) {
+        diagnostics.event(`Skipped public API name '${name}'.`);
+        continue;
+      }
+      result[name] = value;
+    }
+    return result;
+  };
 
   /**
    * Expose the frozen public handle unless another BCO value already exists.
@@ -74,6 +101,7 @@ export async function startBco(options = {}) {
         },
         dispose: () => controller.dispose(),
         getDiagnostics: () => controller.getDiagnostics(),
+        ...publicApiMethods,
       });
     } catch {
       diagnostics.event('Could not expose the BCO diagnostics handle.');
@@ -158,6 +186,9 @@ export async function startBco(options = {}) {
     }
 
     const moduleList = registry.initAll();
+    publicApiMethods = collectPublicApi(
+      typeof registry.getPublicApi === 'function' ? registry.getPublicApi() : {},
+    );
     win.__BCO_LOADED__ = true;
 
     let disposed = false;
@@ -192,6 +223,7 @@ export async function startBco(options = {}) {
           version: BCO_VERSION,
           status: disposed ? 'disposed' : 'active',
           modules: registry.list(),
+          hooks: typeof hookManager.describe === 'function' ? hookManager.describe() : [],
           diagnostics: diagnostics.snapshot(),
         };
       },

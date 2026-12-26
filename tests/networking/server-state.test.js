@@ -40,15 +40,18 @@ describe('networking module', () => {
     expect(networkingModules).toHaveLength(1);
     expect(networkingModules[0].id).toBe('networking');
     expect(networkingModules[0]).not.toBe(createNetworkingModule());
-    expect(Object.keys(networkingModules[0]).sort()).toEqual(['getStats', 'id', 'init']);
+    expect(Object.keys(networkingModules[0]).sort()).toEqual(['dispose', 'getStats', 'id', 'init']);
     const module = createNetworkingModule();
     expect(module.id).toBe('networking');
     expect(typeof module.init).toBe('function');
+    expect(typeof module.dispose).toBe('function');
     expect(typeof module.getStats).toBe('function');
     expect(module.getStats()).toEqual({
       saturated: false,
       connected: null,
       lastChatQueuedAt: null,
+      chatPending: 0,
+      echoTracking: false,
     });
   });
 
@@ -56,6 +59,7 @@ describe('networking module', () => {
     const queue = [];
     let emittedInWindow = 0;
     const win = {
+      Player: { MemberNumber: 1000 },
       ServerSendRateLimit: 2,
       ServerSendRateLimitQueue: queue,
       ServerSend(message, ...args) {
@@ -105,13 +109,17 @@ describe('networking module', () => {
     const call = (name, args) => hooks[name].callback.call(win, args, (a) => win[name](...a));
 
     expect(call('ServerConnect', [])).toBe('connect');
-    expect(call('ServerSend', ['ChatRoomChat', { Type: 'Whisper' }])).toBe('send');
+    expect(call('ServerSend', ['ChatRoomChat', { Type: 'Whisper', Target: 1000 }])).toBe('send');
     expect(module.getStats()).toEqual({
       saturated: false,
       connected: true,
       lastChatQueuedAt: 999,
+      chatPending: 1,
+      echoTracking: true,
     });
     expect(counters['net.outbound.chat.kind.whisper']).toBe(1);
+    expect(counters['net.chat.queued']).toBe(1);
+    expect(notes['net.chat.pending']).toBe(1);
 
     // Second send fits in the rate window (2 per window) and is emitted at once.
     call('ServerSend', ['ChatRoomChat', { Type: 'Chat' }]);
@@ -160,6 +168,8 @@ describe('networking module', () => {
       saturated: false,
       connected: null,
       lastChatQueuedAt: null,
+      chatPending: 0,
+      echoTracking: false,
     });
   });
 });

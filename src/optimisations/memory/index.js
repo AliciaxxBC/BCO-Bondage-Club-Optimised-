@@ -5,7 +5,9 @@
  * 1. Bound the game's sent-input recall history (`ChatRoomLastMessage`).
  * 2. Release room-only `Online-*` character cache entries on normal room leave
  *    using the game's own `CharacterDeleteAllOnline()`.
- * 3. Provide on-demand resource statistics for diagnostics.
+ * 3. Clear the game's unbounded pure-computation memo caches when a room is
+ *    left (and on module dispose).
+ * 4. Provide on-demand resource statistics for diagnostics.
  *
  * Intentionally not done here: clearing BC image caches. BC already purges them
  * from `TimerProcess`, and CRABS already prunes caches on room transitions.
@@ -14,6 +16,7 @@ import { BCO_LIMITS } from '../../shared/constants.js';
 import { installHistoryCap } from './history-cap.js';
 import { installRoomCleanup } from './room-cleanup.js';
 import { collectResourceStats } from './resource-report.js';
+import { clearGameMemoCaches } from './memo-caches.js';
 
 /**
  * @param {unknown} diagnostics
@@ -45,7 +48,7 @@ function emptyResourceStats() {
 /**
  * Create the memory optimisation module.
  *
- * @returns {{ id: string, init: (ctx: object) => void, getStats: () => object }}
+ * @returns {{ id: string, init: (ctx: object) => void, dispose: () => void, getStats: () => object }}
  */
 export function createMemoryModule() {
   let win = null;
@@ -71,6 +74,17 @@ export function createMemoryModule() {
       }
     },
 
+    dispose() {
+      // Disposal may happen while the player is still in a room. The memo
+      // caches are pure computations, so clearing them is always safe and
+      // releases whatever they accumulated during the session.
+      try {
+        clearGameMemoCaches(win, diagnostics);
+      } catch (error) {
+        reportError(diagnostics, 'Memory module disposal could not clear memo caches.', error);
+      }
+    },
+
     getStats() {
       const limits = { sentMessageHistory: BCO_LIMITS.SENT_MESSAGE_HISTORY };
       if (!win) {
@@ -85,6 +99,8 @@ export function createMemoryModule() {
     },
   };
 }
+
+export { clearGameMemoCaches } from './memo-caches.js';
 
 /** Modules exported to the BCO registry. */
 export const memoryModules = [createMemoryModule()];

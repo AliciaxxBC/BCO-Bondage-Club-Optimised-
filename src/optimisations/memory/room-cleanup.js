@@ -1,15 +1,26 @@
 /**
- * Release room-scoped online character cache entries when leaving a room.
+ * Room-scoped memory cleanup on chat room leave.
  *
- * Bondage Club loads every visible player as an "Online-*" entry in the global
- * `Character` array. `ChatRoomLeave(true)` (hard exits) calls
- * `CharacterDeleteAllOnline()`, but normal room exits call `ChatRoomLeave()`
- * with no argument, so these entries stay cached for the whole session.
+ * Two independent cleanups run after the base `ChatRoomLeave`:
  *
- * This helper runs after the base leave has reset the room state and uses the
- * game's own `CharacterDeleteAllOnline()` only when `ChatRoomData` is null.
- * It never deletes characters itself and never mutates character objects.
+ * 1. Release room-only `Online-*` character cache entries. Bondage Club loads
+ *    every visible player as an "Online-*" entry in the global `Character`
+ *    array. `ChatRoomLeave(true)` (hard exits) calls
+ *    `CharacterDeleteAllOnline()`, but normal room exits call `ChatRoomLeave()`
+ *    with no argument, so these entries stay cached for the whole session.
+ *    BCO uses the game's own `CharacterDeleteAllOnline()` only when
+ *    `ChatRoomData` is null. It never deletes characters itself and never
+ *    mutates character objects.
+ * 2. Clear the game's unbounded pure-computation memo caches (canvas text
+ *    sizing, rectangle fitting and extended-item requirement messages) once
+ *    the room is gone. See `memo-caches.js` for the source evidence and the
+ *    safety boundary.
+ *
+ * Each cleanup has its own failure latch so one failing cleanup cannot disable
+ * the other. Base-game errors propagate unchanged.
  */
+import { clearGameMemoCaches } from './memo-caches.js';
+
 export const ROOM_CLEANUP_PRIORITY = -100;
 
 /**
@@ -37,31 +48,57 @@ export function releaseOnlineCharacters(win, diagnostics = null) {
 /**
  * Register the ChatRoomLeave hook on the module context.
  *
- * Hard exits (`clearCharacters === true`) already run the game's cleanup and
- * are skipped. Base-game errors propagate unchanged; internal failures are
- * reported once and disable only this cleanup.
+ * Hard exits (`clearCharacters === true`) already run the game's character
+ * cleanup and are skipped for characters; memo caches are still cleared when
+ * the room is gone. Base-game errors propagate unchanged; internal failures
+ * are reported once per cleanup and disable only that cleanup.
  *
  * @param {object} ctx - BCO module context.
  * @returns {boolean} True when the hook was registered.
  */
 export function installRoomCleanup(ctx) {
-  let failed = false;
+  let charactersFailed = false;
+  let cachesFailed = false;
 
   return ctx.hook('ChatRoomLeave', ROOM_CLEANUP_PRIORITY, function bcoRoomCleanupHook(args, next) {
     const result = next(args);
 
-    if (failed) return result;
-
-    try {
-      if (args[0] !== true) {
-        releaseOnlineCharacters(ctx.win, ctx.diagnostics);
-      }
-    } catch (error) {
-      failed = true;
-      if (ctx.diagnostics && typeof ctx.diagnostics.error === 'function') {
-        ctx.diagnostics.error('Room character cleanup failed and was disabled.', error);
+    if (!charactersFailed) {
+      try {
+        if (args[0] !== true) {
+          releaseOnlineCharacters(ctx.win, ctx.diagnostics);
+        }
+      } catch (error) {
+        charactersFailed = true;
+        try {
+          if (ctx.diagnostics && typeof ctx.diagnostics.error === 'function') {
+            ctx.diagnostics.error('Room character cleanup failed and was disabled.', error);
+          }
+        } catch {
+          // Diagnostics must never break the hook.
+        }
       }
     }
+
+    if (!cachesFailed) {
+      try {
+        // R135 ChatRoomLeave sets ChatRoomData = null before clearing the UI.
+        // Only drop the pure memo caches once the room is really gone.
+        if (ctx.win == null || ctx.win.ChatRoomData == null) {
+          clearGameMemoCaches(ctx.win, ctx.diagnostics);
+        }
+      } catch (error) {
+        cachesFailed = true;
+        try {
+          if (ctx.diagnostics && typeof ctx.diagnostics.error === 'function') {
+            ctx.diagnostics.error('Room memo cache cleanup failed and was disabled.', error);
+          }
+        } catch {
+          // Diagnostics must never break the hook.
+        }
+      }
+    }
+
     return result;
   });
 }

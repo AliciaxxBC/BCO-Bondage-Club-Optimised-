@@ -66,6 +66,38 @@ function createLayoutChatLog() {
   return chatLog;
 }
 
+/** R135-style separator collapse helpers (DOM control is authoritative). */
+function isCollapsedDom(sep) {
+  const button = sep && sep.querySelector ? sep.querySelector('.chat-room-sep-collapse') : null;
+  return !!button && button.getAttribute('aria-expanded') === 'false';
+}
+
+function toggleSiblingsAfterSep(sep, hidden) {
+  const log = sep.parentElement;
+  if (!log) return;
+  let sibling = sep.nextSibling;
+  while (sibling && !(sibling.classList && sibling.classList.contains('chat-room-sep'))) {
+    if (sibling.nodeType === 1) sibling.toggleAttribute('hidden', hidden);
+    sibling = sibling.nextSibling;
+  }
+}
+
+function collapseSep(sep) {
+  const button = sep.querySelector('.chat-room-sep-collapse');
+  if (!button) return;
+  button.setAttribute('aria-expanded', 'false');
+  toggleSiblingsAfterSep(sep, true);
+}
+
+function uncollapseSep(sep) {
+  const button = sep.querySelector('.chat-room-sep-collapse');
+  if (!button) return;
+  button.setAttribute('aria-expanded', 'true');
+  toggleSiblingsAfterSep(sep, false);
+  const header = sep.querySelector('.chat-room-sep-header');
+  if (header) header.dataset.messages = '';
+}
+
 /**
  * Simulated Bondage Club chat environment. Base functions follow the R135
  * source for ChatRoomAppendChat, ChatRoomMessageGetById,
@@ -81,7 +113,18 @@ function createSim({ preserveChat = true } = {}) {
   document.body.appendChild(wrapper);
 
   window.Player = { MemberNumber: 1, ChatSettings: { PreserveChat: preserveChat } };
-  window.ChatRoomSep = { ActiveElem: null };
+  window.ChatRoomSep = {
+    ActiveElem: null,
+    IsCollapsed(sep) {
+      return isCollapsedDom(sep);
+    },
+    Collapse(sep) {
+      if (sep) collapseSep(sep);
+    },
+    Uncollapse(sep) {
+      if (sep) uncollapseSep(sep);
+    },
+  };
 
   const state = {
     wrapper,
@@ -141,6 +184,23 @@ function createSim({ preserveChat = true } = {}) {
       const isPlayerMessage =
         div.dataset.sender === window.Player.MemberNumber.toString() &&
         !div.classList.contains('ChatMessageNonDialogue');
+
+      // R135 ChatRoomAppendChat: while the active separator is collapsed,
+      // player messages uncollapse it and other messages are hidden and counted.
+      const activeSep = window.ChatRoomSep && window.ChatRoomSep.ActiveElem;
+      if (activeSep && isCollapsedDom(activeSep)) {
+        if (isPlayerMessage) {
+          uncollapseSep(activeSep);
+        } else {
+          div.setAttribute('hidden', '');
+          const header = activeSep.querySelector('.chat-room-sep-header');
+          if (header) {
+            const count = Number.parseInt(header.dataset.messages ?? '', 10) || 0;
+            header.dataset.messages = String(count + 1);
+          }
+        }
+      }
+
       const isScrolledToEnd = log.scrollHeight - log.scrollTop - log.clientHeight <= 1;
       log.appendChild(div);
       if (isPlayerMessage || isScrolledToEnd) {
@@ -183,19 +243,26 @@ function createSim({ preserveChat = true } = {}) {
   window.ChatRoomScrollToReplyID = base.scrollToReply;
   window.ChatRoomClearAllElements = base.clearAllElements;
 
-  function addSeparator(room, active = false) {
+  function addSeparator(room, active = false, collapsed = false) {
     const log = currentLog();
     const sep = document.createElement('div');
     sep.className = 'ChatMessage ChatMessageAction chat-room-sep';
     sep.dataset.time = '12:00';
+    const inner = document.createElement('div');
+    inner.className = 'chat-room-sep-div';
+    const collapse = document.createElement('button');
+    collapse.className = 'chat-room-sep-collapse';
+    collapse.setAttribute('aria-expanded', 'true');
     const header = document.createElement('button');
     header.className = 'chat-room-sep-header';
     header.dataset.room = room;
     header.textContent = room;
-    sep.appendChild(header);
+    inner.append(collapse, header);
+    sep.appendChild(inner);
     log.__makeLayout(sep, SEPARATOR_HEIGHT);
     log.appendChild(sep);
     if (active) window.ChatRoomSep.ActiveElem = sep;
+    if (collapsed) collapseSep(sep);
     return sep;
   }
 
@@ -222,7 +289,7 @@ function createSim({ preserveChat = true } = {}) {
     return div;
   }
 
-  return { state, base, addSeparator, displayMessage, currentLog };
+  return { state, base, addSeparator, displayMessage, currentLog, collapseSep, uncollapseSep };
 }
 
 /**
@@ -294,6 +361,7 @@ afterEach(() => {
   delete window.Player;
   delete window.ChatRoomSep;
   delete window.ChatRoomMessageDisplay;
+  delete window.ChatRoomMessageGetReplyId;
 });
 
 describe('chat retention module', () => {
@@ -575,29 +643,93 @@ describe('chat retention module', () => {
     expect(window.ChatRoomMessageGetById('m-1')).toBeNull();
   });
 
-  it('skips the base scroll for an archived reply target and delegates active or unknown targets', () => {
+  it('restores one temporary node for an archived reply target and delegates active or unknown targets', () => {
     const sim = createSim();
-    installModule({ activeLimit: 3, archiveLimit: 10 });
+    const { mod, disposers } = installModule({ activeLimit: 3, archiveLimit: 10 });
 
     for (let i = 1; i <= 5; i += 1) sim.displayMessage(data(i));
     sim.state.scrollCalls.length = 0;
+    const log = sim.currentLog();
 
     const archived = window.ChatRoomMessageGetById('m-1');
     expect(archived).not.toBeNull();
     expect(archived.isConnected).toBe(false);
     window.ChatRoomScrollToReplyID(archived);
-    expect(sim.state.scrollCalls).toHaveLength(0);
 
+    // The archived record is restored as one temporary node and the base scroll
+    // receives that connected node instead of the detached archive node.
+    expect(sim.state.scrollCalls).toHaveLength(1);
+    const restored = sim.state.scrollCalls[0];
+    expect(restored).not.toBe(archived);
+    expect(restored.isConnected).toBe(true);
+    expect(restored.getAttribute('data-bco-restored')).toBe('true');
+    expect(restored.classList.contains('bco-restored-message')).toBe(true);
+    expect(restored.querySelector('[msgid]').getAttribute('msgid')).toBe('m-1');
+    expect(log.firstElementChild).toBe(restored);
+    expect(log.querySelectorAll('[data-bco-restored="true"]')).toHaveLength(1);
+    expect(countRenderedMessages(log)).toBe(3);
+    expect(mod.getStats().activeRendered).toBe(3);
+    expect(mod.getStats().restored).toBe(1);
+    expect(mod.getStats().restoredVisible).toBe(true);
+    expect(mod.getStats().archiveSize).toBe(2);
+
+    // A second archived target replaces the previous temporary node.
+    window.ChatRoomScrollToReplyID(window.ChatRoomMessageGetById('m-2'));
+    expect(sim.state.scrollCalls).toHaveLength(2);
+    const restoredSecond = sim.state.scrollCalls[1];
+    expect(restoredSecond.getAttribute('data-bco-restored')).toBe('true');
+    expect(restoredSecond.querySelector('[msgid]').getAttribute('msgid')).toBe('m-2');
+    expect(log.querySelectorAll('[data-bco-restored="true"]')).toHaveLength(1);
+    expect(restored.isConnected).toBe(false);
+    expect(mod.getStats().restored).toBe(2);
+
+    // Active targets and unrelated detached elements are delegated unchanged.
     const active = window.ChatRoomMessageGetById('m-5');
     expect(active.isConnected).toBe(true);
     window.ChatRoomScrollToReplyID(active);
-    expect(sim.state.scrollCalls).toHaveLength(1);
-    expect(sim.state.scrollCalls[0]).toBe(active);
+    expect(sim.state.scrollCalls).toHaveLength(3);
+    expect(sim.state.scrollCalls[2]).toBe(active);
 
     const unrelated = document.createElement('div');
     window.ChatRoomScrollToReplyID(unrelated);
-    expect(sim.state.scrollCalls).toHaveLength(2);
-    expect(sim.state.scrollCalls[1]).toBe(unrelated);
+    expect(sim.state.scrollCalls).toHaveLength(4);
+    expect(sim.state.scrollCalls[3]).toBe(unrelated);
+    expect(mod.getStats().restored).toBe(2);
+
+    // Search sees the archived record once and never counts the temporary copy.
+    const found = mod.publicApi.searchChat('message m-2');
+    expect(found).toHaveLength(1);
+    expect(found[0]).toMatchObject({ msgId: 'm-2', archived: true });
+
+    // The next append removes the temporary node before pruning and appends normally.
+    sim.displayMessage(data(6));
+    expect(log.querySelectorAll('[data-bco-restored="true"]')).toHaveLength(0);
+    expect(renderedIds(log)).toEqual(['m-4', 'm-5', 'm-6']);
+    expect(mod.getStats().restoredVisible).toBe(false);
+    expect(mod.getStats().archiveSize).toBe(3);
+    disposers[0]();
+  });
+
+  it('restores a message when the base scroll gets a detached original element', () => {
+    const sim = createSim();
+    const { mod, disposers } = installModule({ activeLimit: 1, archiveLimit: 10 });
+
+    sim.displayMessage(data(1));
+    const original = sim.currentLog().querySelector('[msgid="m-1"]').parentElement;
+    sim.displayMessage(data(2));
+    expect(original.isConnected).toBe(false);
+    sim.state.scrollCalls.length = 0;
+
+    window.ChatRoomScrollToReplyID(original);
+
+    expect(sim.state.scrollCalls).toHaveLength(1);
+    const restored = sim.state.scrollCalls[0];
+    expect(restored.isConnected).toBe(true);
+    expect(restored).not.toBe(original);
+    expect(restored.getAttribute('data-bco-restored')).toBe('true');
+    expect(restored.querySelector('[msgid]').getAttribute('msgid')).toBe('m-1');
+    expect(mod.getStats().restored).toBe(1);
+    disposers[0]();
   });
 
   it('works with CRABS-style outer hooks and keeps the new message as lastElementChild', () => {
@@ -664,12 +796,20 @@ describe('chat retention module', () => {
     sim.displayMessage(data(2));
     sim.displayMessage(data(3)); // retires keep-me
 
+    // The original element is detached with its processed DOM untouched...
+    expect(element.isConnected).toBe(false);
+    expect(element.innerHTML).toBe(beforeHtml);
+    expect(element.className).toBe(beforeClass);
+    expect(Array.from(element.attributes).map((a) => `${a.name}=${a.value}`)).toEqual(beforeAttrs);
+
+    // ...and the archive returns a fresh lightweight copy, not the original DOM tree.
     const archived = window.ChatRoomMessageGetById('keep-me');
-    expect(archived).toBe(element);
+    expect(archived).not.toBeNull();
+    expect(archived).not.toBe(element);
     expect(archived.isConnected).toBe(false);
-    expect(archived.innerHTML).toBe(beforeHtml);
     expect(archived.className).toBe(beforeClass);
-    expect(Array.from(archived.attributes).map((a) => `${a.name}=${a.value}`)).toEqual(beforeAttrs);
+    expect(archived.querySelector('[msgid]').getAttribute('msgid')).toBe('keep-me');
+    expect(archived.querySelector('.chat-room-message-content').textContent).toBe('message m-1');
     expect(JSON.stringify(firstData)).toBe(dataSnapshot);
   });
 
@@ -720,5 +860,387 @@ describe('chat retention module', () => {
 
     disposers[0]();
     expect(mod.getStats().archiveSize).toBe(0);
+  });
+});
+
+describe('chat retention v1.1 - lightweight records and collapsed separators', () => {
+  it('materialises lightweight archived nodes on demand with reply data intact', () => {
+    const sim = createSim();
+    installModule({ activeLimit: 1, archiveLimit: 10 });
+
+    const original = sim.displayMessage(data(1, { whisper: true, name: 'Alice', text: 'secret hello' }));
+    sim.displayMessage(data(2)); // retires m-1
+
+    const first = window.ChatRoomMessageGetById('m-1');
+    const second = window.ChatRoomMessageGetById('m-1');
+    expect(first).not.toBeNull();
+    expect(second).not.toBeNull();
+    expect(first).not.toBe(second);
+    expect(first).not.toBe(original);
+    expect(first.isConnected).toBe(false);
+    expect(first.classList.contains('ChatMessage')).toBe(true);
+    expect(first.classList.contains('ChatMessageWhisper')).toBe(true);
+    expect(first.getAttribute('data-sender')).toBe('2');
+    expect(first.getAttribute('data-target')).toBe('1');
+    expect(first.getAttribute('data-time')).toBe('12:00');
+    expect(first.querySelectorAll('.ChatMessageName')).toHaveLength(1);
+    expect(first.querySelector('.ChatMessageName').textContent).toBe('Alice');
+    const content = first.querySelector('.chat-room-message-content');
+    expect(content.getAttribute('msgid')).toBe('m-1');
+    expect(content.textContent).toBe('secret hello');
+    expect(first.textContent).toBe('Alice: secret hello');
+    expect(original.isConnected).toBe(false);
+  });
+
+  it('keeps every message under a collapsed separator and its counter, then trims after uncollapse', () => {
+    const sim = createSim();
+    const { mod } = installModule({ activeLimit: 50, archiveLimit: 400 });
+    const log = sim.currentLog();
+
+    const sepOld = sim.addSeparator('Old room');
+    for (let i = 1; i <= 30; i += 1) sim.displayMessage(data(i));
+    const sepRoom = sim.addSeparator('Collapsed room', true);
+    sim.collapseSep(sepRoom);
+    for (let i = 31; i <= 100; i += 1) sim.displayMessage(data(i));
+
+    const header = sepRoom.querySelector('.chat-room-sep-header');
+    expect(header.dataset.messages).toBe('70');
+    // The 30 older messages are unprotected and still fit the 50-message active
+    // window, so they stay on top of the 70 protected collapsed messages.
+    expect(sepOld.isConnected).toBe(true);
+    expect(mod.getStats().retired).toBe(0);
+    expect(renderedIds(log)).toEqual(Array.from({ length: 100 }, (_, k) => `m-${1 + k}`));
+    expect(mod.getStats().activeRendered).toBe(100);
+    expect(document.querySelector('[msgid="m-1"]').parentElement.hasAttribute('hidden')).toBe(false);
+    expect(document.querySelector('[msgid="m-31"]').parentElement.hasAttribute('hidden')).toBe(true);
+    expect(sepRoom.isConnected).toBe(true);
+    expect(window.ChatRoomSep.ActiveElem).toBe(sepRoom);
+    expect(header.dataset.messages).toBe('70');
+    expect(mod.getStats().archiveSize).toBe(0);
+    expect(window.ChatRoomMessageGetById('m-1').isConnected).toBe(true);
+
+    // Uncollapse restores the game's own hidden messages and clears the counter.
+    sim.uncollapseSep(sepRoom);
+    expect(header.dataset.messages).toBe('');
+    expect(renderedIds(log)).toHaveLength(100);
+    for (const el of Array.from(log.children)) {
+      if (el.classList.contains('ChatMessage') && !el.classList.contains('chat-room-sep')) {
+        expect(el.hasAttribute('hidden')).toBe(false);
+      }
+    }
+
+    // The next append trims back to the configured active window.
+    sim.displayMessage(data(101));
+    expect(renderedIds(log)).toEqual(Array.from({ length: 50 }, (_, k) => `m-${52 + k}`));
+    expect(header.dataset.messages).toBe('');
+    expect(mod.getStats().activeRendered).toBe(50);
+    expect(mod.getStats().archiveSize).toBe(51);
+  });
+
+  it('protects a collapsed older section while the active section is pruned', () => {
+    const sim = createSim();
+    const { mod } = installModule({ activeLimit: 5, archiveLimit: 50 });
+    const log = sim.currentLog();
+
+    const sepA = sim.addSeparator('Room A');
+    for (let i = 1; i <= 4; i += 1) sim.displayMessage(data(i));
+    sim.collapseSep(sepA);
+    const sepB = sim.addSeparator('Room B', true);
+    for (let i = 5; i <= 12; i += 1) sim.displayMessage(data(i));
+
+    expect(renderedIds(log)).toEqual([
+      'm-1', 'm-2', 'm-3', 'm-4',
+      'm-8', 'm-9', 'm-10', 'm-11', 'm-12',
+    ]);
+    expect(mod.getStats().archiveSize).toBe(3);
+    expect(window.ChatRoomMessageGetById('m-1')).not.toBeNull();
+    expect(sepA.isConnected).toBe(true);
+    expect(sepB.isConnected).toBe(true);
+    const hiddenA = document.querySelector('[msgid="m-1"]').parentElement;
+    expect(hiddenA.hasAttribute('hidden')).toBe(true);
+
+    sim.uncollapseSep(sepA);
+    sim.displayMessage(data(13));
+    expect(renderedIds(log)).toEqual(['m-9', 'm-10', 'm-11', 'm-12', 'm-13']);
+    expect(mod.getStats().activeRendered).toBe(5);
+    expect(mod.getStats().archiveSize).toBe(8);
+  });
+
+  it('preserves player-message uncollapse and trims the transient excess on the next append', () => {
+    const sim = createSim();
+    const { mod } = installModule({ activeLimit: 2, archiveLimit: 20 });
+    const log = sim.currentLog();
+
+    const sep = sim.addSeparator('Room', true);
+    sim.collapseSep(sep);
+    sim.displayMessage(data(1));
+    sim.displayMessage(data(2));
+    sim.displayMessage(data(3));
+    const header = sep.querySelector('.chat-room-sep-header');
+    expect(header.dataset.messages).toBe('3');
+    expect(renderedIds(log)).toEqual(['m-1', 'm-2', 'm-3']);
+    expect(mod.getStats().retired).toBe(0);
+
+    // A player message uncollapses the active separator (R135 base behaviour).
+    sim.displayMessage(data(4, { sender: 1, name: 'SimPlayer' }));
+    expect(header.dataset.messages).toBe('');
+    expect(isCollapsedDom(sep)).toBe(false);
+    expect(renderedIds(log)).toEqual(['m-1', 'm-2', 'm-3', 'm-4']);
+    for (const el of Array.from(log.children)) {
+      if (el.classList.contains('ChatMessage') && !el.classList.contains('chat-room-sep')) {
+        expect(el.hasAttribute('hidden')).toBe(false);
+      }
+    }
+    expect(mod.getStats().activeRendered).toBe(4);
+
+    // The next append trims the transient excess back to the active limit.
+    sim.displayMessage(data(5));
+    expect(renderedIds(log)).toEqual(['m-4', 'm-5']);
+    expect(mod.getStats().archiveSize).toBe(3);
+    expect(mod.getStats().activeRendered).toBe(2);
+  });
+
+  it('does not let protected collapsed messages consume the active-room window', () => {
+    const sim = createSim();
+    const { mod } = installModule({ activeLimit: 5, archiveLimit: 100 });
+    const log = sim.currentLog();
+
+    const sepA = sim.addSeparator('Room A', true);
+    sim.collapseSep(sepA);
+    for (let i = 1; i <= 12; i += 1) sim.displayMessage(data(i));
+    expect(renderedIds(log)).toHaveLength(12);
+    expect(sepA.querySelector('.chat-room-sep-header').dataset.messages).toBe('12');
+
+    const sepB = sim.addSeparator('Room B', true);
+    for (let i = 13; i <= 20; i += 1) sim.displayMessage(data(i));
+
+    // All 12 protected messages stay, and Room B still keeps its 5-message window.
+    expect(renderedIds(log)).toEqual([
+      ...Array.from({ length: 12 }, (_, k) => `m-${1 + k}`),
+      ...Array.from({ length: 5 }, (_, k) => `m-${16 + k}`),
+    ]);
+    expect(mod.getStats().activeRendered).toBe(17);
+    expect(mod.getStats().archiveSize).toBe(3);
+    expect(mod.getStats().retired).toBe(3);
+    expect(sepA.isConnected).toBe(true);
+    expect(sepB.isConnected).toBe(true);
+    expect(sepA.querySelector('.chat-room-sep-header').dataset.messages).toBe('12');
+    expect(window.ChatRoomMessageGetById('m-12').isConnected).toBe(true);
+    expect(window.ChatRoomMessageGetById('m-13').isConnected).toBe(false);
+    expect(window.ChatRoomMessageGetById('m-13')).not.toBeNull();
+
+    for (let i = 21; i <= 30; i += 1) sim.displayMessage(data(i));
+    expect(renderedIds(log)).toEqual([
+      ...Array.from({ length: 12 }, (_, k) => `m-${1 + k}`),
+      ...Array.from({ length: 5 }, (_, k) => `m-${26 + k}`),
+    ]);
+    expect(mod.getStats().activeRendered).toBe(17);
+    expect(mod.getStats().archiveSize).toBe(13);
+    expect(sepA.querySelector('.chat-room-sep-header').dataset.messages).toBe('12');
+  });
+});
+
+describe('chat retention v1.1 - archived reply navigation and search', () => {
+  it('navigates from the reply indicator click to an archived message before the native handler queries the log', () => {
+    const sim = createSim();
+    const { mod, disposers, diagnostics } = installModule({ activeLimit: 2, archiveLimit: 10 });
+
+    const input = document.createElement('textarea');
+    input.id = 'InputChat';
+    document.body.appendChild(input);
+    window.ChatRoomMessageGetReplyId = () => input.getAttribute('reply-id');
+
+    const indicator = document.createElement('div');
+    indicator.id = 'chat-room-reply-indicator';
+    const button = document.createElement('button');
+    button.id = 'chat-room-reply-indicator-text';
+    const label = document.createElement('span');
+    label.className = 'button-label';
+    button.appendChild(label);
+    indicator.appendChild(button);
+    document.body.appendChild(indicator);
+
+    const nativeTargets = [];
+    button.addEventListener('click', () => {
+      const found = document.querySelector(`#TextAreaChatLog [msgid="${input.getAttribute('reply-id')}"]`);
+      const msg = found ? found.parentElement : null;
+      if (!msg) return;
+      nativeTargets.push(msg);
+      window.ChatRoomScrollToReplyID(msg);
+      msg.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    });
+
+    for (let i = 1; i <= 4; i += 1) sim.displayMessage(data(i));
+    sim.state.scrollCalls.length = 0;
+
+    input.setAttribute('reply-id', 'm-1');
+    label.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+
+    expect(nativeTargets).toHaveLength(1);
+    const restored = nativeTargets[0];
+    expect(restored.getAttribute('data-bco-restored')).toBe('true');
+    expect(restored.querySelector('[msgid]').getAttribute('msgid')).toBe('m-1');
+    expect(restored.isConnected).toBe(true);
+    expect(sim.state.scrollCalls.length).toBeGreaterThanOrEqual(1);
+    expect(sim.state.scrollCalls.every((call) => call === restored)).toBe(true);
+    expect(sim.currentLog().firstElementChild).toBe(restored);
+    expect(sim.currentLog().querySelectorAll('[data-bco-restored="true"]')).toHaveLength(1);
+    expect(mod.getStats().restored).toBe(1);
+
+    // Clicking again for the same target reuses the rendered temporary node.
+    label.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    expect(nativeTargets).toHaveLength(2);
+    expect(nativeTargets[1]).toBe(restored);
+    expect(sim.currentLog().querySelectorAll('[data-bco-restored="true"]')).toHaveLength(1);
+    expect(mod.getStats().restored).toBe(1);
+
+    // Unknown/evicted reply id: nothing is restored and the native handler finds nothing.
+    input.setAttribute('reply-id', 'gone');
+    label.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    expect(nativeTargets).toHaveLength(2);
+    expect(mod.getStats().restored).toBe(1);
+
+    // Active target: no restore; the native handler gets the rendered message.
+    input.setAttribute('reply-id', 'm-4');
+    label.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    expect(nativeTargets).toHaveLength(3);
+    expect(nativeTargets[2].isConnected).toBe(true);
+    expect(nativeTargets[2].getAttribute('data-bco-restored')).toBeNull();
+    expect(mod.getStats().restored).toBe(1);
+
+    // Dispose removes the listener and the temporary node.
+    disposers[0]();
+    expect(sim.currentLog().querySelectorAll('[data-bco-restored="true"]')).toHaveLength(0);
+    input.setAttribute('reply-id', 'm-2');
+    label.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    expect(nativeTargets).toHaveLength(3);
+    expect(sim.currentLog().querySelectorAll('[data-bco-restored="true"]')).toHaveLength(0);
+    expect(diagnostics.error).toHaveLength(0);
+  });
+
+  it('removes the restored message on its single bounded timeout and clears the timer on removal', () => {
+    const sim = createSim();
+    const originalSetTimeout = window.setTimeout;
+    const originalClearTimeout = window.clearTimeout;
+    const timeouts = [];
+    const cleared = [];
+    window.setTimeout = (fn, ms) => {
+      timeouts.push({ fn, ms });
+      return 9000 + timeouts.length;
+    };
+    window.clearTimeout = (id) => {
+      cleared.push(id);
+    };
+
+    let disposers = [];
+    try {
+      const installed = installModule({ activeLimit: 2, archiveLimit: 10 });
+      disposers = installed.disposers;
+      const { mod } = installed;
+
+      for (let i = 1; i <= 4; i += 1) sim.displayMessage(data(i));
+      window.ChatRoomScrollToReplyID(window.ChatRoomMessageGetById('m-1'));
+      expect(timeouts).toHaveLength(1);
+      expect(timeouts[0].ms).toBe(BCO_LIMITS.CHAT_RESTORE_VISIBLE_MS);
+      expect(mod.getStats().restoredVisible).toBe(true);
+
+      // The one-shot timeout removes the temporary node.
+      timeouts[0].fn();
+      expect(mod.getStats().restoredVisible).toBe(false);
+      expect(sim.currentLog().querySelectorAll('[data-bco-restored="true"]')).toHaveLength(0);
+
+      // Restoring a new target clears the old timer and keeps only one node.
+      window.ChatRoomScrollToReplyID(window.ChatRoomMessageGetById('m-1'));
+      expect(timeouts).toHaveLength(2);
+      window.ChatRoomScrollToReplyID(window.ChatRoomMessageGetById('m-2'));
+      expect(timeouts).toHaveLength(3);
+      expect(cleared).toContain(9000 + 2);
+      expect(sim.currentLog().querySelectorAll('[data-bco-restored="true"]')).toHaveLength(1);
+
+      // Dispose removes the node and clears the pending timer; no new timers start.
+      disposers[0]();
+      expect(cleared).toContain(9000 + 3);
+      expect(sim.currentLog().querySelectorAll('[data-bco-restored="true"]')).toHaveLength(0);
+      expect(timeouts).toHaveLength(3);
+      expect(mod.getStats().restoredVisible).toBe(false);
+    } finally {
+      if (disposers[0]) disposers[0]();
+      window.setTimeout = originalSetTimeout;
+      window.clearTimeout = originalClearTimeout;
+    }
+  });
+
+  it('exposes read-only bounded search over active messages and archived records', () => {
+    const sim = createSim();
+    const { mod, disposers } = installModule({ activeLimit: 5, archiveLimit: 6 });
+
+    for (let i = 1; i <= 12; i += 1) {
+      sim.displayMessage(
+        data(i, {
+          sender: i % 2 ? 2 : 3,
+          name: i === 7 ? 'Bob' : 'Alice',
+          text: i === 1 ? 'evicted needle' : `message m-${i}`,
+        }),
+      );
+    }
+    // Active: m-8..m-12 ; archived retained: m-2..m-7 (m-1 evicted by archiveLimit 6).
+    expect(typeof mod.publicApi).toBe('object');
+    expect(typeof mod.publicApi.searchChat).toBe('function');
+
+    const active = mod.publicApi.searchChat('message m-10');
+    expect(active).toEqual([
+      { msgId: 'm-10', name: 'Alice', content: 'message m-10', time: '12:00', archived: false },
+    ]);
+
+    const archived = mod.publicApi.searchChat('MESSAGE M-4');
+    expect(archived).toEqual([
+      { msgId: 'm-4', name: 'Alice', content: 'message m-4', time: '12:00', archived: true },
+    ]);
+
+    const byName = mod.publicApi.searchChat('bob');
+    expect(byName.map((r) => r.msgId)).toEqual(['m-7']);
+    expect(byName[0].archived).toBe(true);
+
+    // Newest first: active messages in reverse order, then archived records newest first.
+    const all = mod.publicApi.searchChat('message m-', { limit: 10 });
+    expect(all.map((r) => r.msgId)).toEqual([
+      'm-12', 'm-11', 'm-10', 'm-9', 'm-8', 'm-7', 'm-6', 'm-5', 'm-4', 'm-3',
+    ]);
+    expect(all.slice(0, 5).every((r) => r.archived === false)).toBe(true);
+    expect(all.slice(5).every((r) => r.archived === true)).toBe(true);
+    expect(all.every((r) => typeof r === 'object' && r.nodeType === undefined)).toBe(true);
+    expect(Object.keys(all[0]).sort()).toEqual(['archived', 'content', 'msgId', 'name', 'time']);
+
+    // Limit clamps: minimum 1, maximum BCO_LIMITS.CHAT_SEARCH_RESULTS.
+    expect(mod.publicApi.searchChat('message m-', { limit: 0 })).toHaveLength(1);
+    expect(mod.publicApi.searchChat('message m-', { limit: -5 })).toHaveLength(1);
+    expect(mod.publicApi.searchChat('message m-', { limit: 1000 })).toHaveLength(11);
+    expect(mod.publicApi.searchChat('message m-', { limit: Number.NaN })).toHaveLength(11);
+    expect(mod.publicApi.searchChat('message m-', null)).toHaveLength(11);
+    expect(mod.publicApi.searchChat('message m-').length).toBeLessThanOrEqual(20);
+
+    // Empty, invalid and absent queries never match and never throw.
+    expect(mod.publicApi.searchChat('')).toEqual([]);
+    expect(mod.publicApi.searchChat('   ')).toEqual([]);
+    expect(mod.publicApi.searchChat(null)).toEqual([]);
+    expect(mod.publicApi.searchChat(42)).toEqual([]);
+    expect(mod.publicApi.searchChat({})).toEqual([]);
+    expect(mod.publicApi.searchChat('not present')).toEqual([]);
+    expect(mod.publicApi.searchChat('evicted needle')).toEqual([]);
+
+    // Search never mutates the chat log or archive.
+    const beforeIds = renderedIds(sim.currentLog());
+    const beforeArchive = mod.getStats().archiveSize;
+    mod.publicApi.searchChat('message m-');
+    expect(renderedIds(sim.currentLog())).toEqual(beforeIds);
+    expect(mod.getStats().archiveSize).toBe(beforeArchive);
+
+    // Valid non-empty queries are counted; empty/invalid ones are not.
+    // Valid calls above: message m-10, MESSAGE M-4, bob, all, limit 0,
+    // limit -5, limit 1000, NaN, null options, default limit, not present,
+    // evicted needle, final message m- = 13.
+    expect(mod.getStats().searchCalls).toBe(13);
+    disposers[0]();
+    expect(mod.publicApi.searchChat('message')).toEqual([]);
   });
 });

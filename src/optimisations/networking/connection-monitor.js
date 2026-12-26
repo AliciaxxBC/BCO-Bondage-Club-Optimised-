@@ -4,14 +4,15 @@
  * Observes ServerConnect, ServerDisconnect and ServerReconnecting after the
  * base game handled them. It never changes connection handling, never clears
  * or resends queued messages, and never adds network traffic. A disconnect
- * with queued outgoing messages produces one concise warning with the count.
+ * with queued outgoing messages or chat messages still awaiting a server echo
+ * produces one concise warning with the counts. Nothing is resent or cleared.
  */
 import { readRateLimitQueue } from './server-state.js';
 
 /**
- * @param {{ win: any, diagnostics: any }} deps
+ * @param {{ win: any, diagnostics: any, chatTracker?: any }} deps
  */
-export function createConnectionMonitor({ win, diagnostics }) {
+export function createConnectionMonitor({ win, diagnostics, chatTracker = null }) {
   /** @type {boolean | null} */
   let connected = null;
   let disconnected = false;
@@ -56,11 +57,32 @@ export function createConnectionMonitor({ win, diagnostics }) {
         connected = false;
         diagnostics.note('net.connected', false);
         diagnostics.counter('net.disconnects');
-        if (queueKnown && pending > 0) {
+        const hadQueued = queueKnown && pending > 0;
+        let chatPending = 0;
+        if (chatTracker && typeof chatTracker.countAtRisk === 'function') {
+          try {
+            chatPending = Number(chatTracker.countAtRisk()) || 0;
+          } catch {
+            chatPending = 0;
+          }
+        }
+        if (hadQueued) {
           diagnostics.counter('net.disconnectQueued', pending);
-          diagnostics.event(`Disconnected with ${pending} outgoing message(s) still queued.`);
+        }
+        if (hadQueued || chatPending > 0) {
+          const eventParts = [];
+          const warnParts = [];
+          if (hadQueued) {
+            eventParts.push(`${pending} outgoing message(s) still queued`);
+            warnParts.push(`${pending} outgoing message(s) were still queued`);
+          }
+          if (chatPending > 0) {
+            eventParts.push(`${chatPending} chat message(s) awaiting server confirmation`);
+            warnParts.push(`${chatPending} chat message(s) were awaiting server confirmation`);
+          }
+          diagnostics.event(`Disconnected with ${eventParts.join(' and ')}.`);
           diagnostics.warn(
-            `Connection lost while ${pending} outgoing message(s) were still queued. ` +
+            `Connection lost while ${warnParts.join(' and ')}. ` +
             'BCO does not resend them automatically.'
           );
         }

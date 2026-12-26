@@ -208,7 +208,8 @@ export function createInputResizeCoalescer({ win, diagnostics, now = Date.now } 
 /**
  * Create the BCO rendering module (id: 'rendering').
  * The module factory is exported so tests and future modules can build a
- * fresh instance. The production instance lives in `renderingModules`.
+ * fresh instance. The production instances live in `renderingModules` in
+ * `src/optimisations/rendering/index.js`.
  */
 export function createRenderingModule() {
   /** @type {ReturnType<typeof createInputResizeCoalescer> | null} */
@@ -269,6 +270,3 @@ export function createRenderingModule() {
     },
   };
 }
-
-/** Production module list consumed by the lead's entry point. */
-export const renderingModules = [createRenderingModule()];

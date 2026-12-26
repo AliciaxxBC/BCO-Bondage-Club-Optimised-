@@ -80,6 +80,48 @@ Limits of the browser benchmark:
 - Absolute numbers depend on machine, browser version and power settings; compare the two
   variants within the same run.
 
+## v1.1 benchmark (`scripts/benchmark-v11.mjs`)
+
+`scripts/benchmark-v11.mjs` generates `benchmarks/v1.1-report.md` with the ten required
+sections (environment/game version, browser/hardware, baseline results, BCO results,
+methodology, sample counts, medians/percentiles where measured, limitations, regression
+findings, conclusions). It compares the built `dist/bco.user.js` against baseline R135-style
+simulation for:
+
+- **Chat append at 5,000 messages:** JSDOM append loop, rendered messages, DOM nodes and
+  archive record count (baseline keeps all messages in the DOM; BCO keeps 50 rendered and up
+to 300 lightweight records).
+- **Collapsed separator workload:** 500 hidden messages in a collapsed room section; both
+  variants must keep the section's messages, hidden flags and header count. This measures the
+  extra BCO protection-scan cost while collapsed (DOM is equal by design).
+- **Canvas text wrapping:** repeated `fragmentText` calls measuring `measureText` calls and base
+  calls for baseline vs BCO (cold cache then steady-state hits), using the R135-faithful
+  simulator.
+- **Idle server queue:** repeated `ServerSendQueueProcess` pumps counted with the base pump call
+  counter for baseline vs BCO (`runtime` module).
+- **Browser layout proxy excerpt:** embeds the current `benchmarks/browser-results.md` if
+  present. Run `npm run benchmark:browser` first, and run `benchmark-v11.mjs` after the final
+  build so the artifact hash/size and browser excerpt match the release.
+
+Reproduce:
+
+```bash
+npm run build
+node --expose-gc scripts/benchmark.mjs
+npm run benchmark:browser
+node --expose-gc scripts/benchmark-v11.mjs
+```
+
+Limits of the v1.1 benchmark:
+
+- All chat/wrap/idle workloads are JSDOM/Node simulations of R135 functions; they are not the
+  live game, do not include paint/raster/GPU or networking, and JSDOM timings vary.
+- The collapsed-separator workload uses simulated R135 collapse semantics; browser rendering
+  of the hidden section is not measured.
+- No live logged-in FPS, frame-time percentile or heap profile exists. The headless startup
+  smoke test only shows that BCO starts and hooks correctly on the live R135 page.
+- Real installed CRABS/BCX/BCTweaks are not executed.
+
 ## Limitations
 
 - **No layout engine in JSDOM.** JSDOM does not compute CSS layout, paint, scrolling, or
@@ -96,6 +138,9 @@ Limits of the browser benchmark:
   significant.
 - **Heap numbers are rough.** Without `--expose-gc` they are not reported. With it, JSDOM
   and Node internal allocations are included and vary between runs.
-- **Archive limit.** The BCO archive is bounded (`BCO_LIMITS.CHAT_ARCHIVE_ENTRIES`), so
+- **Archive limit.** The BCO archive is bounded (`BCO_LIMITS.CHAT_ARCHIVE_ENTRIES = 300`), so
   lookups for messages older than the archive intentionally return `null`; the benchmark
   uses `N-80`, which stays inside the archive for the tested sizes.
+- **Heap column.** `benchmarks/results.md` reports heap delta only when Node runs with
+  `--expose-gc`; without it the column is `n/a`. Treat the heap delta as a Node/JSDOM
+  simulation metric, not as live-game memory usage.

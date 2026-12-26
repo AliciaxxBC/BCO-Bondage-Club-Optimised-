@@ -1,78 +1,106 @@
-# BCO - Bondage Club Optimised
+# BCO — Bondage Club Optimised
 
-BCO is a userscript for [Bondage Club](https://www.bondageprojects.com/club_game/) that makes long sessions faster and more stable. It keeps the same game, the same look and the same features. It works automatically after installation: there is no menu, dashboard or start command.
+BCO is a standalone Violentmonkey userscript for **Bondage Club**. It makes the game do less unnecessary work without changing gameplay, visuals, animations, chat behaviour, message order, autoscroll, replies or normal network behaviour. It starts automatically, has no settings interface and has no runtime dependencies.
 
-- **Version:** 1.0.0
-- **License:** MIT (see [LICENSE](LICENSE))
-- **Game target:** Bondage Club R135 (live), using the Mod SDK that ships with the game
-- **Source:** <https://github.com/AliciaxxBC/BCO-Bondage-Club-Optimised->
+- **Current version:** 1.1.0
+- **Game target:** Bondage Club R135 (uses the game's official Mod SDK v1.2.0)
+- **Production userscript:** https://raw.githubusercontent.com/AliciaxxBC/BCO-Bondage-Club-Optimised-/main/dist/bco.user.js
 
-## Install (Violentmonkey)
+## Installation
 
-1. Install the [Violentmonkey](https://violentmonkey.github.io/) extension in your browser.
-2. Open the install link: <https://raw.githubusercontent.com/AliciaxxBC/BCO-Bondage-Club-Optimised-/main/dist/bco.user.js>
-3. Confirm the installation in Violentmonkey.
-4. Open Bondage Club and play. BCO starts by itself. The browser console shows one line:
-   `[BCO] v1.0.0 active: 4/4 modules.`
+1. Install Violentmonkey in your browser.
+2. Open the production userscript URL above (or use the Violentmonkey dashboard's install-from-URL option). Violentmonkey shows the install page; confirm the install.
+3. Open Bondage Club R135. BCO starts automatically at page load. No command, menu or dashboard is needed. When active, the browser console shows one line:
 
-BCO updates through Violentmonkey. The userscript metadata points `@updateURL` and `@downloadURL` to the published `main` artifact, so later releases do not need a manual reinstall.
+   ```text
+   [BCO] v1.1.0 active: 6/6 modules.
+   ```
 
-BCO runs only on the official Bondage Club game pages over HTTPS: `bondageprojects.elementfx.com`, `bondageeurope.com`, `bondage-europe.com` (with or without `www.`) under `/R*/BondageClub/`, and `bondage-asia.com/club/R*/` (with or without `www.`). It needs no special permissions (`@grant none`) and loads no code from other sites (`@require` is not used).
+Violentmonkey checks the userscript update URL on its normal update schedule.
 
-## What BCO does
+## What BCO v1.1 optimises
 
-| Area | Optimisation | What you will notice |
-| --- | --- | --- |
-| Chat display | Keeps the newest 50 messages in the active chat log. Older messages move to a bounded in-memory archive of 300 detached entries. | Long chats stay light. Scrolling, autoscroll, whispers, emotes, system messages, message order and room separators keep working (see the collapsed-separator caveat in Known limitations). |
-| Chat history | Adds an archive fallback to the game's own reply lookup (`ChatRoomMessageGetById`). | Reply previews for older messages still show the sender name, content and type. |
-| Memory | Caps the sent-input recall history (`ChatRoomLastMessage`, used by PageUp/PageDown) at the newest 200 entries. | Recall keeps working for the newest 200 sent inputs instead of the array growing all session. |
-| Memory | On a normal room leave, asks the game's own `CharacterDeleteAllOnline()` to release the room's `Online-*` character cache entries. | The global character list no longer keeps people from every room you visited. |
-| Rendering | Coalesces the chat input resize handler (`ChatRoomChatInputChangeHandler`) to at most one resize pass per animation frame, using only the latest input value. | Typing fast does fewer forced layouts. The input still grows and shrinks normally. |
-| Reliability | Watches outgoing sends and connection events without changing them. | No extra traffic, no retries, no changed protocol. BCO warns once in the console when the game's send queue is held back by the rate limit, or when the connection drops while messages are still queued. |
+### Chat
 
-Bondage Club R135 has no built-in chat message search or persistent chat log: its chat history is the visible chat log plus DOM-based reply helpers. BCO keeps those reply helpers working for up to 300 retired messages through its in-memory archive. It does not create a second chat-history system and does not store chat on disk.
+- Keeps the active chat log at up to **50 unprotected messages**. Messages protected inside collapsed room sections do not consume this window, so a collapsed section can make the DOM exceed 50 while it stays collapsed.
+- Retired messages become **lightweight plain records** in a bounded **300-entry** archive instead of hundreds of detached DOM elements. Each record keeps the message ID, class names, sender/target/time data, sender name and text content.
+- **Collapsed room separators are protected.** Messages hidden inside a collapsed room section stay in the log while that section is collapsed, so uncollapsing shows the same messages and counters as normal Bondage Club. Normal pruning of unprotected messages resumes after uncollapse and on later appends. When the whole log is one collapsed separator followed only by its protected messages, a cached-shape fast path skips the child scan on later appends until the shape changes.
+- **Archived messages still resolve** through `ChatRoomMessageGetById` as a fresh lightweight element, so reply previews and reply setting keep working for retained messages.
+- **Reply navigation to archived messages** restores one temporary plain-text message node (up to 6 seconds, or until the next append/clear) so the game's own reply indicator can scroll to it. Original markup and listeners are not restored.
+- **Search API:** `BCO.searchChat(query, { limit })` searches active and retained archived messages (newest first, up to 50 results). This is the supported alternative to browser Ctrl+F for messages outside the active DOM. There is no custom chat UI.
+- Sent-message recall history (`ChatRoomLastMessage`, used by PageUp/PageDown) stays capped at **200 entries**, trimmed after the game and lower-priority addon hooks finish.
 
-## Compatibility
+### Rendering
 
-- **Official Mod SDK.** BCO uses the Mod SDK that the game already loads (`window.bcModSdk`, v1.2.0). It registers one mod named `BCO`, uses only `hookFunction`, never uses `patchFunction`, does not bundle a second SDK copy and does not hide SDK warnings.
-- **CRABS.** BCO never changes, removes or mutates the new message. The oldest rendered messages are retired just before the base game appends the next message, after those older messages were fully processed by display hooks (highlighting, hover data, notifications). BCO adds no competing chat store; the retired elements are the game's own already-processed nodes. See [AGENTS.md](AGENTS.md) for the source-based CRABS analysis.
-- **BCX and other Mod SDK addons.** BCO registers ordinary hooks in the shared Mod SDK chain and does not overwrite other mods' hooks.
-- **Missing game functions.** If an optional function is not present in a game version, BCO skips that hook with one short `[BCO]` info line and keeps the other optimisations running. If the Mod SDK itself is missing, BCO does nothing and sets `window.BCO.status` to `skipped`.
+- Caches `fragmentText(text, maxWidth)` results in a bounded **256-entry** cache keyed by the current `MainCanvas.font`, text and width. Callers receive fresh array copies and the base function's output and errors are unchanged.
+- Existing R135 `DrawTextFit`/`DrawingGetTextSize` memoisation is reused, not duplicated.
+- Chat input resize events are coalesced to one update per animation frame (unchanged from v1.0.0).
+
+### Runtime
+
+- Hooks `ServerSendQueueProcess` and skips the base queue-pump work when the outbound queue is readable and empty. With queued messages, or if the queue cannot be read, the base function runs unchanged. No timers, polling or animation loops are added.
+
+### Memory
+
+- Clears three pure-computation memo caches from R135 (`DrawingGetTextSize`, `RectFitIntoRect`, `ExtendedItemRequirementCheckMessageMemo`) after a normal room leave once `ChatRoomData` is gone, and on dispose. These caches only hold recomputable text/geometry/requirement results; image, audio, outfit and character resources are not cleared.
+- Keeps the existing room-leave cleanup of offline `Online-*` characters and the 200-entry history cap.
+
+### Networking and reliability
+
+- Adds **echo-confirmation diagnostics**: BCO remembers a bounded list (32 entries) of outgoing chat, emote and self-whisper payloads and matches them against the game's own `ChatRoomMessage` echo `MsgId`. R135 displays whispers to other members locally and the server does not echo them, so those whispers are not tracked. BCO counts queued, confirmed, unconfirmed and at-risk messages, and the existing disconnect warning now includes the number of messages still queued or awaiting confirmation.
+- BCO never resends, retries, drops, reorders, duplicates or bypasses rate limits. It does not change the protocol and does **not** claim to fix random voids; it only reports what the game's own queue and echo show.
+
+### Compatibility and architecture
+
+- Six small modules (`chat-retention`, `memory`, `rendering`, `rendering-text`, `runtime`, `networking`) behind one Mod SDK registration named `BCO`, using only `hookFunction` (no `patchFunction`, no bundled SDK copy, one registration).
+- 14 SDK hooks in total. A central hook registry records owner, module, target, priority, purpose, dependencies, lifecycle, failure state and cleanup, and rejects a second hook on an already-owned target (`hooks.conflicts`). Missing targets are skipped gracefully; a failed module cannot stop the others.
+- Frozen public handle `window.BCO`: `version`, `status`, `dispose()`, `getDiagnostics()` and `searchChat(query, { limit })`. `getDiagnostics()` includes a hook-registry snapshot in `hooks`.
+- No runtime dependencies, no new network requests, no permanent timers/polling loops, no settings UI.
 
 ## Diagnostics
 
-There is nothing to configure. To inspect BCO, open the browser console:
+Open the browser console and run:
 
 ```js
-BCO.version
-BCO.status                  // 'active', 'skipped', 'failed' or 'disposed' after dispose()
-BCO.getDiagnostics()        // module status, counters, state and recent events (detached copy)
-BCO.dispose()               // removes BCO hooks and unloads the mod until the page is reloaded
+BCO.getDiagnostics()
 ```
 
-`BCO.getDiagnostics()` returns `{ version, status, modules: [{ id, status, stats }], diagnostics: { counters, state, events } }`. Counters and state keys are capped (64), and the event list is a ring buffer of 50 entries. BCO writes one startup info line and one warning per real incident; it does not log per message.
+It returns the version, live status, per-module status and stats, bounded counters/state and a small bounded event list. `BCO.searchChat('text')` searches the retained chat history (results contain `msgId`, `name`, `content`, `time`, `archived`). `BCO.dispose()` unloads BCO's Mod SDK mod and clears its hooks/state.
 
-## Known limitations (v1.0.0)
+## Known limitations
 
-- The active chat DOM holds about 50 messages. Browser find (Ctrl+F), scripts and addons that query `#TextAreaChatLog` directly (instead of using the game's reply helpers) see only those 50 messages.
-- The archive is in memory only, holds the 300 newest retired messages, and is cleared when the chat log is removed or the page is reloaded. Reply previews for archived messages still show the sender name, content and type, and the reply lookup used when setting a reply resolves archived messages. Clicking the reply indicator for a retired message does nothing, because the game's indicator handler queries the active log directly. Messages older than 300 retired entries are not found by the reply helpers and show the game's normal "message not found" behaviour.
-- When a room separator is collapsed, the game hides new non-player messages inside the log and counts them in the separator header. After more than 50 messages in that collapsed room, BCO keeps only the newest 50 rendered messages. Uncollapsing then shows those 50 messages, while the header counter still shows the game's total count for the collapsed room.
-- On a normal room leave, `Online-*` entries are released at once. An addon that searches the global `Character` list for a person from a room you already left will not find that cached entry; the game creates it again when the person is needed.
-- The chat input height now updates on the next animation frame instead of synchronously in every `input` event. The final size is the same; the change happens at most one frame later.
-- Networking features are diagnostics only. BCO does not stop rate-limit queueing, does not resend messages lost after a disconnect and does not change reconnection. The cause of "random void" messages is not fixed; BCO only makes rate-limit backpressure and disconnects with queued messages visible, and keeps bounded counters for diagnosis.
-- There are no user settings in v1.0.0. Every optimisation is automatic.
-- BCO v1.0.0 was tested with unit tests, a simulated R135 chat pipeline in JSDOM, a headless Chromium layout benchmark, and a live R135 page startup smoke test in headless Chrome without logging in. In that smoke test BCO registered, all four modules became active, 11 hooks were installed through the game's Mod SDK, and the console showed one `[BCO]` info line with no SDK warnings. Live gameplay with an account (chat messages, room changes) and coexistence with real CRABS/BCX installations were **not** exercised. See [benchmarks/results.md](benchmarks/results.md) and [benchmarks/browser-results.md](benchmarks/browser-results.md) for the measured numbers and their limits.
-- The Mod SDK is experimental. It only keeps collaborating mods compatible when they use it correctly; BCO cannot guarantee compatibility with addons that patch game functions in other ways.
+- **Browser Ctrl+F** still sees only messages in the active DOM (plus protected collapsed-section messages while collapsed and a temporary restored message when present). Use `BCO.searchChat` for the active window plus retained archive; messages older than the 50 active + 300 archived records are no longer available to search.
+- **Collapsed sections keep real DOM nodes.** The 50-message window counts only unprotected messages; messages inside collapsed sections stay in the DOM on top of it. A collapsed room section with more than 50 messages can therefore make the log hold more than 50 message nodes. This is intentional so uncollapsing preserves the original messages, counters and listeners.
+- **Archived lookups are lightweight.** `ChatRoomMessageGetById` for a retired message returns a detached synthetic element with the saved class names, data attributes, sender name and text content. It has no original buttons, nested markup or event listeners. Restored reply targets are temporary plain-text nodes (one at a time, removed within 6 seconds or on the next append/clear). Messages older than the archive use the game's normal missing-message behaviour.
+- **Networking is observation-only.** Random voids are not proven fixed. Echo tracking only matches the player's own chat, emote and self-whisper echoes that carry the dictionary `MsgId`; whispers to other members are displayed locally by R135 and are not tracked. Pending entries have no time-based expiry and count as unconfirmed only when evicted from the 32-entry pending list or counted at disconnect. Connection loss still leaves delivery uncertain and BCO does not resend.
+- **History trim coverage.** The 200-entry recall trim runs at hook priority 20, after the base game and the inspected CRABS/BCX writes (priorities 0–10). A future addon that writes history at a higher priority could add entries after BCO's trim.
+- **Memo-cache cleanup** is verified against R135 source and simulated cache counters, not live heap profiling. Cleared caches are recomputed on next use, which may cause a small one-time cost after a room leave.
+- **Benchmarks are proxies.** In the layout-less JSDOM simulation, BCO's append loop takes more script time than a plain unbounded append because of retention work. In the real headless Chromium layout proxy, the bounded log is much faster at high message counts. No logged-in live-session FPS, frame-time or heap profile is claimed.
+- **Compatibility testing is limited.** BCO has been tested with a source-faithful R135 simulator, a headless Chromium startup smoke test on the real R135 page (not logged in) and source inspection of CRABS and BCX. Real installed CRABS, BCX or BCTweaks sessions and automatic Violentmonkey installation were not tested.
+
+## Verification snapshot (v1.1.0)
+
+- `npm run check`: 18 test files / 237 tests passed; 19/19 distribution checks passed; artifact 97,807 bytes, sha256 `90fc1f991b0f14f0…`.
+- Live R135 startup smoke test (headless Chrome, not logged in, CDP-injected built userscript): 6/6 modules active, 14 Mod SDK hooks, 0 direct patches, one startup line, no console errors/SDK warnings; `runtime.idlePumpsSkipped` rose during real idle frames (108 in that run); a repeated `fragmentText` call returned a cache hit (`hits: 1`, `cacheSize: 1`). This is a startup smoke test only, not logged-in gameplay.
+- Benchmarks (proxies, same-build comparisons): see [`benchmarks/v1.1-report.md`](benchmarks/v1.1-report.md), [`benchmarks/results.md`](benchmarks/results.md) and [`benchmarks/browser-results.md`](benchmarks/browser-results.md).
+
+See [`benchmarks/v1.1-report.md`](benchmarks/v1.1-report.md) for the full v1.1 measurements, methodology, regressions and conclusions.
 
 ## Development
 
-Build, test and release instructions are in [QUICKSTART.md](QUICKSTART.md). Architecture, ownership, hook targets and integration rules are in [ARCHITECTURE-MAP.md](ARCHITECTURE-MAP.md) and [AGENTS.md](AGENTS.md). The production userscript is [dist/bco.user.js](dist/bco.user.js).
+- [`QUICKSTART.md`](QUICKSTART.md) — install, build, test, benchmark and add a module.
+- [`AGENTS.md`](AGENTS.md) — engineering rules, ownership, hooks, test/release procedure.
+- [`ARCHITECTURE-MAP.md`](ARCHITECTURE-MAP.md) — how bootstrap, SDK, hooks, modules and data flows interlock.
+- [`docs/INTEGRATION-CONTRACT.md`](docs/INTEGRATION-CONTRACT.md) — module/context API and source-verified game facts.
 
 ```bash
 npm install
-npm run check            # build, unit and integration tests, verify dist/bco.user.js
+npm run check                 # build + Vitest suite + distribution checks
+npm run benchmark:browser     # headless Chromium layout proxy
+node --expose-gc scripts/benchmark-v11.mjs
 ```
 
-## Version and release
+## Version history
 
-- `1.0.0` - first release: core Mod SDK integration, chat retention with reply-compatible archive, sent-history cap, room leave cleanup, chat input resize coalescing, and observation-only networking diagnostics.
+- **1.1.0** — lightweight chat history records and collapsed-separator protection, archived reply navigation, `BCO.searchChat`, `fragmentText` wrap cache, idle send-queue skip, R135 memo-cache cleanup after room leave, echo-confirmation diagnostics, module public API registry, six modules.
+- **1.0.0** — initial release: 50-message active chat window, 300 detached-element archive, archive-aware reply lookup, 200-entry history cap, chat input resize coalescing, room-leave character/memory cleanup, read-only networking diagnostics.

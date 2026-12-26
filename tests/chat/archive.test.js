@@ -1,98 +1,176 @@
 import { describe, expect, it } from 'vitest';
 import { createMessageArchive } from '../../src/optimisations/chat/archive.js';
 
-function el(name) {
-  const node = document.createElement('div');
-  node.textContent = name;
-  return node;
+function record(msgId, extra = {}) {
+  return {
+    msgId,
+    className: 'ChatMessage ChatMessageChat',
+    sender: '2',
+    target: null,
+    time: '12:00',
+    name: 'Alice',
+    content: `message ${msgId}`,
+    ...extra,
+  };
 }
 
 describe('createMessageArchive', () => {
-  it('stores elements and resolves them by message id', () => {
+  it('stores plain records and resolves them by message id', () => {
     const archive = createMessageArchive({ limit: 10 });
-    const a = el('a');
-    const b = el('b');
+    const a = record('m-1');
+    const b = record('m-2', { content: 'second' });
 
-    expect(archive.put(a, 'm-1')).toBe(0);
-    expect(archive.put(b, 'm-2')).toBe(0);
+    expect(archive.put(a)).toBe(0);
+    expect(archive.put(b)).toBe(0);
 
     expect(archive.size).toBe(2);
     expect(archive.limit).toBe(10);
-    expect(archive.get('m-1')).toBe(a);
-    expect(archive.get('m-2')).toBe(b);
-    expect(archive.has(a)).toBe(true);
-    expect(archive.has(el('other'))).toBe(false);
+    expect(archive.get('m-1')).toEqual({
+      msgId: 'm-1',
+      className: 'ChatMessage ChatMessageChat',
+      sender: '2',
+      target: null,
+      time: '12:00',
+      name: 'Alice',
+      content: 'message m-1',
+    });
+    expect(archive.get(2)).toBeNull();
+    expect(archive.get('m-2')).toEqual(b);
+    expect(archive.hasRecord('m-1')).toBe(true);
+    expect(archive.hasRecord('missing')).toBe(false);
     expect(archive.get('missing')).toBeNull();
     expect(archive.get(null)).toBeNull();
     expect(archive.get('')).toBeNull();
   });
 
-  it('evicts the oldest entries and removes their id mappings', () => {
-    const archive = createMessageArchive({ limit: 3 });
-    const nodes = [el('1'), el('2'), el('3'), el('4'), el('5')];
+  it('normalises record fields to bounded strings and ignores invalid input', () => {
+    const archive = createMessageArchive({ limit: 5 });
+    expect(archive.put(null)).toBe(0);
+    expect(archive.put(undefined)).toBe(0);
+    expect(archive.put('text')).toBe(0);
+    expect(archive.put(42)).toBe(0);
+    expect(archive.size).toBe(0);
 
-    nodes.forEach((node, i) => {
-      archive.put(node, `m-${i + 1}`);
+    archive.put({
+      msgId: 77,
+      className: 123,
+      sender: 0,
+      target: '',
+      time: undefined,
+      name: null,
+      content: '',
     });
+    expect(archive.get('77')).toEqual({
+      msgId: '77',
+      className: '',
+      sender: '0',
+      target: null,
+      time: null,
+      name: null,
+      content: null,
+    });
+  });
+
+  it('evicts the oldest records and removes their id mappings', () => {
+    const archive = createMessageArchive({ limit: 3 });
+    for (let i = 1; i <= 5; i += 1) archive.put(record(`m-${i}`));
 
     expect(archive.size).toBe(3);
     expect(archive.evicted).toBe(2);
     expect(archive.get('m-1')).toBeNull();
     expect(archive.get('m-2')).toBeNull();
-    expect(archive.get('m-3')).toBe(nodes[2]);
-    expect(archive.get('m-5')).toBe(nodes[4]);
-    expect(archive.has(nodes[0])).toBe(false);
+    expect(archive.get('m-3')).toEqual(record('m-3'));
+    expect(archive.get('m-5')).toEqual(record('m-5'));
   });
 
   it('returns the eviction count from put', () => {
     const archive = createMessageArchive({ limit: 2 });
-    expect(archive.put(el('1'), 'm-1')).toBe(0);
-    expect(archive.put(el('2'), 'm-2')).toBe(0);
-    expect(archive.put(el('3'), 'm-3')).toBe(1);
-    expect(archive.put(el('4'), 'm-4')).toBe(1);
+    expect(archive.put(record('m-1'))).toBe(0);
+    expect(archive.put(record('m-2'))).toBe(0);
+    expect(archive.put(record('m-3'))).toBe(1);
+    expect(archive.put(record('m-4'))).toBe(1);
     expect(archive.evicted).toBe(2);
   });
 
-  it('supports entries without a message id (for example room separators)', () => {
+  it('supports records without a message id', () => {
     const archive = createMessageArchive({ limit: 4 });
-    const sep = el('sep');
-    archive.put(sep, null);
+    archive.put(record(null, { content: 'system note' }));
 
     expect(archive.size).toBe(1);
-    expect(archive.has(sep)).toBe(true);
+    expect(archive.hasRecord(null)).toBe(false);
     expect(archive.get(null)).toBeNull();
-  });
-
-  it('ignores duplicate puts of the same element', () => {
-    const archive = createMessageArchive({ limit: 4 });
-    const a = el('a');
-    expect(archive.put(a, 'm-1')).toBe(0);
-    expect(archive.put(a, 'm-1')).toBe(0);
-    expect(archive.size).toBe(1);
+    const seen = [];
+    archive.scanNewest((entry) => {
+      seen.push(entry.content);
+    });
+    expect(seen).toEqual(['system note']);
   });
 
   it('keeps the newest mapping when a message id is reused', () => {
     const archive = createMessageArchive({ limit: 2 });
-    const older = el('older');
-    const newer = el('newer');
-    archive.put(older, 'same-id');
-    archive.put(newer, 'same-id');
-    expect(archive.get('same-id')).toBe(newer);
+    const older = record('same-id', { content: 'older' });
+    const newer = record('same-id', { content: 'newer' });
+    archive.put(older);
+    archive.put(newer);
+    expect(archive.get('same-id')).toEqual(newer);
 
-    archive.put(el('third'), 'm-3'); // evicts the older element only
-    expect(archive.get('same-id')).toBe(newer);
+    archive.put(record('m-3')); // evicts the older record only
+    expect(archive.get('same-id')).toEqual(newer);
     expect(archive.size).toBe(2);
+
+    archive.put(record('m-4')); // evicts the newer record now
+    expect(archive.get('same-id')).toBeNull();
+    expect(archive.get('m-4')).not.toBeNull();
   });
 
-  it('clears every held reference', () => {
+  it('scans records newest first and stops when the visitor returns false', () => {
     const archive = createMessageArchive({ limit: 5 });
-    const a = el('a');
-    archive.put(a, 'm-1');
+    archive.put(record('m-1'));
+    archive.put(record('m-2'));
+    archive.put(record('m-3'));
+
+    const all = [];
+    archive.scanNewest((entry) => {
+      all.push(entry.msgId);
+    });
+    expect(all).toEqual(['m-3', 'm-2', 'm-1']);
+
+    const limited = [];
+    archive.scanNewest((entry) => {
+      limited.push(entry.msgId);
+      return limited.length < 2;
+    });
+    expect(limited).toEqual(['m-3', 'm-2']);
+  });
+
+  it('never exposes internal record objects to visitors', () => {
+    const archive = createMessageArchive({ limit: 3 });
+    archive.put(record('m-1'));
+    const seen = [];
+    archive.scanNewest((entry) => {
+      seen.push(entry);
+      entry.msgId = 'mutated';
+      entry.content = 'mutated';
+    });
+    expect(seen).toHaveLength(1);
+    // The visitor got a copy: the stored record and its id mapping are intact.
+    expect(archive.get('m-1')).toEqual(record('m-1'));
+    expect(archive.get('mutated')).toBeNull();
+  });
+
+  it('clears every held reference and keeps the cumulative eviction count', () => {
+    const archive = createMessageArchive({ limit: 2 });
+    archive.put(record('m-1'));
+    archive.put(record('m-2'));
+    archive.put(record('m-3'));
+    expect(archive.evicted).toBe(1);
     archive.clear();
 
     expect(archive.size).toBe(0);
-    expect(archive.has(a)).toBe(false);
     expect(archive.get('m-1')).toBeNull();
+    expect(archive.get('m-2')).toBeNull();
+    expect(archive.get('m-3')).toBeNull();
+    expect(archive.evicted).toBe(1);
   });
 
   it('sanitises invalid limits', () => {

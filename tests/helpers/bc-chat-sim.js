@@ -4,6 +4,23 @@
  * IMPORTANT: This is a simulation. It reproduces the relevant R135 chat, memory and
  * networking behaviours inside JSDOM. It is not the real game and it has no layout engine.
  * The official Mod SDK v1.2.0 release file is evaluated unmodified as the SDK under test.
+ *
+ * R135 fidelity notes:
+ * - Room separators use `.chat-room-sep-collapse[aria-expanded="true|false"]`; collapsing
+ *   hides following siblings until the next separator; the header `.chat-room-sep-header`
+ *   carries `data-messages` for messages received while collapsed.
+ * - The reply indicator button queries `#TextAreaChatLog [msgid="..."]` directly and
+ *   returns when the message is not rendered; reply preview buttons capture the element
+ *   returned by `ChatRoomMessageGetById` when the reply is displayed.
+ * - `ChatRoomMessage` extracts `MsgId`/`ReplyId` from `data.Dictionary`. The game's
+ *   `ServerSendQueueProcess` adds `{ Tag: "MsgId", MsgId }` to ChatRoomChat payloads
+ *   (Chat/Emote/Whisper) when they are actually emitted.
+ * - `MainCanvas`, `DrawingGetTextSize`, `RectFitIntoRect` and
+ *   `ExtendedItemRequirementCheckMessageMemo` are top-level lexical bindings in R135,
+ *   not window properties. The simulation injects them as real global lexical bindings
+ *   (via a classic script element) so lexical lookups behave like the game.
+ * - `ServerSendRateLimitQueue` is exposed as a window property for test compatibility;
+ *   BCO's helpers also support the game's lexical binding path.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -83,6 +100,7 @@ const SIM_HTML = `<!DOCTYPE html>
       <div id="TextAreaChatLog" class="scroll-box" role="log"></div>
       <div id="chat-room-reply-indicator" hidden>
         <button id="chat-room-reply-indicator-text"><span class="button-label"></span></button>
+        <button id="chat-room-reply-indicator-close"></button>
       </div>
       <div id="chat-room-bot">
         <textarea id="InputChat" name="InputChat" maxlength="10000" autocomplete="off"></textarea>
@@ -96,10 +114,12 @@ const SIM_HTML = `<!DOCTYPE html>
 const OPTIONAL_FUNCTIONS = [
   'ChatRoomMessage',
   'ChatRoomMessageGetById',
+  'ChatRoomMessageGetReplyId',
   'ChatRoomMessageGetReplyName',
   'ChatRoomMessageGetReplyContent',
   'ChatRoomMessageGetType',
   'ChatRoomMessageSetReply',
+  'ChatRoomMessageReplyStop',
   'ChatRoomScrollToReplyID',
   'ChatRoomInputResize',
   'ChatRoomChatInputChangeHandler',
@@ -117,6 +137,7 @@ const OPTIONAL_FUNCTIONS = [
   'ServerConnect',
   'ServerDisconnect',
   'ServerReconnecting',
+  'fragmentText',
 ];
 
 /**
@@ -209,6 +230,15 @@ export function createSim(options = {}) {
     pendingMeta: null,
     msgCounter: 0,
     outboundSequence: 0,
+    outboundMsgCounter: 0,
+    serverQueueProcessCalls: 0,
+    measureTextCalls: 0,
+    fragmentTextBaseCalls: 0,
+    replyIndicatorClicks: 0,
+    replyPreviewClicks: 0,
+    scrollToReplyCalls: [],
+    scrollIntoViewCalls: 0,
+    cacheClears: { drawingTextSize: 0, rectFitIntoRect: 0, extendedItemRequirement: 0 },
   };
   win.__sim = state;
 
@@ -217,6 +247,39 @@ export function createSim(options = {}) {
     if (className) el.className = className;
     if (text != null) el.textContent = text;
     return el;
+  };
+
+  // ── Canvas text (fragmentText support) ────────────────────────────────────
+  // R135 declares `let MainCanvas` in Drawing.js. It is injected as a real global
+  // lexical binding below, not as a window property.
+  const mainCanvas = {
+    font: '12px Arial',
+    measureText(text) {
+      state.measureTextCalls += 1;
+      return { width: String(text).length * 7 };
+    },
+    fillText() {
+      // Drawing output is not simulated.
+    },
+  };
+
+  // R135 CommonMemoize caches are top-level const lexical bindings with clearCache().
+  const lexicalCaches = {
+    drawingTextSize: {
+      clearCache() {
+        state.cacheClears.drawingTextSize += 1;
+      },
+    },
+    rectFitIntoRect: {
+      clearCache() {
+        state.cacheClears.rectFitIntoRect += 1;
+      },
+    },
+    extendedItemRequirement: {
+      clearCache() {
+        state.cacheClears.extendedItemRequirement += 1;
+      },
+    },
   };
 
   // ── Game state ────────────────────────────────────────────────────────────
@@ -273,21 +336,66 @@ export function createSim(options = {}) {
     { ID: 2003, MemberNumber: 2003, Name: 'Cara', AccountName: 'Online-3' },
     { ID: 9000, MemberNumber: 0, Name: 'Maid', AccountName: 'NPC-Maid' },
   ];
-  win.ChatRoomSep = {
-    ActiveElem: null,
-    IsCollapsed(el) {
-      return !!el && el.getAttribute('data-collapsed') === 'true';
-    },
-    Uncollapse(el) {
-      if (el) el.removeAttribute('data-collapsed');
-    },
-    GetDisplayName() {
-      return [];
-    },
-  };
 
   // ── Chat DOM helpers (modelled on R135 ChatRoom.js) ───────────────────────
   const fn = {};
+
+  const getMsgIdFromEl = (el) => {
+    try {
+      const node = el && typeof el.querySelector === 'function' ? el.querySelector('[msgid]') : null;
+      const id = node && typeof node.getAttribute === 'function' ? node.getAttribute('msgid') : null;
+      return id == null || id === '' ? null : id;
+    } catch {
+      return null;
+    }
+  };
+
+  const refreshSepHeader = (sep) => {
+    const header = sep && sep.querySelector ? sep.querySelector('.chat-room-sep-header') : null;
+    if (!header) return;
+    const count = Number.parseInt(header.dataset.messages ?? '', 10) || 0;
+    const room = header.dataset.room ?? '';
+    header.textContent = count > 0 ? `${room} ✉${count}` : room;
+  };
+
+  win.ChatRoomSep = {
+    ActiveElem: null,
+    IsCollapsed(roomSep) {
+      const button = roomSep && roomSep.querySelector ? roomSep.querySelector('.chat-room-sep-collapse') : null;
+      return !!button && button.getAttribute('aria-expanded') === 'false';
+    },
+    Uncollapse(roomSep) {
+      const button = roomSep && roomSep.querySelector ? roomSep.querySelector('.chat-room-sep-collapse') : null;
+      if (!button || button.getAttribute('aria-expanded') === 'true') return;
+      button.setAttribute('aria-expanded', 'true');
+      button.innerText = '˅';
+      let sibling = roomSep.nextElementSibling;
+      while (sibling && !sibling.classList.contains('chat-room-sep')) {
+        sibling.toggleAttribute('hidden', false);
+        sibling = sibling.nextElementSibling;
+      }
+      const header = button.nextElementSibling;
+      if (header && header.classList.contains('chat-room-sep-header')) {
+        header.dataset.messages = '';
+        refreshSepHeader(roomSep);
+      }
+    },
+    Collapse(roomSep) {
+      const button = roomSep && roomSep.querySelector ? roomSep.querySelector('.chat-room-sep-collapse') : null;
+      if (!button || button.getAttribute('aria-expanded') === 'false') return;
+      button.setAttribute('aria-expanded', 'false');
+      button.innerText = '˃';
+      let sibling = roomSep.nextElementSibling;
+      while (sibling && !sibling.classList.contains('chat-room-sep')) {
+        sibling.toggleAttribute('hidden', true);
+        sibling = sibling.nextElementSibling;
+      }
+    },
+    GetDisplayName(roomSep) {
+      const header = roomSep && roomSep.querySelector ? roomSep.querySelector('.chat-room-sep-header') : null;
+      return header ? [header.dataset.room ?? ''] : [];
+    },
+  };
 
   fn.ElementWrap = (elementOrId) =>
     typeof elementOrId === 'string' ? doc.getElementById(elementOrId) : elementOrId || null;
@@ -317,7 +425,7 @@ export function createSim(options = {}) {
   };
 
   fn.ChatRoomAppendChat = function ChatRoomAppendChat(div) {
-    state.appendCalls++;
+    state.appendCalls += 1;
     const chatLog = doc.getElementById('TextAreaChatLog');
     if (!chatLog) return;
 
@@ -332,6 +440,7 @@ export function createSim(options = {}) {
       div.dataset.sender === String(win.Player.MemberNumber) &&
       !div.classList.contains('ChatMessageNonDialogue');
 
+    // R135 checks the active collapsed separator before appending the new message.
     const activeSep = win.ChatRoomSep && win.ChatRoomSep.ActiveElem;
     if (activeSep && win.ChatRoomSep.IsCollapsed(activeSep)) {
       if (isPlayerMessage) {
@@ -341,6 +450,7 @@ export function createSim(options = {}) {
         const button = activeSep.querySelector('.chat-room-sep-header');
         if (button) {
           button.dataset.messages = String((Number.parseInt(button.dataset.messages ?? '', 10) || 0) + 1);
+          refreshSepHeader(activeSep);
         }
       }
     }
@@ -357,6 +467,12 @@ export function createSim(options = {}) {
     const safeId = String(id).replace(/["\\]/g, '\\$&');
     const found = chatLog.querySelector(`[msgid="${safeId}"]`);
     return found ? found.parentElement : null;
+  };
+
+  fn.ChatRoomMessageGetReplyId = function ChatRoomMessageGetReplyId() {
+    const chatInput = doc.getElementById('InputChat');
+    if (!chatInput) return null;
+    return chatInput.getAttribute('reply-id');
   };
 
   fn.ChatRoomMessageGetReplyName = function ChatRoomMessageGetReplyName(msgId, isWhisper = false) {
@@ -386,25 +502,56 @@ export function createSim(options = {}) {
     return message && message.classList && message.classList.contains('ChatMessageWhisper') ? 'Whisper' : 'Chat';
   };
 
+  fn.ChatRoomMessageReplyStop = function ChatRoomMessageReplyStop() {
+    const chatInput = doc.getElementById('InputChat');
+    const indicator = doc.getElementById('chat-room-reply-indicator');
+    if (indicator) indicator.toggleAttribute('hidden', true);
+    if (chatInput) {
+      chatInput.removeAttribute('reply-id');
+      fn.ChatRoomInputResize(chatInput);
+    }
+  };
+
   fn.ChatRoomMessageSetReply = function ChatRoomMessageSetReply(msgId) {
     const chatInput = doc.getElementById('InputChat');
     const replyMessage = typeof win.ChatRoomMessageGetById === 'function' ? win.ChatRoomMessageGetById(msgId) : null;
     if (!chatInput || !replyMessage) return;
     chatInput.setAttribute('reply-id', msgId);
-    const replyName = typeof win.ChatRoomMessageGetReplyName === 'function'
-      ? win.ChatRoomMessageGetReplyName(msgId, win.ChatRoomMessageGetType(msgId) === 'Whisper')
-      : null;
+
+    const type = typeof win.ChatRoomMessageGetType === 'function' ? win.ChatRoomMessageGetType(msgId) : 'Chat';
+    const isWhisper = type === 'Whisper';
+    const parseAttr = (value) => {
+      if (value == null || value === '') return null;
+      const parsed = Number.parseInt(value, 10);
+      return Number.isFinite(parsed) ? parsed : null;
+    };
+    const sender = parseAttr(replyMessage.getAttribute('data-sender'));
+    const target = parseAttr(replyMessage.getAttribute('data-target'));
+    const receiver = (sender === win.Player.MemberNumber ? target : sender) ?? -1;
+    if (isWhisper && receiver !== -1 && win.ChatRoomTargetMemberNumber !== receiver) {
+      chatInput.value = `/whisper ${receiver} ${String(chatInput.value || '').replace(/\/whisper\s*\d+ ?/u, '')}`;
+    }
+
     const replyIndicator = doc.getElementById('chat-room-reply-indicator');
     const replyIndicatorText = doc.querySelector('#chat-room-reply-indicator-text .button-label');
+    const replyName = typeof win.ChatRoomMessageGetReplyName === 'function'
+      ? win.ChatRoomMessageGetReplyName(msgId, isWhisper)
+      : null;
     if (replyIndicatorText) replyIndicatorText.textContent = `Reply: ${replyName || 'a message'}`;
     if (replyIndicator) replyIndicator.toggleAttribute('hidden', false);
+    fn.ChatRoomInputResize(chatInput);
     if (typeof chatInput.focus === 'function') chatInput.focus();
   };
 
   fn.ChatRoomScrollToReplyID = function ChatRoomScrollToReplyID(msg) {
     if (!msg) return;
+    state.scrollToReplyCalls.push({
+      connected: msg.isConnected === true,
+      msgId: getMsgIdFromEl(msg),
+    });
     if (typeof msg.scrollIntoView === 'function') {
       try {
+        state.scrollIntoViewCalls += 1;
         msg.scrollIntoView({ behavior: 'instant' });
       } catch {
         // The simulation has no layout; ignore scroll errors from JSDOM.
@@ -418,12 +565,12 @@ export function createSim(options = {}) {
   };
 
   fn.ChatRoomInputResize = function ChatRoomInputResize(chatInput) {
-    state.inputResizeCalls++;
+    state.inputResizeCalls += 1;
     void chatInput;
   };
 
   fn.ChatRoomChatInputChangeHandler = function ChatRoomChatInputChangeHandler(event) {
-    state.inputHandlerCalls++;
+    state.inputHandlerCalls += 1;
     void event;
     const label = doc.getElementById('InputChatLength');
     if (!label) return;
@@ -446,6 +593,40 @@ export function createSim(options = {}) {
     fn.ChatRoomInputResize(this);
   };
 
+  // R135 Drawing.js fragmentText (exact algorithm; uses the current MainCanvas.font).
+  fn.fragmentText = function fragmentText(text, maxWidth) {
+    state.fragmentTextBaseCalls += 1;
+    let words = text.split(' ');
+    const lines = [];
+    let line = '';
+
+    if (mainCanvas.measureText(text).width < maxWidth) {
+      return [text];
+    }
+
+    while (words.length > 0) {
+      while (mainCanvas.measureText(words[0]).width >= maxWidth) {
+        const temp = words[0];
+        words[0] = temp.slice(0, -1);
+        if (words.length > 1) {
+          words[1] = temp.slice(-1) + words[1];
+        } else {
+          words.push(temp.slice(-1));
+        }
+      }
+      if (mainCanvas.measureText(line + words[0]).width < maxWidth) {
+        line += `${words.shift()} `;
+      } else {
+        lines.push(line);
+        line = '';
+      }
+      if (words.length === 0) {
+        lines.push(line);
+      }
+    }
+    return lines;
+  };
+
   fn.ChatRoomMessageDisplay = function ChatRoomMessageDisplay(data, msg, SenderCharacter, metadata) {
     metadata = metadata || {};
     const time = '12:00:00';
@@ -462,7 +643,7 @@ export function createSim(options = {}) {
 
     if (metadata.ReplyId && typeof win.ChatRoomMessageGetById === 'function') {
       const replyMessage = win.ChatRoomMessageGetById(metadata.ReplyId);
-      const reply = mk('button', 'chat-room-message-reply');
+      const reply = mk('button', 'chat-room-message-reply truncated-text');
       if (replyMessage) {
         const isWhisper =
           typeof win.ChatRoomMessageGetType === 'function' &&
@@ -474,6 +655,17 @@ export function createSim(options = {}) {
           ? win.ChatRoomMessageGetReplyContent(metadata.ReplyId)
           : '';
         reply.textContent = `${name ?? ''}: ${content ?? ''}`;
+        // R135 reply preview button: scroll to the captured element, then dispatch click on it.
+        reply.addEventListener('click', (event) => {
+          state.replyPreviewClicks += 1;
+          if (typeof win.ChatRoomScrollToReplyID === 'function') win.ChatRoomScrollToReplyID(replyMessage);
+          try {
+            const PointerCtor = win.PointerEvent || win.MouseEvent;
+            replyMessage.dispatchEvent(new PointerCtor('click', event));
+          } catch {
+            // Click dispatch on detached nodes has no effect in the simulation.
+          }
+        });
       } else {
         reply.textContent = 'No message found';
       }
@@ -498,7 +690,7 @@ export function createSim(options = {}) {
   };
 
   fn.ChatRoomMessage = function ChatRoomMessage(data) {
-    state.messagesIn++;
+    state.messagesIn += 1;
     if (!data || typeof data !== 'object') return undefined;
     if (typeof win.ChatRoomMessageDisplay !== 'function') return undefined;
     const sender =
@@ -507,8 +699,21 @@ export function createSim(options = {}) {
         Name: `Member${data.Sender}`,
         LabelColor: '#cccccc',
       };
-    const meta = state.pendingMeta || { MsgId: data.MsgId };
+
+    let meta = state.pendingMeta;
     state.pendingMeta = null;
+    if (!meta) {
+      meta = {};
+      const dictionary = Array.isArray(data.Dictionary) ? data.Dictionary : [];
+      for (const entry of dictionary) {
+        if (!entry || typeof entry !== 'object') continue;
+        if (entry.Tag === 'MsgId' && typeof entry.MsgId === 'string') meta.MsgId = entry.MsgId;
+        if (entry.Tag === 'ReplyId' && typeof entry.ReplyId === 'string') meta.ReplyId = entry.ReplyId;
+      }
+      if (meta.MsgId === undefined && data.MsgId != null) meta.MsgId = data.MsgId;
+      if (meta.ReplyId === undefined && data.ReplyId != null) meta.ReplyId = data.ReplyId;
+    }
+
     const msg = typeof data.Content === 'string' ? data.Content : '';
     return win.ChatRoomMessageDisplay(data, msg, sender, meta);
   };
@@ -527,7 +732,7 @@ export function createSim(options = {}) {
     inputChat.dispatchEvent(new win.Event('input', { bubbles: true }));
 
     if (typeof win.ServerSend === 'function') {
-      win.ServerSend('ChatRoomChat', { Content: msg, Type: 'Chat' });
+      win.ServerSend('ChatRoomChat', { Content: msg, Type: 'Chat', Dictionary: [] });
     }
   };
 
@@ -540,7 +745,7 @@ export function createSim(options = {}) {
   };
 
   fn.ChatRoomLeave = function ChatRoomLeave(clearCharacters = false) {
-    state.leaves++;
+    state.leaves += 1;
     win.ChatRoomData = null;
     win.ChatRoomCharacter = [];
     win.ChatRoomDrawFocusList = [];
@@ -571,11 +776,24 @@ export function createSim(options = {}) {
   win.ServerIsConnected = false;
 
   fn.ServerSendQueueProcess = function ServerSendQueueProcess() {
+    state.serverQueueProcessCalls += 1;
     const nowMs = Date.now() + state.clockOffset;
     state.rateTimes = state.rateTimes.filter((time) => nowMs - time < win.ServerSendRateLimitInterval);
     while (state.rateTimes.length < win.ServerSendRateLimit && win.ServerSendRateLimitQueue.length > 0) {
       const item = win.ServerSendRateLimitQueue.shift();
-      state.emitted.push(item);
+      if (item && item.Message === 'ChatRoomChat') {
+        const data = item.args && item.args[0];
+        if (
+          data &&
+          ['Chat', 'Emote', 'Whisper'].includes(data.Type) &&
+          (Array.isArray(data.Dictionary) || data.Dictionary === undefined)
+        ) {
+          data.Dictionary = data.Dictionary ?? [];
+          state.outboundMsgCounter += 1;
+          data.Dictionary.push({ Tag: 'MsgId', MsgId: `sim-out-msg-${state.outboundMsgCounter}` });
+        }
+      }
+      if (item) state.emitted.push(item);
       state.rateTimes.push(nowMs);
     }
   };
@@ -583,26 +801,30 @@ export function createSim(options = {}) {
   fn.ServerSend = function ServerSend(Message, ...args) {
     const exempt = ['AccountCreate', 'AccountLogin', 'PasswordReset', 'PasswordResetProcess'];
     if (win.Player.CharacterID === '' && !exempt.includes(Message)) return;
-    state.outboundSequence++;
+    state.outboundSequence += 1;
     win.ServerSendRateLimitQueue.push({ Message, args });
-    win.ServerSendQueueProcess();
+    if (typeof win.ServerSendQueueProcess === 'function') {
+      win.ServerSendQueueProcess();
+    } else {
+      fn.ServerSendQueueProcess();
+    }
   };
 
   fn.ServerConnect = function ServerConnect() {
     win.ServerIsConnected = true;
-    state.connects++;
+    state.connects += 1;
   };
 
   fn.ServerDisconnect = function ServerDisconnect(data, close = false) {
     if (!win.ServerIsConnected) return;
     win.ServerIsConnected = false;
-    state.disconnects++;
+    state.disconnects += 1;
     state.lastDisconnectReason = data ?? null;
     void close;
   };
 
   fn.ServerReconnecting = function ServerReconnecting() {
-    state.reconnectAttempts++;
+    state.reconnectAttempts += 1;
   };
 
   // Required entry points for BCO's readiness check.
@@ -616,6 +838,26 @@ export function createSim(options = {}) {
     }
   }
 
+  // R135 reply indicator button click handler (queries the active chat log directly).
+  const replyIndicatorButton = doc.getElementById('chat-room-reply-indicator-text');
+  if (replyIndicatorButton) {
+    replyIndicatorButton.addEventListener('click', (event) => {
+      state.replyIndicatorClicks += 1;
+      const id = typeof win.ChatRoomMessageGetReplyId === 'function' ? win.ChatRoomMessageGetReplyId() : null;
+      if (id == null || id === '') return;
+      const safeId = String(id).replace(/["\\]/g, '\\$&');
+      const msg = doc.querySelector(`#TextAreaChatLog [msgid="${safeId}"]`)?.parentElement;
+      if (!msg) return;
+      if (typeof win.ChatRoomScrollToReplyID === 'function') win.ChatRoomScrollToReplyID(msg);
+      try {
+        const PointerCtor = win.PointerEvent || win.MouseEvent;
+        msg.dispatchEvent(new PointerCtor('click', event));
+      } catch {
+        // Ignore synthetic event issues in JSDOM.
+      }
+    });
+  }
+
   // Input listener wrapper looks up the (possibly hooked) handler at call time.
   const inputEl = doc.getElementById('InputChat');
   inputEl.addEventListener('input', function onInput(event) {
@@ -624,8 +866,34 @@ export function createSim(options = {}) {
     }
   });
 
+  // Inject R135-style top-level lexical bindings (not window properties).
+  win.__bcoSimLexical = {
+    mainCanvas,
+    drawingTextSize: lexicalCaches.drawingTextSize,
+    rectFitIntoRect: lexicalCaches.rectFitIntoRect,
+    extendedItemRequirement: lexicalCaches.extendedItemRequirement,
+  };
+  const lexicalScript = doc.createElement('script');
+  lexicalScript.textContent = `
+    let MainCanvas = window.__bcoSimLexical.mainCanvas;
+    const DrawingGetTextSize = window.__bcoSimLexical.drawingTextSize;
+    const RectFitIntoRect = window.__bcoSimLexical.rectFitIntoRect;
+    const ExtendedItemRequirementCheckMessageMemo = window.__bcoSimLexical.extendedItemRequirement;
+    delete window.__bcoSimLexical;
+  `;
+  doc.body.appendChild(lexicalScript);
+
   // ── Harness API ──────────────────────────────────────────────────────────
   const nextMessageId = () => `sim-msg-${++state.msgCounter}`;
+
+  const isNormalMessageElement = (el) =>
+    !!el &&
+    !!el.classList &&
+    el.classList.contains('ChatMessage') &&
+    !el.classList.contains('chat-room-sep') &&
+    el.getAttribute('data-bco-restored') !== 'true';
+
+  const chatLogElement = () => doc.getElementById('TextAreaChatLog');
 
   const sim = {
     dom,
@@ -635,6 +903,7 @@ export function createSim(options = {}) {
     capture,
     fn,
     nextMessageId,
+    mainCanvas,
 
     /** Evaluate the official Mod SDK v1.2.0 release file in the page. */
     loadSdk() {
@@ -724,47 +993,132 @@ export function createSim(options = {}) {
       return out;
     },
 
+    /**
+     * Simulate the server echoing back an outbound ChatRoomChat payload to the sender.
+     * The echo carries the same Dictionary (including the MsgId added on emission).
+     */
+    receiveServerEcho(payload) {
+      if (!payload || typeof payload !== 'object') return undefined;
+      const echo = {
+        Sender: PLAYER_MEMBER_NUMBER,
+        Type: payload.Type || 'Chat',
+        Content: payload.Content,
+      };
+      if (payload.Target != null) echo.Target = payload.Target;
+      if (Array.isArray(payload.Dictionary)) echo.Dictionary = payload.Dictionary;
+      state.pendingMeta = null;
+      if (typeof win.ChatRoomMessage === 'function') return win.ChatRoomMessage(echo);
+      return undefined;
+    },
+
     /** Adds a BC-style room separator to the chat log and makes it the active separator. */
-    addRoomSeparator(roomName = 'SimRoom') {
-      const chatLog = doc.getElementById('TextAreaChatLog');
+    addRoomSeparator(roomName = 'SimRoom', opts = {}) {
+      const chatLog = chatLogElement();
       const sep = mk('div', 'ChatMessage ChatMessageAction chat-room-sep');
       sep.dataset.time = '12:00:00';
+      sep.dataset.sender = String(PLAYER_MEMBER_NUMBER);
+
+      const inner = mk('div', 'chat-room-sep-div');
+      const collapseButton = mk('button', 'chat-room-sep-collapse', '˅');
+      collapseButton.setAttribute('aria-expanded', 'true');
       const header = mk('button', 'chat-room-sep-header');
       header.dataset.room = roomName;
-      const inner = mk('div', 'chat-room-sep-div');
-      sep.append(header, inner);
-      chatLog.appendChild(sep);
+      collapseButton.addEventListener('click', () => {
+        const mode = collapseButton.getAttribute('aria-expanded') === 'true' ? 'Collapse' : 'Uncollapse';
+        win.ChatRoomSep[mode](sep);
+      });
+      inner.append(collapseButton, header);
+      sep.append(inner);
+      refreshSepHeader(sep);
+
+      const previousActive = win.ChatRoomSep.ActiveElem;
+      if (typeof win.ChatRoomAppendChat === 'function') win.ChatRoomAppendChat(sep);
+      else chatLog.appendChild(sep);
+      if (previousActive) previousActive.classList.remove('chat-room-sep-last');
       win.ChatRoomSep.ActiveElem = sep;
+      sep.classList.add('chat-room-sep-last');
+      if (opts.hidden) sep.toggleAttribute('hidden', true);
+      if (opts.collapsed) win.ChatRoomSep.Collapse(sep);
       return sep;
     },
 
+    collapseSeparator(sep) {
+      if (!sep) return;
+      win.ChatRoomSep.Collapse(sep);
+    },
+
+    uncollapseSeparator(sep) {
+      if (!sep) return;
+      win.ChatRoomSep.Uncollapse(sep);
+    },
+
+    isSeparatorCollapsed(sep) {
+      return win.ChatRoomSep.IsCollapsed(sep);
+    },
+
+    separatorHeader(sep) {
+      return sep ? sep.querySelector('.chat-room-sep-header') : null;
+    },
+
+    separatorMessageCount(sep) {
+      const header = this.separatorHeader(sep);
+      return header ? Number.parseInt(header.dataset.messages ?? '', 10) || 0 : 0;
+    },
+
+    setMainCanvasFont(font) {
+      mainCanvas.font = String(font);
+    },
+
     countRenderedMessages() {
-      const chatLog = doc.getElementById('TextAreaChatLog');
+      const chatLog = chatLogElement();
       if (!chatLog) return 0;
       let count = 0;
       for (const child of chatLog.children) {
-        if (child.classList.contains('ChatMessage') && !child.classList.contains('chat-room-sep')) count++;
+        if (isNormalMessageElement(child)) count += 1;
       }
       return count;
     },
 
     renderedMessages() {
-      const chatLog = doc.getElementById('TextAreaChatLog');
+      const chatLog = chatLogElement();
+      if (!chatLog) return [];
+      return Array.from(chatLog.children).filter((child) => isNormalMessageElement(child));
+    },
+
+    visibleRenderedMessages() {
+      return this.renderedMessages().filter((el) => !el.hasAttribute('hidden'));
+    },
+
+    hiddenRenderedMessages() {
+      return this.renderedMessages().filter((el) => el.hasAttribute('hidden'));
+    },
+
+    restoredMessages() {
+      const chatLog = chatLogElement();
       if (!chatLog) return [];
       return Array.from(chatLog.children).filter(
-        (child) => child.classList.contains('ChatMessage') && !child.classList.contains('chat-room-sep'),
+        (child) => child.getAttribute && child.getAttribute('data-bco-restored') === 'true',
       );
     },
 
+    findRenderedMessageElement(msgId) {
+      const chatLog = chatLogElement();
+      if (!chatLog) return null;
+      const safeId = String(msgId).replace(/["\\]/g, '\\$&');
+      const content = chatLog.querySelector(`[msgid="${safeId}"]`);
+      return content ? content.parentElement : null;
+    },
+
+    msgIdOf(el) {
+      return getMsgIdFromEl(el);
+    },
+
     renderedMessageIds() {
-      return this.renderedMessages().map((el) => {
-        const msgEl = el.querySelector('[msgid]');
-        return msgEl ? msgEl.getAttribute('msgid') : null;
-      });
+      return this.renderedMessages().map((el) => getMsgIdFromEl(el));
     },
 
     chatLogNodeCount() {
-      const chatLog = doc.getElementById('TextAreaChatLog');
+      const chatLog = chatLogElement();
       if (!chatLog) return 0;
       return chatLog.querySelectorAll('*').length + 1;
     },

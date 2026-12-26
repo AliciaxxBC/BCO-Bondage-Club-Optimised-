@@ -68,10 +68,10 @@ function setupConnection({ queue = [], queueAccessible = true } = {}) {
 }
 
 describe('networking connection monitor', () => {
-  it('registers observation hooks on all four network functions at priority 0', () => {
+  it('registers observation hooks on all five network/chat functions at priority 0', () => {
     const { hooks, skipped } = setupConnection();
     expect(skipped).toHaveLength(0);
-    for (const name of ['ServerSend', 'ServerConnect', 'ServerDisconnect', 'ServerReconnecting']) {
+    for (const name of ['ServerSend', 'ServerConnect', 'ServerDisconnect', 'ServerReconnecting', 'ChatRoomMessage']) {
       expect(hooks[name]).toBeDefined();
       expect(hooks[name].priority).toBe(0);
     }
@@ -94,11 +94,12 @@ describe('networking connection monitor', () => {
     });
     const module = createNetworkingModule();
     expect(() => module.init(ctx)).not.toThrow();
-    expect(skipped).toEqual(['ServerReconnecting']);
+    expect(skipped).toEqual(['ServerReconnecting', 'ChatRoomMessage']);
     expect(Object.keys(hooks).sort()).toEqual(['ServerConnect', 'ServerDisconnect', 'ServerSend']);
     expect(log.error).toHaveLength(0);
     expect(invoke(hooks.ServerDisconnect, win.ServerDisconnect, win, [])).toBe('disconnect');
     expect(log.warn).toHaveLength(0);
+    expect(module.getStats().echoTracking).toBe(false);
   });
 
   it('counts a disconnect with queued messages, warns once, and neither resends nor clears the queue', () => {

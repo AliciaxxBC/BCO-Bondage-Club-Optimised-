@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         BCO - Bondage Club Optimised
 // @namespace    https://github.com/AliciaxxBC/BCO-Bondage-Club-Optimised-
-// @version      1.0.0
+// @version      1.1.0
 // @description  Makes Bondage Club faster and more stable in long sessions. Same game, same look, same features.
 // @author       AliciaxxBC
 // @homepageURL  https://github.com/AliciaxxBC/BCO-Bondage-Club-Optimised-
@@ -26,7 +26,7 @@
 // License: MIT. Source: https://github.com/AliciaxxBC/BCO-Bondage-Club-Optimised-
 (() => {
   // src/shared/constants.js
-  var BCO_VERSION = "1.0.0";
+  var BCO_VERSION = "1.1.0";
   var BCO_NAME = "BCO";
   var BCO_FULL_NAME = "Bondage Club Optimised";
   var BCO_REPOSITORY = "https://github.com/AliciaxxBC/BCO-Bondage-Club-Optimised-";
@@ -45,10 +45,18 @@
   var BCO_LIMITS = Object.freeze({
     /** Maximum number of dialogue/system messages kept as rendered DOM entries. */
     CHAT_ACTIVE_MESSAGES: 50,
-    /** Maximum number of retired (detached) message entries kept for reply lookups. */
+    /** Maximum number of lightweight retired-message records kept for replies and search. */
     CHAT_ARCHIVE_ENTRIES: 300,
+    /** Maximum number of results returned by BCO.searchChat. */
+    CHAT_SEARCH_RESULTS: 50,
+    /** How long a temporarily restored archived message stays in the chat log (ms). */
+    CHAT_RESTORE_VISIBLE_MS: 6e3,
     /** Maximum number of sent chat inputs kept by the game for PageUp/PageDown recall. */
     SENT_MESSAGE_HISTORY: 200,
+    /** Maximum entries in the bounded fragmentText wrap cache. */
+    RENDER_TEXT_CACHE_ENTRIES: 256,
+    /** Maximum outbound chat payloads tracked while waiting for a server echo. */
+    NET_PENDING_CHAT_MAX: 32,
     /** Maximum diagnostic events kept in the in-memory ring buffer. */
     DIAGNOSTIC_EVENTS: 50,
     /** Maximum distinct counter/state keys tracked by diagnostics. */
@@ -208,6 +216,78 @@
   }
 
   // src/core/hooks.js
+  var HOOK_POLICIES = Object.freeze({
+    ChatRoomAppendChat: Object.freeze({
+      module: "chat-retention",
+      purpose: "Retire or protect chat messages before the base append",
+      dependencies: Object.freeze([])
+    }),
+    ChatRoomMessageGetById: Object.freeze({
+      module: "chat-retention",
+      purpose: "Resolve retained archived messages as lightweight elements after the base DOM lookup",
+      dependencies: Object.freeze(["chat archive"])
+    }),
+    ChatRoomScrollToReplyID: Object.freeze({
+      module: "chat-retention",
+      purpose: "Restore a retained archived reply target before scrolling",
+      dependencies: Object.freeze(["chat archive"])
+    }),
+    ChatRoomClearAllElements: Object.freeze({
+      module: "chat-retention",
+      purpose: "Clear archive state and any temporary restored reply node",
+      dependencies: Object.freeze([])
+    }),
+    ChatRoomSendChat: Object.freeze({
+      module: "memory",
+      purpose: "Trim sent-message recall history after base and lower-priority addon writers",
+      dependencies: Object.freeze(["ChatRoomLastMessage"])
+    }),
+    ChatRoomLeave: Object.freeze({
+      module: "memory",
+      purpose: "Release online characters and clear R135 memo caches when the room is gone",
+      dependencies: Object.freeze(["ChatRoomData"])
+    }),
+    ChatRoomChatInputChangeHandler: Object.freeze({
+      module: "rendering",
+      purpose: "Coalesce chat input resize handling to one animation frame",
+      dependencies: Object.freeze([])
+    }),
+    fragmentText: Object.freeze({
+      module: "rendering-text",
+      purpose: "Cache wrapped text line arrays keyed by font, text and width",
+      dependencies: Object.freeze(["MainCanvas"])
+    }),
+    ServerSendQueueProcess: Object.freeze({
+      module: "runtime",
+      purpose: "Skip the base queue pump while the send queue is readable and empty",
+      dependencies: Object.freeze(["ServerSendRateLimitQueue"])
+    }),
+    ServerSend: Object.freeze({
+      module: "networking",
+      purpose: "Observe outbound sends and add bounded pending chat echo entries",
+      dependencies: Object.freeze([])
+    }),
+    ChatRoomMessage: Object.freeze({
+      module: "networking",
+      purpose: "Observe own message echoes to confirm pending chat entries",
+      dependencies: Object.freeze(["networking echo tracker"])
+    }),
+    ServerConnect: Object.freeze({
+      module: "networking",
+      purpose: "Track connection state and reconnect observations",
+      dependencies: Object.freeze([])
+    }),
+    ServerDisconnect: Object.freeze({
+      module: "networking",
+      purpose: "Count at-risk pending chat and warn once with queue/pending counts",
+      dependencies: Object.freeze(["networking echo tracker"])
+    }),
+    ServerReconnecting: Object.freeze({
+      module: "networking",
+      purpose: "Count reconnect attempts without sending or altering traffic",
+      dependencies: Object.freeze([])
+    })
+  });
   function resolvePath(win, target) {
     if (!win || typeof target !== "string" || target.length === 0) {
       return { found: false, value: void 0 };
@@ -238,6 +318,8 @@
         record.remover();
       } catch {
         diagnostics.event(`Hook removal failed for '${record.target}'.`);
+      } finally {
+        record.remover = null;
       }
     };
     function hook(target, priority, callback, moduleId = null) {
@@ -257,15 +339,35 @@
         }
         return false;
       }
+      const existing = records.find((record2) => record2.target === target);
+      if (existing) {
+        diagnostics.counter("hooks.conflicts");
+        diagnostics.event(
+          `Hook conflict: '${target}' is already owned by '${existing.moduleId ?? "unknown"}'; '${moduleId ?? "unknown"}' was rejected.`
+        );
+        return false;
+      }
+      const policy = HOOK_POLICIES[target];
+      if (policy && moduleId !== null && policy.module !== moduleId) {
+        diagnostics.counter("hooks.conflicts");
+        diagnostics.event(
+          `Hook ownership mismatch: '${target}' belongs to '${policy.module}', not '${moduleId}'.`
+        );
+        return false;
+      }
       const record = {
+        owner: "BCO",
         target,
         priority,
         moduleId: moduleId ?? null,
+        purpose: policy ? policy.purpose : "Unregistered hook target (no central policy entry)",
+        dependencies: policy ? [...policy.dependencies] : [],
         remover: null,
-        inactive: false
+        state: "active",
+        failure: null
       };
       const wrapped = function bcoIsolatedHook(args, next) {
-        if (record.inactive) return next(args);
+        if (record.state === "disabled") return next(args);
         let nextCalled = false;
         let nextResult;
         let baseErrorThrown = false;
@@ -285,7 +387,8 @@
           return callback.call(this, args, trackedNext);
         } catch (error) {
           if (baseErrorThrown) throw baseError;
-          record.inactive = true;
+          record.state = "disabled";
+          record.failure = error && typeof error.message === "string" ? error.message : String(error);
           diagnostics.counter("hooks.errors");
           diagnostics.error(`Hook '${target}' failed and was disabled for this session.`, error);
           if (nextCalled) return nextResult;
@@ -310,6 +413,7 @@
         const record = records[i];
         if (record.moduleId !== moduleId) continue;
         records.splice(i, 1);
+        record.state = "removed";
         callRemover(record);
       }
     }
@@ -317,13 +421,28 @@
       for (let i = records.length - 1; i >= 0; i--) {
         const record = records[i];
         records.splice(i, 1);
+        record.state = "removed";
         callRemover(record);
       }
+    }
+    function describe() {
+      return records.map((record) => ({
+        owner: record.owner,
+        module: record.moduleId,
+        target: record.target,
+        priority: record.priority,
+        purpose: record.purpose,
+        dependencies: [...record.dependencies],
+        lifecycle: record.state,
+        failure: record.failure,
+        cleanup: record.remover ? "sdk-remover" : "none"
+      }));
     }
     return {
       hook,
       removeModule,
       removeAll,
+      describe,
       size: () => records.length
     };
   }
@@ -406,6 +525,23 @@
         record.status = "disposed";
       }
     }
+    function getPublicApi() {
+      const api2 = {};
+      for (const record of records) {
+        if (record.status !== "active") continue;
+        const exposed = record.module.publicApi;
+        if (!exposed || typeof exposed !== "object") continue;
+        for (const [name, fn] of Object.entries(exposed)) {
+          if (typeof fn !== "function") continue;
+          if (Object.prototype.hasOwnProperty.call(api2, name)) {
+            diagnostics.event(`Skipped duplicate public API '${name}'.`);
+            continue;
+          }
+          api2[name] = fn;
+        }
+      }
+      return api2;
+    }
     function list() {
       return records.map((record) => {
         let stats = null;
@@ -424,7 +560,8 @@
       register,
       initAll,
       disposeAll,
-      list
+      list,
+      getPublicApi
     };
   }
 
@@ -517,6 +654,20 @@
     const readyTimeoutMs = options && options.readyTimeoutMs !== void 0 ? options.readyTimeoutMs : 15e3;
     const readyIntervalMs = options && options.readyIntervalMs !== void 0 ? options.readyIntervalMs : 250;
     const diagnostics = createDiagnostics({ logger, now });
+    let publicApiMethods = {};
+    const RESERVED_PUBLIC_NAMES = /* @__PURE__ */ new Set(["version", "status", "dispose", "getDiagnostics"]);
+    const collectPublicApi = (candidate) => {
+      const result = {};
+      if (!candidate || typeof candidate !== "object") return result;
+      for (const [name, value] of Object.entries(candidate)) {
+        if (typeof value !== "function" || RESERVED_PUBLIC_NAMES.has(name) || !/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name)) {
+          diagnostics.event(`Skipped public API name '${name}'.`);
+          continue;
+        }
+        result[name] = value;
+      }
+      return result;
+    };
     const exposePublic = (status, controller) => {
       try {
         if (win && win.BCO !== void 0 && win.BCO !== null) {
@@ -531,7 +682,8 @@
             return typeof controller.getStatus === "function" ? controller.getStatus() : status;
           },
           dispose: () => controller.dispose(),
-          getDiagnostics: () => controller.getDiagnostics()
+          getDiagnostics: () => controller.getDiagnostics(),
+          ...publicApiMethods
         });
       } catch {
         diagnostics.event("Could not expose the BCO diagnostics handle.");
@@ -603,6 +755,9 @@
         }
       }
       const moduleList = registry.initAll();
+      publicApiMethods = collectPublicApi(
+        typeof registry.getPublicApi === "function" ? registry.getPublicApi() : {}
+      );
       win.__BCO_LOADED__ = true;
       let disposed = false;
       const activeController = {
@@ -635,6 +790,7 @@
             version: BCO_VERSION,
             status: disposed ? "disposed" : "active",
             modules: registry.list(),
+            hooks: typeof hookManager.describe === "function" ? hookManager.describe() : [],
             diagnostics: diagnostics.snapshot()
           };
         }
@@ -665,8 +821,12 @@
     const maxEntries = Number.isFinite(limit) && limit >= 1 ? Math.floor(limit) : 300;
     const entries = [];
     const byMsgId = /* @__PURE__ */ new Map();
-    const elements = /* @__PURE__ */ new Set();
     let evicted = 0;
+    const toNullableString = (value) => {
+      if (value === null || value === void 0) return null;
+      const text = String(value);
+      return text === "" ? null : text;
+    };
     return {
       get limit() {
         return maxEntries;
@@ -678,21 +838,24 @@
         return evicted;
       },
       /**
-       * Add a retired element. Returns how many entries were evicted.
-       * Re-adding an element that is already archived is ignored.
+       * Add a retired message record. Returns how many entries were evicted.
+       * Non-object input is ignored.
        *
-       * @param {Element} el
-       * @param {string | null} [msgId]
+       * @param {Partial<MessageRecord> | null | undefined} record
        * @returns {number}
        */
-      put(el, msgId = null) {
-        if (!el || elements.has(el)) return 0;
+      put(record) {
+        if (!record || typeof record !== "object") return 0;
         const entry = {
-          el,
-          msgId: msgId == null || msgId === "" ? null : String(msgId)
+          msgId: toNullableString(record.msgId),
+          className: typeof record.className === "string" ? record.className : "",
+          sender: toNullableString(record.sender),
+          target: toNullableString(record.target),
+          time: toNullableString(record.time),
+          name: toNullableString(record.name),
+          content: toNullableString(record.content)
         };
         entries.push(entry);
-        elements.add(el);
         if (entry.msgId !== null) {
           byMsgId.set(entry.msgId, entry);
         }
@@ -700,7 +863,6 @@
         while (entries.length > maxEntries) {
           const old = entries.shift();
           if (!old) break;
-          elements.delete(old.el);
           if (old.msgId !== null && byMsgId.get(old.msgId) === old) {
             byMsgId.delete(old.msgId);
           }
@@ -710,28 +872,39 @@
         return removed;
       },
       /**
-       * Look up an archived message element by its message id.
+       * Look up an archived message record by its message id.
        *
        * @param {string | number | null | undefined} msgId
-       * @returns {Element | null}
+       * @returns {MessageRecord | null}
        */
       get(msgId) {
-        if (msgId == null || msgId === "") return null;
+        if (msgId === null || msgId === void 0 || msgId === "") return null;
         const entry = byMsgId.get(String(msgId));
-        return entry ? entry.el : null;
+        return entry || null;
       },
       /**
-       * @param {Element | null | undefined} el
+       * @param {string | number | null | undefined} msgId
        * @returns {boolean}
        */
-      has(el) {
-        return !!el && elements.has(el);
+      hasRecord(msgId) {
+        return this.get(msgId) !== null;
       },
-      /** Release every held element reference. */
+      /**
+       * Visit records newest first without exposing the internal array. The
+       * visitor may return `false` to stop early. Read-only: callers must not
+       * mutate the record they receive.
+       *
+       * @param {(record: MessageRecord) => boolean | void} visitor
+       */
+      scanNewest(visitor) {
+        for (let i = entries.length - 1; i >= 0; i -= 1) {
+          if (visitor({ ...entries[i] }) === false) return;
+        }
+      },
+      /** Release every held record reference. */
       clear() {
         entries.length = 0;
         byMsgId.clear();
-        elements.clear();
       }
     };
   }
@@ -740,20 +913,125 @@
   var CHAT_LOG_ID = "TextAreaChatLog";
   var MESSAGE_CLASS = "ChatMessage";
   var SEPARATOR_CLASS = "chat-room-sep";
+  var SEPARATOR_COLLAPSE_CLASS = "chat-room-sep-collapse";
+  var RESTORED_CLASS = "bco-restored-message";
+  var RESTORED_ATTR = "data-bco-restored";
+  var NAME_CLASS = "ChatMessageName";
+  var CONTENT_CLASS = "chat-room-message-content";
+  var REPLY_INDICATOR_ID = "chat-room-reply-indicator-text";
+  var INPUT_ID = "InputChat";
+  var DEFAULT_SEARCH_LIMIT = 20;
   function isSeparator(el) {
     return !!el && !!el.classList && el.classList.contains(SEPARATOR_CLASS);
   }
-  function isMessageElement(el) {
-    return !!el && !!el.classList && el.classList.contains(MESSAGE_CLASS) && !el.classList.contains(SEPARATOR_CLASS);
-  }
-  function extractMsgId(el) {
+  function isRestoredElement(el) {
+    if (!el) return false;
     try {
-      const node = typeof el.querySelector === "function" ? el.querySelector("[msgid]") : null;
-      const id = node && typeof node.getAttribute === "function" ? node.getAttribute("msgid") : null;
-      return id == null || id === "" ? null : id;
+      if (typeof el.getAttribute === "function" && el.getAttribute(RESTORED_ATTR) === "true") return true;
+    } catch {
+    }
+    try {
+      return !!(el.classList && el.classList.contains(RESTORED_CLASS));
+    } catch {
+      return false;
+    }
+  }
+  function isMessageElement(el) {
+    if (!el || !el.classList) return false;
+    if (!el.classList.contains(MESSAGE_CLASS) || el.classList.contains(SEPARATOR_CLASS)) return false;
+    return !isRestoredElement(el);
+  }
+  function getAttributeText(el, name) {
+    try {
+      if (!el || typeof el.getAttribute !== "function") return null;
+      const value = el.getAttribute(name);
+      return value === null || value === void 0 || value === "" ? null : String(value);
     } catch {
       return null;
     }
+  }
+  function extractMsgId(el) {
+    try {
+      if (!el || typeof el.querySelector !== "function") return null;
+      const node = el.querySelector("[msgid]");
+      const id = node && typeof node.getAttribute === "function" ? node.getAttribute("msgid") : null;
+      return id == null || id === "" ? null : String(id);
+    } catch {
+      return null;
+    }
+  }
+  function readLastText(el, selector) {
+    try {
+      if (!el || typeof el.querySelectorAll !== "function") return null;
+      const nodes = el.querySelectorAll(selector);
+      if (!nodes || nodes.length === 0) return null;
+      const text = nodes[nodes.length - 1].textContent;
+      return text == null ? null : String(text);
+    } catch {
+      return null;
+    }
+  }
+  function extractRecord(el) {
+    const className = typeof el.className === "string" ? el.className : "";
+    return {
+      msgId: extractMsgId(el),
+      className,
+      sender: getAttributeText(el, "data-sender"),
+      target: getAttributeText(el, "data-target"),
+      time: getAttributeText(el, "data-time"),
+      name: readLastText(el, `.${NAME_CLASS}`),
+      content: readLastText(el, `.${CONTENT_CLASS}`)
+    };
+  }
+  function materialiseRecord(doc, record, restore = false) {
+    const source = record || {};
+    const div = doc.createElement("div");
+    const tokens = String(source.className || "").split(/\s+/).filter(Boolean);
+    if (!tokens.includes(MESSAGE_CLASS)) tokens.unshift(MESSAGE_CLASS);
+    if (restore && !tokens.includes(RESTORED_CLASS)) tokens.push(RESTORED_CLASS);
+    div.className = tokens.join(" ");
+    if (source.sender !== null && source.sender !== void 0) {
+      div.setAttribute("data-sender", String(source.sender));
+    }
+    if (source.target !== null && source.target !== void 0) {
+      div.setAttribute("data-target", String(source.target));
+    }
+    if (source.time !== null && source.time !== void 0) {
+      div.setAttribute("data-time", String(source.time));
+    }
+    if (restore) {
+      div.setAttribute(RESTORED_ATTR, "true");
+      if (source.time !== null && source.time !== void 0 && source.time !== "") {
+        const meta = doc.createElement("div");
+        meta.className = "chat-room-metadata";
+        const timeEl = doc.createElement("time");
+        timeEl.className = "chat-room-time";
+        timeEl.setAttribute("datetime", String(source.time));
+        timeEl.textContent = String(source.time);
+        meta.appendChild(timeEl);
+        if (source.sender !== null && source.sender !== void 0) {
+          const senderEl = doc.createElement("span");
+          senderEl.className = "chat-room-sender";
+          senderEl.textContent = String(source.sender);
+          meta.appendChild(senderEl);
+        }
+        div.appendChild(meta);
+      }
+    }
+    const nameEl = doc.createElement("button");
+    nameEl.className = NAME_CLASS;
+    nameEl.setAttribute("tabindex", "-1");
+    nameEl.textContent = source.name === null || source.name === void 0 ? "" : String(source.name);
+    div.appendChild(nameEl);
+    div.appendChild(doc.createTextNode(": "));
+    const contentEl = doc.createElement("span");
+    contentEl.className = CONTENT_CLASS;
+    if (source.msgId !== null && source.msgId !== void 0 && source.msgId !== "") {
+      contentEl.setAttribute("msgid", String(source.msgId));
+    }
+    contentEl.textContent = source.content === null || source.content === void 0 ? "" : String(source.content);
+    div.appendChild(contentEl);
+    return div;
   }
   function measureHeight(el) {
     try {
@@ -776,20 +1054,33 @@
     }
     return count;
   }
+  function escapeAttributeSelectorValue(id) {
+    return String(id).replace(/["\\]/g, "\\$&");
+  }
   function createChatRetention({
     win,
     diagnostics = {},
     activeLimit = BCO_LIMITS.CHAT_ACTIVE_MESSAGES,
-    archiveLimit = BCO_LIMITS.CHAT_ARCHIVE_ENTRIES
+    archiveLimit = BCO_LIMITS.CHAT_ARCHIVE_ENTRIES,
+    restoreVisibleMs = BCO_LIMITS.CHAT_RESTORE_VISIBLE_MS
   }) {
     const limit = Number.isFinite(activeLimit) && activeLimit >= 1 ? Math.floor(activeLimit) : BCO_LIMITS.CHAT_ACTIVE_MESSAGES;
+    const restoreMs = Number.isFinite(restoreVisibleMs) && restoreVisibleMs > 0 ? Math.floor(restoreVisibleMs) : BCO_LIMITS.CHAT_RESTORE_VISIBLE_MS;
     const archive = createMessageArchive({ limit: archiveLimit });
     let owner = null;
+    const archivedNodes = /* @__PURE__ */ new WeakSet();
+    let restoredNode = null;
+    let restoreTimer = null;
+    let listenerAttached = false;
+    let disposed = false;
     let pruningDisabled = false;
+    let protectedFastPath = null;
     let reported = false;
     let appended = 0;
     let retired = 0;
     let separatorsRetired = 0;
+    let restored = 0;
+    let searchCalls = 0;
     let lastNotedEvicted = 0;
     function counter(name, delta = 1) {
       try {
@@ -823,20 +1114,6 @@
       if (!doc || typeof doc.getElementById !== "function") return null;
       return doc.getElementById(CHAT_LOG_ID);
     }
-    function resetArchive() {
-      archive.clear();
-      owner = null;
-      lastNotedEvicted = archive.evicted;
-      note("chat.archiveSize", 0);
-    }
-    function ensureOwner(chatLog) {
-      if (owner !== chatLog) {
-        archive.clear();
-        owner = chatLog;
-        lastNotedEvicted = archive.evicted;
-        note("chat.archiveSize", 0);
-      }
-    }
     function getActiveSeparator() {
       try {
         const sep = win && win.ChatRoomSep;
@@ -845,20 +1122,247 @@
         return null;
       }
     }
+    function isSeparatorCollapsed(sep) {
+      if (!sep) return false;
+      try {
+        const button = typeof sep.querySelector === "function" ? sep.querySelector(`.${SEPARATOR_COLLAPSE_CLASS}`) : null;
+        if (button && typeof button.getAttribute === "function") {
+          const expanded = button.getAttribute("aria-expanded");
+          if (expanded === "false") return true;
+          if (expanded === "true") return false;
+        }
+      } catch {
+      }
+      try {
+        const sepApi = win && win.ChatRoomSep;
+        if (sepApi && typeof sepApi.IsCollapsed === "function") return !!sepApi.IsCollapsed(sep);
+      } catch {
+      }
+      return false;
+    }
+    function clearRestoreTimer() {
+      if (restoreTimer === null) return;
+      const id = restoreTimer;
+      restoreTimer = null;
+      try {
+        if (win && typeof win.clearTimeout === "function") win.clearTimeout(id);
+      } catch {
+      }
+    }
+    function removeRestoredNode() {
+      clearRestoreTimer();
+      if (!restoredNode) return;
+      const node = restoredNode;
+      restoredNode = null;
+      try {
+        if (node.parentNode) node.parentNode.removeChild(node);
+      } catch {
+      }
+    }
+    function scheduleRestoreTimer() {
+      clearRestoreTimer();
+      if (!win || typeof win.setTimeout !== "function") return;
+      try {
+        restoreTimer = win.setTimeout(() => {
+          restoreTimer = null;
+          removeRestoredNode();
+        }, restoreMs);
+      } catch {
+        restoreTimer = null;
+      }
+    }
+    function resetArchive() {
+      archive.clear();
+      owner = null;
+      protectedFastPath = null;
+      lastNotedEvicted = archive.evicted;
+      removeRestoredNode();
+      note("chat.archiveSize", 0);
+    }
+    function ensureOwner(chatLog) {
+      if (owner !== chatLog) {
+        archive.clear();
+        protectedFastPath = null;
+        removeRestoredNode();
+        owner = chatLog;
+        lastNotedEvicted = archive.evicted;
+        note("chat.archiveSize", 0);
+      }
+    }
+    function findRenderedMessageElement(chatLog, id) {
+      try {
+        const found = chatLog.querySelector(`[msgid="${escapeAttributeSelectorValue(id)}"]`);
+        return found ? found.parentElement : null;
+      } catch {
+        return null;
+      }
+    }
+    function restoreRecord(record) {
+      if (disposed || !record) return null;
+      const chatLog = getChatLog();
+      const doc = getDocument();
+      if (!chatLog || !doc || chatLog.isConnected === false) return null;
+      if (owner !== chatLog) return null;
+      removeRestoredNode();
+      const node = materialiseRecord(doc, record, true);
+      archivedNodes.add(node);
+      const first = chatLog.firstElementChild;
+      if (first) chatLog.insertBefore(node, first);
+      else chatLog.appendChild(node);
+      restoredNode = node;
+      restored += 1;
+      counter("chat.restored");
+      scheduleRestoreTimer();
+      return node;
+    }
+    function scrollToRestored(node) {
+      if (!node) return;
+      try {
+        if (win && typeof win.ChatRoomScrollToReplyID === "function") {
+          win.ChatRoomScrollToReplyID(node);
+          return;
+        }
+      } catch {
+      }
+      try {
+        if (typeof node.scrollIntoView === "function") node.scrollIntoView({ behavior: "instant" });
+      } catch {
+      }
+    }
+    function recordForDetachedTarget(target) {
+      if (!target || typeof target !== "object") return null;
+      try {
+        if (target.isConnected === true) return null;
+        if (typeof target.querySelector !== "function") return null;
+        const id = extractMsgId(
+          /** @type {Element} */
+          target
+        );
+        if (!id) return null;
+        return archive.get(id);
+      } catch {
+        return null;
+      }
+    }
+    function getReplyId() {
+      try {
+        if (win && typeof win.ChatRoomMessageGetReplyId === "function") {
+          const id = win.ChatRoomMessageGetReplyId();
+          return id === null || id === void 0 || String(id) === "" ? null : String(id);
+        }
+      } catch {
+      }
+      try {
+        const doc = getDocument();
+        const input = doc && typeof doc.getElementById === "function" ? doc.getElementById(INPUT_ID) : null;
+        const id = input && typeof input.getAttribute === "function" ? input.getAttribute("reply-id") : null;
+        return id === null || id === void 0 || id === "" ? null : String(id);
+      } catch {
+        return null;
+      }
+    }
+    function onDocumentClick(event) {
+      if (disposed) return;
+      try {
+        let target = event ? (
+          /** @type {any} */
+          event.target
+        ) : null;
+        if (target && target.nodeType !== 1) target = target.parentElement || null;
+        if (!target || typeof target.closest !== "function") return;
+        const indicator = target.closest(`#${REPLY_INDICATOR_ID}`);
+        if (!indicator) return;
+        const id = getReplyId();
+        if (!id) return;
+        const chatLog = getChatLog();
+        if (!chatLog || chatLog.isConnected === false || owner !== chatLog) return;
+        if (findRenderedMessageElement(chatLog, id)) return;
+        const record = archive.get(id);
+        if (!record) return;
+        const node = restoreRecord(record);
+        if (node) scrollToRestored(node);
+      } catch (error) {
+        reportError2("Chat retention reply navigation failed.", error);
+      }
+    }
+    function attachListener() {
+      if (disposed || listenerAttached) return;
+      const doc = getDocument();
+      if (!doc || typeof doc.addEventListener !== "function") return;
+      try {
+        doc.addEventListener("click", onDocumentClick, true);
+        listenerAttached = true;
+      } catch {
+        listenerAttached = false;
+      }
+    }
+    function detachListener() {
+      if (!listenerAttached) return;
+      listenerAttached = false;
+      try {
+        const doc = getDocument();
+        if (doc && typeof doc.removeEventListener === "function") {
+          doc.removeEventListener("click", onDocumentClick, true);
+        }
+      } catch {
+      }
+    }
     function pruneBeforeAppend(chatLog) {
       ensureOwner(chatLog);
-      if (pruningDisabled) return;
+      removeRestoredNode();
+      if (pruningDisabled) {
+        protectedFastPath = null;
+        return;
+      }
+      if (protectedFastPath) {
+        const sep = protectedFastPath.separator;
+        const stillValid = sep && chatLog.firstElementChild === sep && sep.parentNode === chatLog && sep.isConnected !== false && chatLog.children.length === protectedFastPath.childCount && isSeparatorCollapsed(sep);
+        if (stillValid) return;
+        protectedFastPath = null;
+      }
       const children = chatLog.children;
       let messageCount = 0;
+      let retirableCount = 0;
+      let separatorCount = 0;
+      let collapsed = false;
       for (let i = 0; i < children.length; i += 1) {
-        if (isMessageElement(children[i])) messageCount += 1;
+        const el = children[i];
+        if (isSeparator(el)) {
+          separatorCount += 1;
+          collapsed = isSeparatorCollapsed(el);
+          continue;
+        }
+        if (!isMessageElement(el)) continue;
+        messageCount += 1;
+        if (!collapsed) retirableCount += 1;
       }
-      const excess = messageCount + 1 - limit;
-      if (excess <= 0) return;
+      const excess = retirableCount + 1 - limit;
+      if (excess <= 0) {
+        const first = chatLog.firstElementChild;
+        if (retirableCount === 0 && separatorCount === 1 && isSeparator(first) && first === children[0] && isSeparatorCollapsed(
+          /** @type {Element} */
+          first
+        )) {
+          protectedFastPath = { separator: (
+            /** @type {Element} */
+            first
+          ), childCount: children.length };
+        }
+        return;
+      }
       const retiring = [];
+      let inCollapsedSection = false;
       for (let i = 0; i < children.length && retiring.length < excess; i += 1) {
-        if (isMessageElement(children[i])) retiring.push(children[i]);
+        const el = children[i];
+        if (isSeparator(el)) {
+          inCollapsedSection = isSeparatorCollapsed(el);
+          continue;
+        }
+        if (!isMessageElement(el)) continue;
+        if (inCollapsedSection) continue;
+        retiring.push(el);
       }
+      if (retiring.length === 0) return;
       const activeSeparator = getActiveSeparator();
       const planned = new Set(retiring);
       const plannedSeparators = [];
@@ -867,7 +1371,7 @@
         while (prev && planned.has(prev)) prev = prev.previousElementSibling;
         let next = el.nextElementSibling;
         while (next && planned.has(next)) next = next.nextElementSibling;
-        if (isSeparator(prev) && prev !== activeSeparator && (!next || isSeparator(next))) {
+        if (isSeparator(prev) && prev !== activeSeparator && !isSeparatorCollapsed(prev) && (!next || isSeparator(next))) {
           planned.add(prev);
           plannedSeparators.push(prev);
         }
@@ -881,7 +1385,7 @@
       }
       for (const el of retiring) {
         if (el.parentNode !== chatLog) continue;
-        archive.put(el, extractMsgId(el));
+        archive.put(extractRecord(el));
         el.remove();
         retired += 1;
         counter("chat.retired");
@@ -926,6 +1430,14 @@
       const result = next(args);
       appended += 1;
       counter("chat.appended");
+      if (protectedFastPath) {
+        const appendedEl = args && args.length ? args[0] : null;
+        if (isMessageElement(appendedEl)) {
+          protectedFastPath.childCount += 1;
+        } else {
+          protectedFastPath = null;
+        }
+      }
       return result;
     }
     function onGetById(args, next) {
@@ -943,27 +1455,35 @@
           resetArchive();
           return result;
         }
-        const archived = archive.get(
-          /** @type {string} */
-          String(id)
-        );
-        return archived || result;
+        const record = archive.get(String(id));
+        if (!record) return result;
+        const doc = getDocument();
+        if (!doc) return result;
+        const node = materialiseRecord(doc, record, false);
+        archivedNodes.add(node);
+        return node;
       } catch (error) {
         reportError2("Chat retention reply lookup failed.", error);
         return result;
       }
     }
     function onScrollToReply(args, next) {
+      let restoredTarget = null;
       try {
-        const target = (
-          /** @type {Element | null} */
-          args[0] || null
-        );
-        if (target && archive.has(target) && target.isConnected !== true) {
-          return void 0;
+        const target = args && args.length ? args[0] : null;
+        if (target && typeof target === "object" && /** @type {any} */
+        target.isConnected !== true) {
+          const chatLog = getChatLog();
+          if (chatLog && chatLog.isConnected !== false && owner === chatLog) {
+            const record = recordForDetachedTarget(target);
+            if (record) restoredTarget = restoreRecord(record);
+          }
         }
-      } catch {
+      } catch (error) {
+        reportError2("Chat retention reply navigation failed.", error);
+        restoredTarget = null;
       }
+      if (restoredTarget) return next([restoredTarget]);
       return next(args);
     }
     function onClearAllElements(args, next) {
@@ -978,13 +1498,85 @@
       }
       return result;
     }
+    function searchChat(query, options = {}) {
+      const results = [];
+      try {
+        if (disposed || typeof query !== "string") return results;
+        const needle = query.trim().toLowerCase();
+        if (!needle) return results;
+        let requested = DEFAULT_SEARCH_LIMIT;
+        if (options && typeof options === "object" && options.limit !== void 0) {
+          requested = Number(options.limit);
+        }
+        if (!Number.isFinite(requested)) requested = DEFAULT_SEARCH_LIMIT;
+        requested = Math.floor(requested);
+        const maxLimit = BCO_LIMITS.CHAT_SEARCH_RESULTS;
+        const limit2 = Math.min(Math.max(requested, 1), maxLimit);
+        searchCalls += 1;
+        counter("chat.searchCalls");
+        const matches = (name, content) => {
+          if (typeof name === "string" && name.toLowerCase().includes(needle)) return true;
+          if (typeof content === "string" && content.toLowerCase().includes(needle)) return true;
+          return false;
+        };
+        const chatLog = getChatLog();
+        if (chatLog && chatLog.children) {
+          for (let i = chatLog.children.length - 1; i >= 0 && results.length < limit2; i -= 1) {
+            const el = chatLog.children[i];
+            if (!isMessageElement(el)) continue;
+            const record = extractRecord(el);
+            if (matches(record.name, record.content)) {
+              results.push({
+                msgId: record.msgId,
+                name: record.name,
+                content: record.content,
+                time: record.time,
+                archived: false
+              });
+            }
+          }
+        }
+        if (results.length < limit2) {
+          archive.scanNewest((record) => {
+            if (matches(record.name, record.content)) {
+              results.push({
+                msgId: record.msgId,
+                name: record.name,
+                content: record.content,
+                time: record.time,
+                archived: true
+              });
+            }
+            return results.length < limit2;
+          });
+        }
+        return results;
+      } catch (error) {
+        reportError2("Chat history search failed.", error);
+        return results;
+      }
+    }
+    function start() {
+      attachListener();
+    }
+    function dispose() {
+      if (disposed) return;
+      disposed = true;
+      detachListener();
+      removeRestoredNode();
+      resetArchive();
+    }
     return {
       archive,
+      start,
+      dispose,
       onAppend,
       onGetById,
       onScrollToReply,
       onClearAllElements,
       resetArchive,
+      searchChat,
+      isArchivedNode: (el) => !!el && archivedNodes.has(el),
       countActive: () => countRenderedMessages(getChatLog()),
       getStats() {
         try {
@@ -997,6 +1589,9 @@
             appended,
             retired,
             separatorsRetired,
+            restored,
+            restoredVisible: restoredNode !== null,
+            searchCalls,
             pruningDisabled
           };
         } catch {
@@ -1009,6 +1604,9 @@
             appended,
             retired,
             separatorsRetired,
+            restored,
+            restoredVisible: restoredNode !== null,
+            searchCalls,
             pruningDisabled
           };
         }
@@ -1019,14 +1617,22 @@
     let controller = null;
     return {
       id: "chat-retention",
+      publicApi: {
+        searchChat(query, searchOptions) {
+          return controller ? controller.searchChat(query, searchOptions) : [];
+        }
+      },
       init(ctx) {
         try {
+          if (controller) controller.dispose();
           controller = createChatRetention({
             win: ctx.win,
             diagnostics: ctx.diagnostics,
             activeLimit: options.activeLimit ?? BCO_LIMITS.CHAT_ACTIVE_MESSAGES,
-            archiveLimit: options.archiveLimit ?? BCO_LIMITS.CHAT_ARCHIVE_ENTRIES
+            archiveLimit: options.archiveLimit ?? BCO_LIMITS.CHAT_ARCHIVE_ENTRIES,
+            restoreVisibleMs: options.restoreVisibleMs ?? BCO_LIMITS.CHAT_RESTORE_VISIBLE_MS
           });
+          controller.start();
           ctx.hook(
             "ChatRoomAppendChat",
             -1e4,
@@ -1049,7 +1655,7 @@
           );
           if (typeof ctx.onDispose === "function") {
             ctx.onDispose(() => {
-              if (controller) controller.resetArchive();
+              if (controller) controller.dispose();
             });
           }
         } catch (error) {
@@ -1061,6 +1667,9 @@
           }
         }
       },
+      dispose() {
+        if (controller) controller.dispose();
+      },
       getStats() {
         return controller ? controller.getStats() : null;
       }
@@ -1071,7 +1680,7 @@
   var chatModules = [createChatRetentionModule()];
 
   // src/optimisations/memory/history-cap.js
-  var HISTORY_CAP_PRIORITY = -100;
+  var HISTORY_CAP_PRIORITY = 20;
   function capSentMessageHistory(win, diagnostics = null) {
     const history = win && win.ChatRoomLastMessage;
     if (!Array.isArray(history)) return 0;
@@ -1106,6 +1715,55 @@
     });
   }
 
+  // src/optimisations/memory/memo-caches.js
+  var GAME_MEMO_CACHE_NAMES = Object.freeze([
+    "DrawingGetTextSize",
+    "RectFitIntoRect",
+    "ExtendedItemRequirementCheckMessageMemo"
+  ]);
+  function resolveGameMemoCache(win, name) {
+    try {
+      if (win && win[name] !== void 0) return win[name];
+    } catch {
+    }
+    try {
+      switch (name) {
+        case "DrawingGetTextSize":
+          return typeof DrawingGetTextSize !== "undefined" ? DrawingGetTextSize : void 0;
+        case "RectFitIntoRect":
+          return typeof RectFitIntoRect !== "undefined" ? RectFitIntoRect : void 0;
+        case "ExtendedItemRequirementCheckMessageMemo":
+          return typeof ExtendedItemRequirementCheckMessageMemo !== "undefined" ? ExtendedItemRequirementCheckMessageMemo : void 0;
+        default:
+          return void 0;
+      }
+    } catch {
+      return void 0;
+    }
+  }
+  function clearGameMemoCaches(win, diagnostics = null) {
+    let cleared = 0;
+    for (const name of GAME_MEMO_CACHE_NAMES) {
+      try {
+        const cache = resolveGameMemoCache(win, name);
+        if (cache === null || cache === void 0) continue;
+        if (typeof cache !== "function" && typeof cache !== "object") continue;
+        const clear = cache.clearCache;
+        if (typeof clear !== "function") continue;
+        clear.call(cache);
+        cleared += 1;
+      } catch {
+      }
+    }
+    if (cleared > 0 && diagnostics && typeof diagnostics.counter === "function") {
+      try {
+        diagnostics.counter("memory.memoCachesCleared", cleared);
+      } catch {
+      }
+    }
+    return cleared;
+  }
+
   // src/optimisations/memory/room-cleanup.js
   var ROOM_CLEANUP_PRIORITY = -100;
   function releaseOnlineCharacters(win, diagnostics = null) {
@@ -1121,18 +1779,38 @@
     return removed;
   }
   function installRoomCleanup(ctx) {
-    let failed = false;
+    let charactersFailed = false;
+    let cachesFailed = false;
     return ctx.hook("ChatRoomLeave", ROOM_CLEANUP_PRIORITY, function bcoRoomCleanupHook(args, next) {
       const result = next(args);
-      if (failed) return result;
-      try {
-        if (args[0] !== true) {
-          releaseOnlineCharacters(ctx.win, ctx.diagnostics);
+      if (!charactersFailed) {
+        try {
+          if (args[0] !== true) {
+            releaseOnlineCharacters(ctx.win, ctx.diagnostics);
+          }
+        } catch (error) {
+          charactersFailed = true;
+          try {
+            if (ctx.diagnostics && typeof ctx.diagnostics.error === "function") {
+              ctx.diagnostics.error("Room character cleanup failed and was disabled.", error);
+            }
+          } catch {
+          }
         }
-      } catch (error) {
-        failed = true;
-        if (ctx.diagnostics && typeof ctx.diagnostics.error === "function") {
-          ctx.diagnostics.error("Room character cleanup failed and was disabled.", error);
+      }
+      if (!cachesFailed) {
+        try {
+          if (ctx.win == null || ctx.win.ChatRoomData == null) {
+            clearGameMemoCaches(ctx.win, ctx.diagnostics);
+          }
+        } catch (error) {
+          cachesFailed = true;
+          try {
+            if (ctx.diagnostics && typeof ctx.diagnostics.error === "function") {
+              ctx.diagnostics.error("Room memo cache cleanup failed and was disabled.", error);
+            }
+          } catch {
+          }
         }
       }
       return result;
@@ -1241,6 +1919,13 @@
           installRoomCleanup(ctx);
         } catch (error) {
           reportError(diagnostics, "Memory module could not install the room cleanup hook.", error);
+        }
+      },
+      dispose() {
+        try {
+          clearGameMemoCaches(win, diagnostics);
+        } catch (error) {
+          reportError(diagnostics, "Memory module disposal could not clear memo caches.", error);
         }
       },
       getStats() {
@@ -1432,10 +2117,240 @@
       }
     };
   }
-  var renderingModules = [createRenderingModule()];
 
-  // src/optimisations/networking/server-state.js
-  function readRateLimitQueue(win) {
+  // src/optimisations/rendering/text-wrap.js
+  var TEXT_WRAP_TARGET = "fragmentText";
+  var TEXT_WRAP_PRIORITY = 0;
+  function createTextWrapCache({ limit = BCO_LIMITS.RENDER_TEXT_CACHE_ENTRIES } = {}) {
+    const maxEntries = Number.isFinite(limit) && limit >= 1 ? Math.floor(limit) : BCO_LIMITS.RENDER_TEXT_CACHE_ENTRIES;
+    const entries = /* @__PURE__ */ new Map();
+    let hits = 0;
+    let misses = 0;
+    let evictions = 0;
+    return {
+      get limit() {
+        return maxEntries;
+      },
+      get size() {
+        return entries.size;
+      },
+      get hits() {
+        return hits;
+      },
+      get misses() {
+        return misses;
+      },
+      get evictions() {
+        return evictions;
+      },
+      /**
+       * Return the cached line array, or null on a miss.
+       *
+       * @param {string} key
+       * @returns {string[] | null}
+       */
+      get(key) {
+        if (!entries.has(key)) {
+          misses += 1;
+          return null;
+        }
+        hits += 1;
+        return (
+          /** @type {string[]} */
+          entries.get(key)
+        );
+      },
+      /**
+       * Store a line array. Oldest entries are evicted when the bound is
+       * exceeded. Returns the number of evicted entries.
+       *
+       * @param {string} key
+       * @param {string[]} value
+       * @returns {number}
+       */
+      set(key, value) {
+        if (entries.has(key)) {
+          entries.set(key, value);
+          return 0;
+        }
+        entries.set(key, value);
+        let removed = 0;
+        while (entries.size > maxEntries) {
+          const oldest = entries.keys().next().value;
+          if (oldest === void 0) break;
+          entries.delete(oldest);
+          evictions += 1;
+          removed += 1;
+        }
+        return removed;
+      },
+      /** Release all cached line arrays. */
+      clear() {
+        entries.clear();
+      },
+      /** Reset hit/miss/eviction counters (used on module disposal). */
+      resetStats() {
+        hits = 0;
+        misses = 0;
+        evictions = 0;
+      }
+    };
+  }
+  function createTextWrapController({
+    win,
+    diagnostics,
+    limit = BCO_LIMITS.RENDER_TEXT_CACHE_ENTRIES
+  } = {}) {
+    const cache = createTextWrapCache({ limit });
+    let disposed = false;
+    let reported = false;
+    const reportError2 = (message, error) => {
+      if (reported) return;
+      reported = true;
+      try {
+        diagnostics?.error?.(message, error);
+      } catch {
+      }
+    };
+    const readFont = () => {
+      try {
+        const candidates = [];
+        try {
+          if (win && win.MainCanvas) candidates.push(win.MainCanvas);
+        } catch {
+        }
+        try {
+          if (typeof MainCanvas !== "undefined" && MainCanvas) candidates.push(MainCanvas);
+        } catch {
+        }
+        for (const canvas of candidates) {
+          const font = canvas ? canvas.font : null;
+          if (typeof font === "string" && font.length > 0) return font;
+        }
+        return null;
+      } catch {
+        return null;
+      }
+    };
+    const buildKey = (font, text, maxWidth) => `${font.length}:${font}|${text.length}:${text}|${String(maxWidth)}`;
+    function hook(args, next) {
+      if (disposed) return next(args);
+      let key = null;
+      try {
+        const text = args ? args[0] : void 0;
+        const maxWidth = args ? args[1] : void 0;
+        const font = readFont();
+        if (typeof text === "string" && typeof maxWidth === "number" && Number.isFinite(maxWidth) && font !== null) {
+          key = buildKey(font, text, maxWidth);
+          const cached = cache.get(key);
+          if (cached !== null) {
+            return cached.slice();
+          }
+        }
+      } catch (error) {
+        key = null;
+        reportError2("Text wrap cache lookup failed and was bypassed.", error);
+      }
+      const result = next(args);
+      if (key !== null) {
+        try {
+          if (Array.isArray(result)) {
+            cache.set(key, result.slice());
+          }
+        } catch (error) {
+          reportError2("Text wrap cache store failed and was bypassed.", error);
+        }
+      }
+      return result;
+    }
+    function clearCache() {
+      cache.clear();
+    }
+    function dispose() {
+      disposed = true;
+      cache.clear();
+      cache.resetStats();
+    }
+    function getStats() {
+      return {
+        cacheSize: cache.size,
+        cacheLimit: cache.limit,
+        hits: cache.hits,
+        misses: cache.misses,
+        evictions: cache.evictions
+      };
+    }
+    return { hook, clearCache, dispose, getStats, cache };
+  }
+  function createRenderingTextModule() {
+    let controller = null;
+    let hookRegistered = false;
+    const emptyStats = () => ({
+      cacheSize: 0,
+      cacheLimit: BCO_LIMITS.RENDER_TEXT_CACHE_ENTRIES,
+      hits: 0,
+      misses: 0,
+      evictions: 0
+    });
+    return {
+      id: "rendering-text",
+      init(ctx) {
+        try {
+          if (controller) {
+            controller.dispose();
+            controller = null;
+          }
+          controller = createTextWrapController({
+            win: ctx.win,
+            diagnostics: ctx.diagnostics,
+            limit: BCO_LIMITS.RENDER_TEXT_CACHE_ENTRIES
+          });
+          const instance = controller;
+          hookRegistered = ctx.hook(TEXT_WRAP_TARGET, TEXT_WRAP_PRIORITY, instance.hook) === true;
+          if (typeof ctx.onDispose === "function") {
+            ctx.onDispose(() => {
+              instance.dispose();
+            });
+          }
+        } catch (error) {
+          hookRegistered = false;
+          controller = null;
+          try {
+            ctx.diagnostics?.error?.("Rendering text module failed to initialise", error);
+          } catch {
+          }
+        }
+      },
+      dispose() {
+        hookRegistered = false;
+        if (controller) {
+          controller.dispose();
+          controller = null;
+        }
+      },
+      clearCache() {
+        if (controller) controller.clearCache();
+      },
+      getStats() {
+        const stats = controller ? controller.getStats() : emptyStats();
+        return {
+          hookRegistered,
+          cacheSize: stats.cacheSize,
+          cacheLimit: stats.cacheLimit,
+          hits: stats.hits,
+          misses: stats.misses,
+          evictions: stats.evictions
+        };
+      }
+    };
+  }
+  var renderingTextModules = [createRenderingTextModule()];
+
+  // src/optimisations/rendering/index.js
+  var renderingModules = [createRenderingModule(), ...renderingTextModules];
+
+  // src/shared/server-queue.js
+  function readServerSendQueue(win) {
     try {
       if (win && Array.isArray(win.ServerSendRateLimitQueue)) {
         return win.ServerSendRateLimitQueue;
@@ -1449,6 +2364,116 @@
     } catch {
     }
     return null;
+  }
+
+  // src/optimisations/runtime/server-queue.js
+  var SERVER_QUEUE_PROCESS_TARGET = "ServerSendQueueProcess";
+  var RUNTIME_QUEUE_PRIORITY = -1e4;
+  function readSendQueue(win) {
+    return readServerSendQueue(win);
+  }
+  function createQueuePumpSkipper({ win, diagnostics }) {
+    let skipped = 0;
+    let basePumps = 0;
+    let disposed = false;
+    const count = (name) => {
+      try {
+        if (diagnostics && typeof diagnostics.counter === "function") {
+          diagnostics.counter(name, 1);
+        }
+      } catch {
+      }
+    };
+    return {
+      /**
+       * Mod SDK hook callback for `ServerSendQueueProcess`.
+       *
+       * Empty queue -> return undefined without calling the base function.
+       * Otherwise -> call `next(args)` exactly once and return its result.
+       * Base-game errors propagate unchanged.
+       *
+       * @this {unknown}
+       * @param {unknown[]} args
+       * @param {(args: unknown[]) => unknown} next
+       */
+      hook(args, next) {
+        if (!disposed) {
+          let idle = false;
+          try {
+            const queue = readSendQueue(win);
+            idle = Array.isArray(queue) && queue.length === 0;
+          } catch {
+            idle = false;
+          }
+          if (idle) {
+            skipped += 1;
+            count("runtime.idlePumpsSkipped");
+            return void 0;
+          }
+        }
+        basePumps += 1;
+        count("runtime.basePumps");
+        return next(args);
+      },
+      dispose() {
+        disposed = true;
+      },
+      getStats() {
+        return { skipped, basePumps, disposed };
+      }
+    };
+  }
+  function createRuntimeModule() {
+    let skipper = null;
+    let hookRegistered = false;
+    return {
+      id: "runtime",
+      init(ctx) {
+        try {
+          if (skipper) skipper.dispose();
+          skipper = createQueuePumpSkipper({ win: ctx.win, diagnostics: ctx.diagnostics });
+          const instance = skipper;
+          hookRegistered = ctx.hook(SERVER_QUEUE_PROCESS_TARGET, RUNTIME_QUEUE_PRIORITY, instance.hook) === true;
+          if (typeof ctx.onDispose === "function") {
+            ctx.onDispose(() => {
+              hookRegistered = false;
+              instance.dispose();
+              if (skipper === instance) skipper = null;
+            });
+          }
+        } catch (error) {
+          hookRegistered = false;
+          skipper = null;
+          try {
+            if (ctx.diagnostics && typeof ctx.diagnostics.error === "function") {
+              ctx.diagnostics.error("Runtime module failed to initialise.", error);
+            }
+          } catch {
+          }
+        }
+      },
+      dispose() {
+        hookRegistered = false;
+        if (skipper) {
+          skipper.dispose();
+          skipper = null;
+        }
+      },
+      getStats() {
+        if (!skipper) {
+          return { hookRegistered, skipped: 0, basePumps: 0 };
+        }
+        const stats = skipper.getStats();
+        return { hookRegistered, skipped: stats.skipped, basePumps: stats.basePumps };
+      }
+    };
+  }
+  var runtimeModule = createRuntimeModule();
+  var runtimeModules = [runtimeModule];
+
+  // src/optimisations/networking/server-state.js
+  function readRateLimitQueue(win) {
+    return readServerSendQueue(win);
   }
   function readRateLimit(win) {
     try {
@@ -1476,7 +2501,7 @@
     Whisper: "net.outbound.chat.kind.whisper",
     Emote: "net.outbound.chat.kind.emote"
   });
-  function createSendMonitor({ win, diagnostics, now }) {
+  function createSendMonitor({ win, diagnostics, now, chatTracker = null }) {
     const clock = typeof now === "function" ? now : () => Date.now();
     let saturated = false;
     let queueMax = 0;
@@ -1541,6 +2566,12 @@
           observe(args);
         } catch {
         }
+        try {
+          if (chatTracker && typeof chatTracker.trackSend === "function") {
+            chatTracker.trackSend(args);
+          }
+        } catch {
+        }
         return result;
       },
       getStats() {
@@ -1550,7 +2581,7 @@
   }
 
   // src/optimisations/networking/connection-monitor.js
-  function createConnectionMonitor({ win, diagnostics }) {
+  function createConnectionMonitor({ win, diagnostics, chatTracker = null }) {
     let connected = null;
     let disconnected = false;
     return {
@@ -1588,11 +2619,32 @@
           connected = false;
           diagnostics.note("net.connected", false);
           diagnostics.counter("net.disconnects");
-          if (queueKnown && pending > 0) {
+          const hadQueued = queueKnown && pending > 0;
+          let chatPending = 0;
+          if (chatTracker && typeof chatTracker.countAtRisk === "function") {
+            try {
+              chatPending = Number(chatTracker.countAtRisk()) || 0;
+            } catch {
+              chatPending = 0;
+            }
+          }
+          if (hadQueued) {
             diagnostics.counter("net.disconnectQueued", pending);
-            diagnostics.event(`Disconnected with ${pending} outgoing message(s) still queued.`);
+          }
+          if (hadQueued || chatPending > 0) {
+            const eventParts = [];
+            const warnParts = [];
+            if (hadQueued) {
+              eventParts.push(`${pending} outgoing message(s) still queued`);
+              warnParts.push(`${pending} outgoing message(s) were still queued`);
+            }
+            if (chatPending > 0) {
+              eventParts.push(`${chatPending} chat message(s) awaiting server confirmation`);
+              warnParts.push(`${chatPending} chat message(s) were awaiting server confirmation`);
+            }
+            diagnostics.event(`Disconnected with ${eventParts.join(" and ")}.`);
             diagnostics.warn(
-              `Connection lost while ${pending} outgoing message(s) were still queued. BCO does not resend them automatically.`
+              `Connection lost while ${warnParts.join(" and ")}. BCO does not resend them automatically.`
             );
           }
         } catch {
@@ -1615,6 +2667,210 @@
     };
   }
 
+  // src/optimisations/networking/echo-monitor.js
+  var TRACKED_CHAT_TYPES = /* @__PURE__ */ new Set(["Chat", "Emote"]);
+  var WHISPER_TYPE = "Whisper";
+  function readPlayerMemberNumber(win) {
+    try {
+      const player = win && win.Player;
+      if (player && typeof player === "object") {
+        const value = player.MemberNumber;
+        if (typeof value === "number" && Number.isFinite(value)) return value;
+      }
+    } catch {
+    }
+    try {
+      if (typeof Player !== "undefined" && Player && typeof Player === "object") {
+        const value = Player.MemberNumber;
+        if (typeof value === "number" && Number.isFinite(value)) return value;
+      }
+    } catch {
+    }
+    return null;
+  }
+  function readMsgId(data) {
+    try {
+      if (!data || typeof data !== "object") return null;
+      const dictionary = data.Dictionary;
+      if (!Array.isArray(dictionary)) return null;
+      let found = null;
+      for (let i = 0; i < dictionary.length; i += 1) {
+        const entry = dictionary[i];
+        if (entry && typeof entry === "object" && entry.Tag === "MsgId" && typeof entry.MsgId === "string" && entry.MsgId.length > 0) {
+          found = entry.MsgId;
+        }
+      }
+      return found;
+    } catch {
+      return null;
+    }
+  }
+  function createChatEchoTracker({ win, diagnostics, now } = {}) {
+    const clock = typeof now === "function" ? now : () => Date.now();
+    const cap = Number.isFinite(BCO_LIMITS.NET_PENDING_CHAT_MAX) && BCO_LIMITS.NET_PENDING_CHAT_MAX >= 1 ? Math.floor(BCO_LIMITS.NET_PENDING_CHAT_MAX) : 32;
+    const pending = [];
+    let tracking = true;
+    let disposed = false;
+    const counter = (name, delta = 1) => {
+      try {
+        if (diagnostics && typeof diagnostics.counter === "function") diagnostics.counter(name, delta);
+      } catch {
+      }
+    };
+    const event = (message) => {
+      try {
+        if (diagnostics && typeof diagnostics.event === "function") diagnostics.event(message);
+      } catch {
+      }
+    };
+    const notePending = () => {
+      try {
+        if (diagnostics && typeof diagnostics.note === "function") {
+          diagnostics.note("net.chat.pending", pending.length);
+        }
+      } catch {
+      }
+    };
+    function confirmEcho(echoId, sourceData) {
+      for (let i = 0; i < pending.length; i += 1) {
+        if (pending[i].data === sourceData) continue;
+        if (readMsgId(pending[i].data) === echoId) {
+          pending.splice(i, 1);
+          counter("net.chat.confirmed");
+          notePending();
+          return true;
+        }
+      }
+      return false;
+    }
+    return {
+      get tracking() {
+        return tracking;
+      },
+      get pendingCount() {
+        return pending.length;
+      },
+      /**
+       * Enable or disable pending tracking. The module disables it when the
+       * ChatRoomMessage hook target is missing, so no false "unconfirmed"
+       * counts can appear. Disabling also releases any pending references.
+       *
+       * @param {boolean} enabled
+       */
+      setTrackingEnabled(enabled) {
+        tracking = enabled === true;
+        if (!tracking) {
+          pending.length = 0;
+        }
+        notePending();
+      },
+      /**
+       * Called after a base ServerSend call returns. Adds a bounded pending
+       * entry for tracked ChatRoomChat payloads. Never throws.
+       *
+       * @param {any[]} args
+       */
+      trackSend(args) {
+        if (!tracking || disposed) return;
+        if (!Array.isArray(args) || args[0] !== "ChatRoomChat") return;
+        const data = args[1];
+        if (!data || typeof data !== "object") return;
+        const type = data.Type;
+        if (typeof type !== "string") return;
+        if (type === WHISPER_TYPE) {
+          const self = readPlayerMemberNumber(win);
+          let target = null;
+          try {
+            target = data.Target;
+          } catch {
+            target = null;
+          }
+          if (self === null || target !== self) return;
+        } else if (!TRACKED_CHAT_TYPES.has(type)) {
+          return;
+        }
+        let at = 0;
+        try {
+          const value = Number(clock());
+          at = Number.isFinite(value) ? value : 0;
+        } catch {
+          at = 0;
+        }
+        pending.push({ data, type, at });
+        if (readMsgId(data) === null) {
+          counter("net.chat.queued");
+        }
+        while (pending.length > cap) {
+          pending.shift();
+          counter("net.chat.unconfirmed");
+          event(`An outbound chat message left the ${cap}-entry confirmation window without a server echo.`);
+        }
+        notePending();
+      },
+      /**
+       * ChatRoomMessage hook (priority 0, read-only). Reads the echo metadata
+       * before the base call, calls next(args) once so base errors propagate,
+       * and updates counters only after the base call succeeded.
+       *
+       * @param {any[]} args
+       * @param {(args: any[]) => any} next
+       */
+      onChatRoomMessageHook(args, next) {
+        let echoId = null;
+        let sourceData = null;
+        if (tracking && !disposed) {
+          try {
+            const data = Array.isArray(args) ? args[0] : void 0;
+            if (data && typeof data === "object") {
+              const self = readPlayerMemberNumber(win);
+              if (self !== null && data.Sender === self) {
+                echoId = readMsgId(data);
+                sourceData = data;
+              }
+            }
+          } catch {
+            echoId = null;
+            sourceData = null;
+          }
+        }
+        const result = next(args);
+        if (echoId !== null) {
+          try {
+            confirmEcho(echoId, sourceData);
+          } catch {
+          }
+        }
+        return result;
+      },
+      /**
+       * Called after a base ServerDisconnect completes. Counts pending chat
+       * messages that are at risk and returns the current pending count.
+       * Pending entries stay so a later echo after reconnect can still confirm
+       * them; nothing is resent or cleared here.
+       *
+       * @returns {number}
+       */
+      countAtRisk() {
+        if (!tracking || disposed) return 0;
+        const count = pending.length;
+        if (count > 0) counter("net.chat.atRisk", count);
+        return count;
+      },
+      /** Release every held payload reference and ignore later events. */
+      dispose() {
+        disposed = true;
+        pending.length = 0;
+        notePending();
+      },
+      getStats() {
+        return {
+          pending: pending.length,
+          tracking: tracking && !disposed
+        };
+      }
+    };
+  }
+
   // src/optimisations/networking/index.js
   function createNetworkingModule() {
     let runtime = null;
@@ -1626,31 +2882,62 @@
       init(ctx) {
         try {
           const now = typeof ctx.now === "function" ? ctx.now : () => Date.now();
-          const sendMonitor = createSendMonitor({ win: ctx.win, diagnostics: ctx.diagnostics, now });
-          const connectionMonitor = createConnectionMonitor({ win: ctx.win, diagnostics: ctx.diagnostics });
-          runtime = { sendMonitor, connectionMonitor };
+          const chatTracker = createChatEchoTracker({ win: ctx.win, diagnostics: ctx.diagnostics, now });
+          const sendMonitor = createSendMonitor({ win: ctx.win, diagnostics: ctx.diagnostics, now, chatTracker });
+          const connectionMonitor = createConnectionMonitor({ win: ctx.win, diagnostics: ctx.diagnostics, chatTracker });
+          runtime = { sendMonitor, connectionMonitor, chatTracker };
           ctx.hook("ServerSend", 0, sendMonitor.hook);
           ctx.hook("ServerConnect", 0, connectionMonitor.onConnect);
           ctx.hook("ServerDisconnect", 0, connectionMonitor.onDisconnect);
           ctx.hook("ServerReconnecting", 0, connectionMonitor.onReconnecting);
+          let echoTracked = false;
+          try {
+            echoTracked = ctx.hook("ChatRoomMessage", 0, chatTracker.onChatRoomMessageHook) === true;
+          } catch {
+            echoTracked = false;
+          }
+          chatTracker.setTrackingEnabled(echoTracked);
         } catch (err) {
+          try {
+            if (runtime && runtime.chatTracker) runtime.chatTracker.dispose();
+          } catch {
+          }
+          runtime = null;
           try {
             ctx.diagnostics.error("Networking diagnostics module could not initialise.", err);
           } catch {
           }
         }
       },
+      /** Release pending payload references when BCO is disposed. */
+      dispose() {
+        if (runtime && runtime.chatTracker) {
+          try {
+            runtime.chatTracker.dispose();
+          } catch {
+          }
+        }
+      },
       getStats() {
         if (!runtime) {
-          return { saturated: false, connected: null, lastChatQueuedAt: null };
+          return {
+            saturated: false,
+            connected: null,
+            lastChatQueuedAt: null,
+            chatPending: 0,
+            echoTracking: false
+          };
         }
         try {
           const send = runtime.sendMonitor.getStats();
           const connection = runtime.connectionMonitor.getStats();
+          const echo = runtime.chatTracker.getStats();
           return {
             saturated: !!send.saturated,
             connected: connection.connected,
-            lastChatQueuedAt: send.lastChatQueuedAt
+            lastChatQueuedAt: send.lastChatQueuedAt,
+            chatPending: echo.pending,
+            echoTracking: echo.tracking
           };
         } catch {
           return null;
@@ -1666,6 +2953,7 @@
     ...chatModules,
     ...memoryModules,
     ...renderingModules,
+    ...runtimeModules,
     ...networkingModules
   ];
   void startBco({ modules });

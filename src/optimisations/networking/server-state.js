@@ -7,23 +7,11 @@
  * prefer the `window` property first (useful for tests and wrapped pages).
  */
 
+import { readServerSendQueue } from '../../shared/server-queue.js';
+
 /** @param {any} win @returns {any[] | null} */
 export function readRateLimitQueue(win) {
-  try {
-    if (win && Array.isArray(win.ServerSendRateLimitQueue)) {
-      return win.ServerSendRateLimitQueue;
-    }
-  } catch {
-    // Ignore cross-origin or exotic window objects.
-  }
-  try {
-    if (typeof ServerSendRateLimitQueue !== 'undefined' && Array.isArray(ServerSendRateLimitQueue)) {
-      return ServerSendRateLimitQueue;
-    }
-  } catch {
-    // Ignore lookup errors.
-  }
-  return null;
+  return readServerSendQueue(win);
 }
 
 /** @param {any} win @returns {number | null} */

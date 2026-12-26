@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createHookManager, isFunctionPath, resolvePath } from '../../src/core/hooks.js';
+import { createHookManager, isFunctionPath, resolvePath, HOOK_POLICIES } from '../../src/core/hooks.js';
 
 function makeDiagnostics() {
   return {
@@ -128,6 +128,20 @@ describe('createHookManager', () => {
     expect(diagnostics.error).toHaveBeenCalledWith(expect.stringContaining("Hook 'Chat' failed"), error);
     expect(diagnostics.counter).toHaveBeenCalledWith('hooks.errors');
 
+    // The central registry records the failure/lifecycle state.
+    expect(manager.describe()).toEqual([
+      expect.objectContaining({
+        owner: 'BCO',
+        module: 'mod-a',
+        target: 'Chat',
+        lifecycle: 'disabled',
+        failure: 'callback bug',
+        cleanup: 'sdk-remover',
+        purpose: expect.stringContaining('Unregistered'),
+        dependencies: [],
+      }),
+    ]);
+
     // Second call: BCO callback is bypassed, base still runs, no extra error.
     expect(wrapped.call(null, [2], next)).toBe('base-result');
     expect(callback).toHaveBeenCalledTimes(1);
@@ -180,6 +194,56 @@ describe('createHookManager', () => {
     expect(diagnostics.counter).toHaveBeenCalledWith('hooks.failed');
     expect(diagnostics.warn).toHaveBeenCalledTimes(1);
     expect(manager.size()).toBe(0);
+  });
+
+  it('enforces one hook per target and records central ownership metadata', () => {
+    const win = { ChatRoomAppendChat() {}, fragmentText() {} };
+    const api = makeApi();
+    const diagnostics = makeDiagnostics();
+    const manager = createHookManager({ win, api, diagnostics });
+
+    expect(manager.hook('ChatRoomAppendChat', -10000, (args, next) => next(args), 'chat-retention')).toBe(true);
+    // Duplicate target (same or different module) is rejected, not wrapped twice.
+    expect(manager.hook('ChatRoomAppendChat', 0, (args, next) => next(args), 'chat-retention')).toBe(false);
+    expect(manager.hook('ChatRoomAppendChat', 0, (args, next) => next(args), 'memory')).toBe(false);
+    expect(manager.size()).toBe(1);
+    expect(api.hookFunction).toHaveBeenCalledTimes(1);
+    expect(diagnostics.counter).toHaveBeenCalledWith('hooks.conflicts');
+    expect(diagnostics.event).toHaveBeenCalledWith(expect.stringContaining('Hook conflict'));
+
+    // A module that does not own a policy target is rejected; the owner is accepted.
+    expect(manager.hook('fragmentText', 0, (args, next) => next(args), 'chat-retention')).toBe(false);
+    expect(manager.hook('fragmentText', 0, (args, next) => next(args), 'rendering-text')).toBe(true);
+    expect(manager.size()).toBe(2);
+
+    expect(HOOK_POLICIES.ChatRoomAppendChat.module).toBe('chat-retention');
+    expect(manager.describe()).toEqual([
+      expect.objectContaining({
+        owner: 'BCO',
+        module: 'chat-retention',
+        target: 'ChatRoomAppendChat',
+        priority: -10000,
+        purpose: expect.stringContaining('Retire or protect'),
+        dependencies: [],
+        lifecycle: 'active',
+        failure: null,
+        cleanup: 'sdk-remover',
+      }),
+      expect.objectContaining({
+        owner: 'BCO',
+        module: 'rendering-text',
+        target: 'fragmentText',
+        priority: 0,
+        purpose: expect.stringContaining('wrapped text'),
+        dependencies: ['MainCanvas'],
+        lifecycle: 'active',
+        failure: null,
+        cleanup: 'sdk-remover',
+      }),
+    ]);
+
+    manager.removeModule('chat-retention');
+    expect(manager.describe().map((entry) => entry.target)).toEqual(['fragmentText']);
   });
 
   it('removes hooks per module and all together, tolerating remover errors', () => {

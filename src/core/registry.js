@@ -129,6 +129,32 @@ export function createRegistry({ win, api, diagnostics, hookManager, now }) {
   }
 
   /**
+   * Collect optional public API functions from active modules. Names are
+   * merged in registration order; a duplicate name is skipped and recorded as
+   * an event. Bootstrap filters reserved and invalid names.
+   *
+   * @returns {Record<string, Function>}
+   */
+  function getPublicApi() {
+    /** @type {Record<string, Function>} */
+    const api = {};
+    for (const record of records) {
+      if (record.status !== 'active') continue;
+      const exposed = record.module.publicApi;
+      if (!exposed || typeof exposed !== 'object') continue;
+      for (const [name, fn] of Object.entries(exposed)) {
+        if (typeof fn !== 'function') continue;
+        if (Object.prototype.hasOwnProperty.call(api, name)) {
+          diagnostics.event(`Skipped duplicate public API '${name}'.`);
+          continue;
+        }
+        api[name] = fn;
+      }
+    }
+    return api;
+  }
+
+  /**
    * Snapshot module status and optional per-module statistics.
    *
    * @returns {{ id: string, status: string, stats: object | null }[]}
@@ -157,5 +183,6 @@ export function createRegistry({ win, api, diagnostics, hookManager, now }) {
     initAll,
     disposeAll,
     list,
+    getPublicApi,
   };
 }

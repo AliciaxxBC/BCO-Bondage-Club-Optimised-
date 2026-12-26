@@ -1,46 +1,57 @@
 /**
- * Bounded archive for chat message elements that were retired from the
- * active `#TextAreaChatLog` DOM.
+ * Bounded archive of retired chat message records.
  *
- * Retirement keeps the element object intact (never mutated) so that the
- * game's DOM-based reply helpers can still read the sender name, message
- * content, whisper class and message id. Elements are detached from the
- * document, so they cost no layout or paint work.
+ * v1.1 stores lightweight plain records (strings only) instead of detached DOM
+ * elements. A retired element is read once at retirement, the record is kept
+ * in a strict FIFO with a hard entry limit, and the element can be detached and
+ * garbage collected. Reply lookups materialise a small detached element on
+ * demand from the record (see retention.js).
  *
- * The archive is a strict FIFO with a hard entry limit. When the limit is
- * exceeded, the oldest entry and its message-id mapping are removed.
+ * When the limit is exceeded, the oldest record and its message-id mapping are
+ * removed. Reusing a message id keeps the newest mapping while both records
+ * stay in the FIFO until they age out.
  */
 
 /**
- * @typedef {Object} ArchivedEntry
- * @property {Element} el
+ * @typedef {Object} MessageRecord
  * @property {string | null} msgId
+ * @property {string} className
+ * @property {string | null} sender
+ * @property {string | null} target
+ * @property {string | null} time
+ * @property {string | null} name
+ * @property {string | null} content
  */
 
 /**
- * Create a bounded message archive.
+ * Create a bounded message-record archive.
  *
  * @param {{ limit?: number }} [options]
  * @returns {{
  *   readonly limit: number,
  *   readonly size: number,
  *   readonly evicted: number,
- *   put(el: Element, msgId?: string | null): number,
- *   get(msgId: string | number | null | undefined): Element | null,
- *   has(el: Element | null | undefined): boolean,
+ *   put(record: Partial<MessageRecord> | null | undefined): number,
+ *   get(msgId: string | number | null | undefined): MessageRecord | null,
+ *   hasRecord(msgId: string | number | null | undefined): boolean,
+ *   scanNewest(visitor: (record: MessageRecord) => boolean | void): void,
  *   clear(): void,
  * }}
  */
 export function createMessageArchive({ limit = 300 } = {}) {
   const maxEntries = Number.isFinite(limit) && limit >= 1 ? Math.floor(limit) : 300;
 
-  /** @type {ArchivedEntry[]} */
+  /** @type {MessageRecord[]} */
   const entries = [];
-  /** @type {Map<string, ArchivedEntry>} */
+  /** @type {Map<string, MessageRecord>} */
   const byMsgId = new Map();
-  /** @type {Set<Element>} */
-  const elements = new Set();
   let evicted = 0;
+
+  const toNullableString = (value) => {
+    if (value === null || value === undefined) return null;
+    const text = String(value);
+    return text === '' ? null : text;
+  };
 
   return {
     get limit() {
@@ -54,21 +65,25 @@ export function createMessageArchive({ limit = 300 } = {}) {
     },
 
     /**
-     * Add a retired element. Returns how many entries were evicted.
-     * Re-adding an element that is already archived is ignored.
+     * Add a retired message record. Returns how many entries were evicted.
+     * Non-object input is ignored.
      *
-     * @param {Element} el
-     * @param {string | null} [msgId]
+     * @param {Partial<MessageRecord> | null | undefined} record
      * @returns {number}
      */
-    put(el, msgId = null) {
-      if (!el || elements.has(el)) return 0;
+    put(record) {
+      if (!record || typeof record !== 'object') return 0;
+      /** @type {MessageRecord} */
       const entry = {
-        el,
-        msgId: msgId == null || msgId === '' ? null : String(msgId),
+        msgId: toNullableString(record.msgId),
+        className: typeof record.className === 'string' ? record.className : '',
+        sender: toNullableString(record.sender),
+        target: toNullableString(record.target),
+        time: toNullableString(record.time),
+        name: toNullableString(record.name),
+        content: toNullableString(record.content),
       };
       entries.push(entry);
-      elements.add(el);
       if (entry.msgId !== null) {
         byMsgId.set(entry.msgId, entry);
       }
@@ -77,7 +92,6 @@ export function createMessageArchive({ limit = 300 } = {}) {
       while (entries.length > maxEntries) {
         const old = entries.shift();
         if (!old) break;
-        elements.delete(old.el);
         if (old.msgId !== null && byMsgId.get(old.msgId) === old) {
           byMsgId.delete(old.msgId);
         }
@@ -88,30 +102,43 @@ export function createMessageArchive({ limit = 300 } = {}) {
     },
 
     /**
-     * Look up an archived message element by its message id.
+     * Look up an archived message record by its message id.
      *
      * @param {string | number | null | undefined} msgId
-     * @returns {Element | null}
+     * @returns {MessageRecord | null}
      */
     get(msgId) {
-      if (msgId == null || msgId === '') return null;
+      if (msgId === null || msgId === undefined || msgId === '') return null;
       const entry = byMsgId.get(String(msgId));
-      return entry ? entry.el : null;
+      return entry || null;
     },
 
     /**
-     * @param {Element | null | undefined} el
+     * @param {string | number | null | undefined} msgId
      * @returns {boolean}
      */
-    has(el) {
-      return !!el && elements.has(el);
+    hasRecord(msgId) {
+      return this.get(msgId) !== null;
     },
 
-    /** Release every held element reference. */
+    /**
+     * Visit records newest first without exposing the internal array. The
+     * visitor may return `false` to stop early. Read-only: callers must not
+     * mutate the record they receive.
+     *
+     * @param {(record: MessageRecord) => boolean | void} visitor
+     */
+    scanNewest(visitor) {
+      for (let i = entries.length - 1; i >= 0; i -= 1) {
+        // Hand out a shallow copy so a visitor cannot mutate stored records.
+        if (visitor({ ...entries[i] }) === false) return;
+      }
+    },
+
+    /** Release every held record reference. */
     clear() {
       entries.length = 0;
       byMsgId.clear();
-      elements.clear();
     },
   };
 }

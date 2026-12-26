@@ -1,0 +1,301 @@
+import { describe, expect, it, vi } from 'vitest';
+import {
+  createQueuePumpSkipper,
+  createRuntimeModule,
+  readSendQueue,
+  RUNTIME_QUEUE_PRIORITY,
+  runtimeModules,
+  SERVER_QUEUE_PROCESS_TARGET,
+} from '../../src/optimisations/runtime/index.js';
+
+/**
+ * Minimal fake module context, matching docs/INTEGRATION-CONTRACT.md.
+ * Runtime module unit tests do not import core files.
+ */
+function createFakeCtx(win, options = {}) {
+  const hooks = {};
+  const counters = new Map();
+  const errors = [];
+  const disposeCallbacks = [];
+
+  const diagnostics = {
+    info: vi.fn(),
+    warn: vi.fn(),
+    event: vi.fn(),
+    note: vi.fn(),
+    counter: vi.fn((name, delta = 1) => {
+      counters.set(name, (counters.get(name) || 0) + delta);
+    }),
+    error: vi.fn((message, error) => errors.push({ message, error })),
+    ...(options.diagnostics || {}),
+  };
+
+  const ctx = {
+    win,
+    api: {},
+    hook: vi.fn((target, priority, callback) => {
+      if (options.hookResult === false) return false;
+      if (options.hookThrows) throw options.hookThrows;
+      hooks[target] = { priority, callback };
+      return true;
+    }),
+    onDispose: vi.fn((fn) => disposeCallbacks.push(fn)),
+    diagnostics,
+    now: () => 0,
+  };
+
+  return { ctx, hooks, counters, errors, diagnostics, disposeCallbacks };
+}
+
+/** Call a hook callback the same way the Mod SDK does. */
+function invokeHook(callback, baseFn, args = [], thisArg = undefined) {
+  const next = (nextArgs) => baseFn.apply(thisArg, nextArgs);
+  return callback.call(thisArg, args, next);
+}
+
+describe('runtime module shape', () => {
+  it('exports one production module with id "runtime"', () => {
+    expect(Array.isArray(runtimeModules)).toBe(true);
+    expect(runtimeModules).toHaveLength(1);
+    const [module] = runtimeModules;
+    expect(module.id).toBe('runtime');
+    expect(typeof module.init).toBe('function');
+    expect(typeof module.dispose).toBe('function');
+    expect(typeof module.getStats).toBe('function');
+  });
+
+  it('registers ServerSendQueueProcess at priority -10000 and exposes bounded stats', () => {
+    const win = { ServerSendRateLimitQueue: [] };
+    const env = createFakeCtx(win);
+    const module = createRuntimeModule();
+
+    expect(() => module.init(env.ctx)).not.toThrow();
+    expect(env.ctx.hook).toHaveBeenCalledTimes(1);
+    expect(env.ctx.hook.mock.calls[0][0]).toBe(SERVER_QUEUE_PROCESS_TARGET);
+    expect(env.ctx.hook.mock.calls[0][0]).toBe('ServerSendQueueProcess');
+    expect(env.ctx.hook.mock.calls[0][1]).toBe(RUNTIME_QUEUE_PRIORITY);
+    expect(env.ctx.hook.mock.calls[0][1]).toBe(-10000);
+    expect(typeof env.hooks.ServerSendQueueProcess.callback).toBe('function');
+    expect(env.ctx.onDispose).toHaveBeenCalledTimes(1);
+    expect(module.getStats()).toEqual({ hookRegistered: true, skipped: 0, basePumps: 0 });
+    expect(env.errors).toEqual([]);
+  });
+
+  it('handles a missing hook target without throwing', () => {
+    const env = createFakeCtx({ ServerSendRateLimitQueue: [] }, { hookResult: false });
+    const module = createRuntimeModule();
+
+    expect(() => module.init(env.ctx)).not.toThrow();
+    expect(module.getStats()).toEqual({ hookRegistered: false, skipped: 0, basePumps: 0 });
+    expect(env.errors).toEqual([]);
+  });
+
+  it('reports a hook registration failure once and keeps stats empty', () => {
+    const env = createFakeCtx({ ServerSendRateLimitQueue: [] }, { hookThrows: new Error('boom') });
+    const module = createRuntimeModule();
+
+    expect(() => module.init(env.ctx)).not.toThrow();
+    expect(module.getStats()).toEqual({ hookRegistered: false, skipped: 0, basePumps: 0 });
+    expect(env.errors).toHaveLength(1);
+    expect(env.errors[0].message).toMatch(/runtime/i);
+  });
+});
+
+describe('runtime ServerSendQueueProcess idle pump skip', () => {
+  it('skips the base call when the queue is empty and counts the skipped pump', () => {
+    const win = { ServerSendRateLimitQueue: [] };
+    const env = createFakeCtx(win);
+    const module = createRuntimeModule();
+    module.init(env.ctx);
+
+    const base = vi.fn(() => 'base-result');
+    const args = [];
+    const thisArg = { marker: 'this' };
+
+    for (let i = 0; i < 5; i++) {
+      const result = invokeHook(env.hooks.ServerSendQueueProcess.callback, base, args, thisArg);
+      expect(result).toBeUndefined();
+    }
+
+    expect(base).not.toHaveBeenCalled();
+    expect(env.counters.get('runtime.idlePumpsSkipped')).toBe(5);
+    expect(env.counters.get('runtime.basePumps') || 0).toBe(0);
+    expect(module.getStats()).toEqual({ hookRegistered: true, skipped: 5, basePumps: 0 });
+    expect(win.ServerSendRateLimitQueue).toEqual([]);
+    expect(args).toEqual([]);
+  });
+
+  it('calls the base once with the same args and this when messages are queued', () => {
+    const win = { ServerSendRateLimitQueue: [{ Message: 'ChatRoomChat', args: [{}] }] };
+    const env = createFakeCtx(win);
+    const module = createRuntimeModule();
+    module.init(env.ctx);
+
+    const args = ['original-arg'];
+    const thisArg = { marker: 'send-context' };
+    const base = vi.fn(function baseProcess(a) {
+      expect(this).toBe(thisArg);
+      expect(a).toBe('original-arg');
+      return 'base-result';
+    });
+
+    const returned = invokeHook(env.hooks.ServerSendQueueProcess.callback, base, args, thisArg);
+
+    expect(returned).toBe('base-result');
+    expect(base).toHaveBeenCalledTimes(1);
+    expect(base.mock.instances[0]).toBe(thisArg);
+    expect(base.mock.calls[0]).toEqual(['original-arg']);
+    expect(args).toEqual(['original-arg']);
+    expect(win.ServerSendRateLimitQueue).toHaveLength(1);
+    expect(env.counters.get('runtime.basePumps')).toBe(1);
+    expect(env.counters.get('runtime.idlePumpsSkipped') || 0).toBe(0);
+    expect(module.getStats()).toEqual({ hookRegistered: true, skipped: 0, basePumps: 1 });
+  });
+
+  it('delegates to the base when the queue binding is not available', () => {
+    const win = {};
+    const env = createFakeCtx(win);
+    const module = createRuntimeModule();
+    module.init(env.ctx);
+
+    const base = vi.fn(() => 'delegated');
+    const returned = invokeHook(env.hooks.ServerSendQueueProcess.callback, base, [], undefined);
+
+    expect(returned).toBe('delegated');
+    expect(base).toHaveBeenCalledTimes(1);
+    expect(module.getStats()).toEqual({ hookRegistered: true, skipped: 0, basePumps: 1 });
+  });
+
+  it('delegates when reading the queue throws', () => {
+    const win = {};
+    Object.defineProperty(win, 'ServerSendRateLimitQueue', {
+      configurable: true,
+      get() {
+        throw new Error('queue read failed');
+      },
+    });
+    const env = createFakeCtx(win);
+    const module = createRuntimeModule();
+    module.init(env.ctx);
+
+    const base = vi.fn(() => 'ok');
+    const returned = invokeHook(env.hooks.ServerSendQueueProcess.callback, base, [], undefined);
+
+    expect(returned).toBe('ok');
+    expect(base).toHaveBeenCalledTimes(1);
+    expect(module.getStats()).toEqual({ hookRegistered: true, skipped: 0, basePumps: 1 });
+  });
+
+  it('propagates base-game errors unchanged', () => {
+    const win = { ServerSendRateLimitQueue: [{ Message: 'Ping' }] };
+    const env = createFakeCtx(win);
+    const module = createRuntimeModule();
+    module.init(env.ctx);
+
+    const boom = new Error('base failed');
+    const base = vi.fn(() => {
+      throw boom;
+    });
+
+    expect(() => invokeHook(env.hooks.ServerSendQueueProcess.callback, base, [], undefined)).toThrow(boom);
+    expect(base).toHaveBeenCalledTimes(1);
+  });
+
+  it('still skips idle pumps when diagnostics fail', () => {
+    const win = { ServerSendRateLimitQueue: [] };
+    const env = createFakeCtx(win, {
+      diagnostics: {
+        counter: () => {
+          throw new Error('diagnostics failed');
+        },
+      },
+    });
+    const module = createRuntimeModule();
+    expect(() => module.init(env.ctx)).not.toThrow();
+
+    const base = vi.fn(() => 'never');
+    expect(() => invokeHook(env.hooks.ServerSendQueueProcess.callback, base, [], undefined)).not.toThrow();
+    expect(base).not.toHaveBeenCalled();
+    expect(module.getStats()).toEqual({ hookRegistered: true, skipped: 1, basePumps: 0 });
+  });
+
+  it('transitions between idle skip and real pump as the queue changes', () => {
+    const win = { ServerSendRateLimitQueue: [] };
+    const env = createFakeCtx(win);
+    const module = createRuntimeModule();
+    module.init(env.ctx);
+    const base = vi.fn(() => 'sent');
+
+    const callback = env.hooks.ServerSendQueueProcess.callback;
+    invokeHook(callback, base);
+    invokeHook(callback, base);
+    win.ServerSendRateLimitQueue.push({ Message: 'ChatRoomChat', args: [{}] });
+    expect(invokeHook(callback, base)).toBe('sent');
+    win.ServerSendRateLimitQueue.length = 0;
+    expect(invokeHook(callback, base)).toBeUndefined();
+    expect(base).toHaveBeenCalledTimes(1);
+    expect(module.getStats()).toEqual({ hookRegistered: true, skipped: 3, basePumps: 1 });
+  });
+
+  it('resets state when disposed through the module onDispose callback', () => {
+    const win = { ServerSendRateLimitQueue: [] };
+    const env = createFakeCtx(win);
+    const module = createRuntimeModule();
+    module.init(env.ctx);
+    const callback = env.hooks.ServerSendQueueProcess.callback;
+    const base = vi.fn(() => 'sent');
+    invokeHook(callback, base);
+    expect(module.getStats().skipped).toBe(1);
+
+    expect(() => env.disposeCallbacks.forEach((fn) => fn())).not.toThrow();
+    expect(module.getStats()).toEqual({ hookRegistered: false, skipped: 0, basePumps: 0 });
+
+    // After disposal the late callback delegates to the base (fail-safe).
+    expect(invokeHook(callback, base)).toBe('sent');
+    expect(base).toHaveBeenCalledTimes(1);
+  });
+
+  it('dispose() is safe to call repeatedly', () => {
+    const env = createFakeCtx({ ServerSendRateLimitQueue: [] });
+    const module = createRuntimeModule();
+    module.init(env.ctx);
+    expect(() => {
+      module.dispose();
+      module.dispose();
+    }).not.toThrow();
+    expect(module.getStats()).toEqual({ hookRegistered: false, skipped: 0, basePumps: 0 });
+  });
+});
+
+describe('readSendQueue helper', () => {
+  it('prefers the window property and ignores non-arrays', () => {
+    const queue = [];
+    expect(readSendQueue({ ServerSendRateLimitQueue: queue })).toBe(queue);
+    expect(readSendQueue({ ServerSendRateLimitQueue: {} })).toBeNull();
+    expect(readSendQueue(null)).toBeNull();
+    expect(readSendQueue(undefined)).toBeNull();
+  });
+
+  it('never throws for hostile windows', () => {
+    const win = {};
+    Object.defineProperty(win, 'ServerSendRateLimitQueue', {
+      get() {
+        throw new Error('nope');
+      },
+    });
+    expect(readSendQueue(win)).toBeNull();
+  });
+});
+
+describe('createQueuePumpSkipper direct API', () => {
+  it('works without diagnostics and exposes counters', () => {
+    const win = { ServerSendRateLimitQueue: [] };
+    const skipper = createQueuePumpSkipper({ win });
+    const base = vi.fn();
+    expect(skipper.hook.call({}, [], base)).toBeUndefined();
+    expect(base).not.toHaveBeenCalled();
+    expect(skipper.getStats()).toEqual({ skipped: 1, basePumps: 0, disposed: false });
+    skipper.dispose();
+    expect(skipper.getStats().disposed).toBe(true);
+  });
+});

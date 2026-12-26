@@ -11,12 +11,14 @@ import { startBco } from '../core/bootstrap.js';
 import { chatModules } from '../optimisations/chat/index.js';
 import { memoryModules } from '../optimisations/memory/index.js';
 import { renderingModules } from '../optimisations/rendering/index.js';
+import { runtimeModules } from '../optimisations/runtime/index.js';
 import { networkingModules } from '../optimisations/networking/index.js';
 
 const modules = [
   ...chatModules,
   ...memoryModules,
   ...renderingModules,
+  ...runtimeModules,
   ...networkingModules,
 ];
 

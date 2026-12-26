@@ -11,7 +11,10 @@
  * window has room. A message that is still in the queue after `ServerSend`
  * returns therefore means the rate window is full. BCO emits one concise
  * warning per backpressure episode and resets the episode once the queue is
- * observed empty (before or after a send).
+ * observed empty (before or after a send). When the networking module passes
+ * an optional chat echo tracker, it also records outbound chat payloads after
+ * the base call so the tracker can match the game's own server echo. That is
+ * observation only as well.
  */
 import { readRateLimit, readRateLimitQueue } from './server-state.js';
 
@@ -23,9 +26,9 @@ const CHAT_KIND_COUNTERS = Object.freeze({
 });
 
 /**
- * @param {{ win: any, diagnostics: any, now?: () => number }} deps
+ * @param {{ win: any, diagnostics: any, now?: () => number, chatTracker?: any }} deps
  */
-export function createSendMonitor({ win, diagnostics, now }) {
+export function createSendMonitor({ win, diagnostics, now, chatTracker = null }) {
   const clock = typeof now === 'function' ? now : () => Date.now();
   let saturated = false;
   let queueMax = 0;
@@ -101,6 +104,13 @@ export function createSendMonitor({ win, diagnostics, now }) {
         observe(args);
       } catch {
         // Observation must never affect the game or the base send.
+      }
+      try {
+        if (chatTracker && typeof chatTracker.trackSend === 'function') {
+          chatTracker.trackSend(args);
+        }
+      } catch {
+        // Echo observation must never affect the game or the base send.
       }
       return result;
     },
