@@ -88,6 +88,21 @@ export const HOOK_POLICIES = Object.freeze({
     purpose: 'Count reconnect attempts without sending or altering traffic',
     dependencies: Object.freeze([]),
   }),
+  AssetGetAllAppearanceForCharacter: Object.freeze({
+    module: 'menu-cache',
+    purpose: 'Cache the grouped appearance asset map keyed by inventory, screen and chat-space state',
+    dependencies: Object.freeze(['Character.Inventory', 'CurrentModule', 'CurrentScreen', 'ChatSearchGetSpace', 'ServerPlayerIsInChatRoom', 'Asset']),
+  }),
+  DialogInventorySort: Object.freeze({
+    module: 'menu-cache',
+    purpose: 'Sort the inventory dialog with a reused ICU collator for string sort orders',
+    dependencies: Object.freeze(['DialogInventory']),
+  }),
+  InventoryReplaceAppearance: Object.freeze({
+    module: 'menu-cache',
+    purpose: 'Skip redundant rebuilds of the shared InventoryAllow check character for identical valid input',
+    dependencies: Object.freeze(['InventoryAllow helper character', 'Asset']),
+  }),
 });
 
 /**

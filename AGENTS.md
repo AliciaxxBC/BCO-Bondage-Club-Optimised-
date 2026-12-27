@@ -8,7 +8,7 @@ Make the game do less unnecessary work — never less actual work. Do not remove
 
 ## 2. Release and source targets
 
-- Current version: **1.2.0** (`src/shared/constants.js`, `package.json`, `package-lock.json`).
+- Current version: **1.3.0** (`src/shared/constants.js`, `package.json`, `package-lock.json`).
 - Live game target: Bondage Club **R135**; master source is R136Alpha1.
 - Official Mod SDK in the game page: **v1.2.0** (`window.bcModSdk`, `apiVersion === 1`). BCO never bundles an SDK copy.
 - Production artifact: `dist/bco.user.js`, built by `scripts/build.mjs` (owned by the lead).
@@ -26,7 +26,7 @@ Make the game do less unnecessary work — never less actual work. Do not remove
 5. **SDK only.** Register `BCO` once with `registerMod`; register hooks only through `api.hookFunction` (via `ctx.hook`). Never call `patchFunction`, never mutate `window.bcModSdk`, never hide SDK warnings. Missing target functions must be skipped gracefully.
 6. **Cooperative compatibility.** Do not mutate shared message objects, do not delete shared resources early, do not assume BCO is the only addon. Follow the hook ownership table; never add a second hook for an owned target without coordination.
 7. **Safety and honesty.** Do not use `eval` or `innerHTML` in BCO code. Do not leak secrets, debug logs or per-message console output. Report unfavourable results and unverified areas honestly.
-8. **Minimal scope.** No settings UI, no dashboard, no network requests, no new dependencies without a compelling technical reason.
+8. **Minimal scope.** No settings UI, no dashboard, no new dependencies without a compelling technical reason. No protocol or chat traffic changes and no duplicate requests; the v1.3 `menu-preload` module requests 11 fixed menu/asset text CSVs earlier through the game's own `TextPrefetch`/`TextPrefetchFile` helpers (shared game caches).
 
 ## 4. Architecture and file ownership
 
@@ -38,6 +38,7 @@ Make the game do less unnecessary work — never less actual work. Do not remove
 | Runtime specialist | `src/optimisations/runtime/`, `tests/runtime/` | Other areas, core, dist |
 | Memory specialist | `src/optimisations/memory/`, `tests/memory/` | Other areas, core, dist |
 | Networking specialist | `src/optimisations/networking/`, `tests/networking/` | Other areas, core, dist |
+| Menu specialist | `src/optimisations/menus/`, `src/optimisations/preload/`, `tests/menus/`, `tests/preload/` | Other areas, core, dist |
 | Verification specialist | `tests/helpers/`, `tests/integration/`, `scripts/benchmark*.mjs`, `benchmarks/` | `src/`, core, constants, package, docs |
 | Auditor | Read-only review; reports gaps to the lead | All files |
 
@@ -59,7 +60,7 @@ A module is a plain object:
 ```
 
 - `init(ctx)` must not throw. One failing module must never stop the others or the base game.
-- Each area exports its module array from `index.js`, then `src/entry/userscript.js` passes the arrays to `startBco({ modules })`. Production order: `chat-retention`, `memory`, `rendering`, `rendering-text`, `runtime`, `networking`.
+- Each area exports its module array from `index.js`, then `src/entry/userscript.js` passes the arrays to `startBco({ modules })`. Production order: `chat-retention`, `memory`, `rendering`, `rendering-text`, `runtime`, `networking`, `menu-cache`, `menu-preload`.
 - `ctx` provides: `win`, `api`, `hook(target, priority, callback)`, `onDispose(fn)`, `diagnostics` (`info`, `warn`, `error`, `counter`, `note`, `event`), `now()`.
 - `ctx.hook` checks that the target exists as a function before calling the SDK. If missing, it counts `hooks.skipped`, writes one info line and returns `false`. Callback errors are caught once, reported, that hook is disabled, and the base call still runs. Base errors propagate unchanged.
 - Hooks must preserve `this`, arguments, return values and call `next(args)` exactly once unless a documented safe skip applies (runtime idle skip only).
@@ -87,10 +88,13 @@ The Mod SDK chain is priority-ordered: **higher priority wraps lower priority**,
 | `networking` | `ServerSend` | `0` | Observation + bounded pending chat echo entries |
 | `networking` | `ChatRoomMessage` | `0` | Read-only echo confirmation matching |
 | `networking` | `ServerConnect`, `ServerDisconnect`, `ServerReconnecting` | `0` | Connection state, counters, single warning |
+| `menu-cache` | `AssetGetAllAppearanceForCharacter` | `0` | Bounded 4-entry cached appearance asset map; fresh Map/arrays on hit |
+| `menu-cache` | `DialogInventorySort` | `0` | In-place sort with one reused `Intl.Collator` when all `SortOrder` values are strings |
+| `menu-cache` | `InventoryReplaceAppearance` | `0` | Skip identical `InventoryAllow` helper rebuilds with unchanged input/output snapshots |
 
 Non-SDK listener: `chat-retention` registers one passive `document` `click` **capture** listener in `init` and removes it in `onDispose`; it never stops/prepends the event. It restores an archived reply target before the game's reply-indicator handler runs.
 
-Priority changes require source evidence from the game and inspected addons. v1.2 removes the old `memory` `ChatRoomSendChat` hook (priority 20): `ChatRoomLastMessage` is game-owned and is never trimmed, so there is no BCO hook around BCX's history writes at 0/5/10. `memory` owns only `ChatRoomLeave` (-100). The total is 14 hooks across all six modules.
+Priority changes require source evidence from the game and inspected addons. v1.2 removes the old `memory` `ChatRoomSendChat` hook (priority 20): `ChatRoomLastMessage` is game-owned and is never trimmed, so there is no BCO hook around BCX's history writes at 0/5/10. `memory` owns only `ChatRoomLeave` (-100). v1.3 adds three priority-0 menu hooks owned by `menu-cache`; none of the inspected addons (CRABS, BCX) hooks those three targets. The total is 17 hooks across all eight modules.
 
 ## 7. Shared limits and data contracts
 
@@ -104,6 +108,10 @@ Priority changes require source evidence from the game and inspected addons. v1.
 | `RENDER_WRAP_SIZE_CACHE_ENTRIES` | 256 | `GetWrapTextSize` result-font cache bound |
 | `NET_PENDING_CHAT_MAX` | 32 | Outgoing chat payloads tracked for echo confirmation |
 | `NET_PENDING_CHAT_TTL_MS` | 30000 | Lazy expiry for pending entries that already carry an emitted `MsgId` |
+| `MENU_APPEARANCE_CACHE_ENTRIES` | 4 | Cached `AssetGetAllAppearanceForCharacter` result maps |
+| `MENU_PRELOAD_START_DELAY_MS` | 1000 | Fallback prefetch start delay when no game-load promise exists |
+| `MENU_PRELOAD_IDLE_TIMEOUT_MS` | 2000 | `requestIdleCallback` timeout for one prefetch step |
+| `MENU_PRELOAD_BUSY_RETRY_MS` | 750 | Retry delay when a screen is loading |
 | `DIAGNOSTIC_EVENTS` | 50 | Diagnostic ring buffer |
 | `DIAGNOSTIC_KEYS` | 64 | Counter/state name cap |
 
@@ -125,26 +133,35 @@ Priority changes require source evidence from the game and inspected addons. v1.
 
 **Networking:** observation only. Pending entries hold payload references in a FIFO list capped at 32. Entries that already carry an emitted `MsgId` expire lazily after `NET_PENDING_CHAT_TTL_MS` (30 000 ms) on the next observation (send, echo, disconnect/at-risk read or `getStats`); no timer is created. Expiry/eviction increments `net.chat.unconfirmed` and records one bounded event. Entries without a `MsgId` may still wait in the game's rate-limit queue and are **never** expired by TTL (only by the 32-entry FIFO bound). Tracked sends are Chat, Emote and self-Whisper (`Whisper` with `Target === Player.MemberNumber`); R135 displays whispers to other members locally and the server does not echo them back, so those are not tracked. Only the player's own echoed chat/emote/self-whisper message with a dictionary `MsgId` confirms a pending entry (matched before stale entries are expired); a same-object local display copy is ignored. Disconnect warning fires once per disconnect with queued/pending counts; pending entries are left in place (no resend, retry, drop or reorder). Missing `ChatRoomMessage` target disables echo tracking. `send-monitor` reads the pre-send queue only while a rate-limit episode is saturated. No per-message console output.
 
+**Menus (v1.3):** no UI, no rendering hooks, no image prefetch. No protocol/chat traffic changes and no duplicate requests: `menu-preload` only calls the game's own `TextPrefetch`/`TextPrefetchFile` for the 11 verified text CSVs.
+- `menu-preload` waits for the existing game-load signal (`GameReadyState.load` lexical first, `win.GameReadyState.load` fallback) or the bounded `MENU_PRELOAD_START_DELAY_MS` fallback, then processes the fixed frozen 11-entry `MENU_PREFETCH_TARGETS` list one item per `requestIdleCallback({ timeout: MENU_PRELOAD_IDLE_TIMEOUT_MS })` (fallback `setTimeout(0)`). If `ScreenIsLoading === true`, it does not consume the item; it retries after `MENU_PRELOAD_BUSY_RETRY_MS` then requests idle again. Screen entries call `win.TextPrefetch(module, screen)`; file entries call `win.TextPrefetchFile(file)` for `Assets/LayerNames.csv` and `Assets/ColorGroups.csv`. Missing functions stop the queue gracefully (`unavailable: true`); per-item errors are counted and skipped; `dispose()` cancels pending idle/timeout handles and is idempotent. Stats: `{ started, finished, unavailable, prefetched, deferred, errors, remaining }`. No permanent timers, polling or rAF loop.
+- `menu-cache` `AssetGetAllAppearanceForCharacter`: cacheable only when the character has string `AssetFamily` and array `Inventory`, `win.Asset` is an array, `CurrentModule`/`CurrentScreen` are strings, and `ChatSearchGetSpace`/`ServerPlayerIsInChatRoom` return without throwing. Key = family, module, screen, chat space, in-chat-room flag, `Asset.length`, and ordered inventory Group/Name signature with non-colliding separators. Hit returns a fresh Map of fresh arrays; miss returns the base result unchanged and stores a copy when it is a Map; base errors propagate. LRU bound 4. Dispose clears entries/snapshots and resets stats; `clearCache()` drops recomputable entries without changing hook state/counters.
+- `menu-cache` `DialogInventorySort`: fast-sorts in place only when `win.DialogInventory` is an array with all string `SortOrder` values, using one lazily created `Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })`, and returns `undefined`; otherwise or on error delegates once to base.
+- `menu-cache` `InventoryReplaceAppearance`: fast path only for the shared helper (`CharacterID === 'InventoryAllow'`), array items, null/undefined options, array `C.Appearance`, array `win.Asset`, and valid asset references. A WeakMap snapshot of the last successful base call's input/output must match incoming items and current helper `C.Appearance` by reference/order, and every item must already have base-normalized `Property`/`Color`/`Difficulty`/`Craft`; on hit return `undefined` without `next`. Otherwise call base once, return its result unchanged, and store fresh snapshots on success. Base errors propagate.
+- `menu-preload` owns no hooks and no public API. `menu-cache` owns no public API.
+
 **Diagnostics:** counters and state keys stay under 64, events under 50. One startup info line per load; warnings only for actionable conditions (missing SDK, duplicate load, disconnect).
 
 ## 8. Testing requirements
 
 - Add unit tests for every logic change in the owning `tests/<area>/` folder. Use fake `ctx`/`window`; no `src/core` imports in unit tests.
-- Integration tests live in `tests/integration/bco.integration.test.js` and `tests/integration/v12.integration.test.js` and use the R135-faithful simulator in `tests/helpers/bc-chat-sim.js`. The simulator models lexical `MainCanvas`/memo caches, separators, reply handlers, dictionary `MsgId` echoes, `fragmentText`, `GetWrapTextSize` (with base-call counter), `ChatRoomScrollHistory` and queue pumps, and BCX-style history hooks. Memory tests include `tests/memory/history-owned.test.js` (no trim) and `tests/memory/long-session.test.js` (accelerated bounds). Keep the simulator faithful to inspected R135/CRABS/BCX source; do not simplify it just to pass.
-- Cover required areas: message ordering, whispers/emotes/system messages, formatting, autoscroll/manual scroll, replies, archived lookup/navigation, collapsed separators/counters/uncollapse, search, PageUp/PageDown, preservation of the full game-owned `ChatRoomLastMessage` history past 200 entries (including auto-punish-style length checks), room transitions/leave conditions, addon hook coexistence, pure-log fast path and invalidation, archive ring behaviour, missing targets/SDK/duplicate load, module failure isolation, dispose cleanup, lazy echo TTL and no extra network traffic, wrap/GetWrapTextSize cache invalidation and font equality, idle pump skip vs non-empty pump.
+- Integration tests live in `tests/integration/bco.integration.test.js`, `tests/integration/v12.integration.test.js` and `tests/integration/v13.integration.test.js` and use the R135-faithful simulator in `tests/helpers/bc-chat-sim.js`. The simulator models lexical `MainCanvas`/memo caches, separators, reply handlers, dictionary `MsgId` echoes, `fragmentText`, `GetWrapTextSize` (with base-call counter), `ChatRoomScrollHistory`, queue pumps, BCX-style history hooks and the v1.3 menu pipeline (`AssetGetAllAppearanceForCharacter`, `DialogInventorySort`, `InventoryReplaceAppearance` helper, `TextPrefetch`/`TextPrefetchFile` with `CommonCSVCache`). Memory tests include `tests/memory/history-owned.test.js` (no trim), `tests/memory/long-session.test.js` (accelerated bounds) and the v1.3 lifecycle tests `tests/memory/v13-menu-cache-lifecycle.test.js` and `tests/memory/v13-preload-lifecycle.test.js`. Unit tests for the new modules live in `tests/menus/` and `tests/preload/`. Keep the simulator faithful to inspected R135/CRABS/BCX source; do not simplify it just to pass.
+- Cover required areas: message ordering, whispers/emotes/system messages, formatting, autoscroll/manual scroll, replies, archived lookup/navigation, collapsed separators/counters/uncollapse, search, PageUp/PageDown, preservation of the full game-owned `ChatRoomLastMessage` history past 200 entries (including auto-punish-style length checks), room transitions/leave conditions, addon hook coexistence, pure-log fast path and invalidation, archive ring behaviour, missing targets/SDK/duplicate load, module failure isolation, dispose cleanup, lazy echo TTL and no extra network traffic, wrap/GetWrapTextSize cache invalidation and font equality, idle pump skip vs non-empty pump, menu appearance cache hit/miss/bypass/LRU/fresh-copy/error behaviour and invalidation, collator sort order equality, helper fast-path snapshot/normalization/fallback behaviour, preload order/idle/busy/unavailable/dispose/cancel behaviour.
 - Never weaken assertions or skip tests to make a build pass. Fix the cause.
 - Run `npm run check` (build + full Vitest suite + `verify-dist`). For a focused change, run the affected test file first, then `npm run check` before release.
-- Live smoke test (manual/optional, evidence note at `benchmarks/live-smoke.md`): inject the built `dist/bco.user.js` into the live R135 page in headless Chrome (not logged in) via CDP after page load; verify 6/6 modules, 14 SDK hooks (including `GetWrapTextSize`, without `ChatRoomSendChat`), 0 direct patches, one startup line, no console errors/SDK warnings, and observable stats (`runtime.idlePumpsSkipped` rises while idle; `fragmentText` cache hits on a repeated identical call; `GetWrapTextSize` cache hits on a repeated identical call with the same final font). Record it as a **startup smoke test only**, not live gameplay.
+- Live R135 check (manual, evidence note at `benchmarks/v1.3-live-results.md`; v1.2 startup smoke remains in `benchmarks/live-smoke.md`): in headless Chrome on the real R135 page (not logged in) via CDP, inject the built `dist/bco.user.js` after page load and verify 8/8 modules, 17 hooks (including the three `menu-cache` hooks, `GetWrapTextSize`, without `ChatRoomSendChat`), 0 direct patches, one BCO registration, one startup line, no console errors/SDK warnings, `menu-preload` prefetched 11/11 targets, `menu-cache` hits/fast sorts/helper fast-path hits, cached appearance map and sorted inventory order equal to the original game functions, and unchanged idle/cache observables from v1.2. Compare v1.2 vs v1.3 on fresh browser profiles with the same seeded synthetic player. Record it as a **live R135 measurement with a synthetic player, not logged-in gameplay**.
 
 ## 9. Benchmarks and measurement rules
 
 - Reproduce with the same build and environment; compare only within the same run.
 - `npm run benchmark:browser` → `benchmarks/browser-results.md` (headless Chromium layout proxy; layout engine only, excludes BCO script time and the game). Run this **first**.
 - `node --expose-gc scripts/benchmark.mjs` → `benchmarks/results.md` (JSDOM append, lookup, DOM node counts, optional heap delta).
-- `node --expose-gc scripts/benchmark-v12.mjs` → `benchmarks/v1.2-report.md` (17 required sections; embeds the current `browser-results.md` and, when present, `benchmarks/live-smoke.md`). Run it **last**, after the final build, browser results and live-smoke note. It refuses/annotates a wrong artifact with a DRAFT warning; no warning may remain in the release report.
-- `benchmarks/v1.1-report.md` is the historical v1.1 report. `scripts/benchmark-v11.mjs` still works for history; it needs the v1.1 dist if v1.1 numbers are ever regenerated.
-- Re-run `benchmark-v12.mjs` after the final build so artifact size/hash, integrity checks and numbers match `dist/bco.user.js`.
-- Clearly separate: static source analysis, unit tests, JSDOM simulation, headless browser layout proxy, live startup smoke test, live logged-in gameplay, real addon installs. Never present a synthetic result as live FPS or live memory.
+- `node scripts/benchmark-v13.mjs` → `benchmarks/v1.3-synthetic-results.md` (actual v1.3 `menu-cache` and `menu-preload` module code against v1.2-equivalent base behaviour on synthetic R135-shaped data; Node.js only, no JSDOM/browser/live game).
+- `node --expose-gc scripts/benchmark-v13-report.mjs` → `benchmarks/v1.3-report.md` (v1.3 JSDOM chat/rendering/runtime/memory/network workloads, 22 integrity checks including 8 modules and 17 hooks, and the browser/live-results excerpts). Run it **last**, after the final build, browser results and live R135 comparison note in `benchmarks/v1.3-live-results.md`. It annotates a wrong artifact with a DRAFT warning; no warning may remain in the release report.
+- `node scripts/benchmark-live-v13.mjs` → `benchmarks/v1.3-live-raw.json` (live R135 headless Chrome, real R135 page, **not logged in**, seeded synthetic player, v1.2.0 baseline from `git show cf895db:dist/bco.user.js` vs current `dist/bco.user.js`; runs the menu comparison plus an 8-sample warm-open probe). Needs network access to R135 and a local Chrome/Edge. Not logged-in gameplay; report results in `benchmarks/v1.3-live-results.md`.
+- `benchmarks/v1.2-report.md` and `benchmarks/v1.1-report.md` are historical. `scripts/benchmark-v12.mjs` and `scripts/benchmark-v11.mjs` remain to regenerate them with their matching dist versions; do not overwrite the historical reports with a newer build.
+- Re-run `benchmark-v13-report.mjs` after the final build so artifact size/hash, integrity checks and numbers match `dist/bco.user.js`.
+- Clearly separate: static source analysis, unit tests, JSDOM simulation, Node synthetic microbenchmarks, headless browser layout proxy, live R135 measurement with a synthetic player (not signed in), live logged-in gameplay and real addon installs. Never present a synthetic or synthetic-player result as live logged-in gameplay, live FPS or live memory.
 - Report unfavourable results: JSDOM append script time is slower than unbounded append at small/medium sizes and close at 5000 messages; collapsed sections retain DOM by design; room-transition simulation is slower in JSDOM; no live frame-time/heap profile exists. Do not delete unfavourable results. Do not invent an overall speed percentage.
 
 ## 10. Compatibility contract
@@ -152,16 +169,16 @@ Priority changes require source evidence from the game and inspected addons. v1.
 - Use only the game's `window.bcModSdk` v1.2.0. Missing SDK: one warning, `BCO.status === 'skipped'`, no throw. Duplicate load: one warning, no second registration, return `null`. `dispose()` unloads the mod, clears hooks and state and clears `__BCO_LOADED__`.
 - Verified R135 facts and CRABS/BCX facts are in `docs/INTEGRATION-CONTRACT.md`; update that file when new source facts are established.
 - CRABS keeps no chat store; it relies on rendered message elements/display-time divs and hooks `ChatRoomMessageDisplay` (10, 15), `ChatRoomAppendChat` (10000), `ChatRoomMessage` (10), `ServerSend` (10), `ChatRoomSendChat` (10), `ChatRoomLeave` (10). BCO must not retire a message before display-time consumers finish; BCO retires at `ChatRoomAppendChat -10000` (inner, before base append), while CRABS's Append hook at `10000` is outer and runs before BCO.
-- BCX hooks `ChatRoomMessage` (1, 4, 5, 9, 10), `ServerSend` (0, 1, 5), `ChatRoomClearAllElements` (0, 1, 3), writes `ChatRoomLastMessage` at 0/5/10; BCO v1.2 has no `ChatRoomSendChat` hook and never trims history, so those writes are preserved.
-- Neither inspected addon hooks BCO-changed reply helpers, `fragmentText`, `GetWrapTextSize` or `ServerSendQueueProcess`.
+- BCX hooks `ChatRoomMessage` (1, 4, 5, 9, 10), `ServerSend` (0, 1, 5), `ChatRoomClearAllElements` (0, 1, 3), writes `ChatRoomLastMessage` at 0/5/10; BCO v1.2+ has no `ChatRoomSendChat` hook and never trims history, so those writes are preserved.
+- Neither inspected addon hooks BCO-changed reply helpers, `fragmentText`, `GetWrapTextSize`, `ServerSendQueueProcess`, `AssetGetAllAppearanceForCharacter`, `DialogInventorySort` or `InventoryReplaceAppearance`. BCTweaks was not inspected; no real addon installation was tested.
 - Real CRABS/BCX/BCTweaks installations and Violentmonkey install are not part of automated tests. State that clearly in reports.
 
 ## 11. Build and release procedure
 
-1. Update `src/shared/constants.js` (`BCO_VERSION`) and `package.json` + `package-lock.json` together (for example `npm version 1.2.0 --no-git-tag-version`).
-2. Update permanent docs: `README.md`, `QUICKSTART.md`, `AGENTS.md`, `ARCHITECTURE-MAP.md`, `docs/INTEGRATION-CONTRACT.md`, `docs/V12-CONTRACT.md` status and `benchmarks/methodology.md`.
+1. Update `src/shared/constants.js` (`BCO_VERSION`) and `package.json` + `package-lock.json` together (for example `npm version 1.3.0 --no-git-tag-version`).
+2. Update permanent docs: `README.md`, `QUICKSTART.md`, `AGENTS.md`, `ARCHITECTURE-MAP.md`, `docs/INTEGRATION-CONTRACT.md`, the current contract (`docs/V13-CONTRACT.md`) status and `benchmarks/methodology.md`.
 3. Run `npm run check`; fix failures.
-4. Regenerate benchmarks on the final code in this order: `npm run benchmark:browser`, `node --expose-gc scripts/benchmark.mjs`, then `node --expose-gc scripts/benchmark-v12.mjs` (after recording the live R135 startup smoke in `benchmarks/live-smoke.md`, if run).
+4. Regenerate benchmarks on the final code in this order: `npm run benchmark:browser`, `node --expose-gc scripts/benchmark.mjs`, `node scripts/benchmark-v13.mjs`, then `node scripts/benchmark-live-v13.mjs` (after recording its results in `benchmarks/v1.3-live-results.md`), then `node --expose-gc scripts/benchmark-v13-report.mjs` last so it embeds the current browser and live results.
 5. After file changes are complete, run the single read-only audit (`freebuff-auditor`), fix worthwhile findings and re-run affected checks/benchmarks.
 6. Inspect `git status` and the full `git diff`: no accidental files, temp files, secrets, debug leftovers or generated junk. Confirm `dist/bco.user.js` is included, versions agree, and docs match implementation.
 7. Commit with a descriptive message; fetch and reconcile safely if remote moved. **Never force-push or reset shared history.**
@@ -179,8 +196,10 @@ Priority changes require source evidence from the game and inspected addons. v1.
 7. Update `AGENTS.md`, `ARCHITECTURE-MAP.md`, the integration contract, README limitations and benchmark report.
 8. Run `npm run check` and the benchmark scripts; then follow the release procedure.
 
-## 13. Known limitations (v1.2.0)
 
+## 13. Known limitations (v1.3.0)
+
+- **Menu cache/preload (v1.3):** the appearance map cache holds at most 4 entries (~150–250 KB estimated at 420 owned items) and recomputes on any key change or miss. Preload is best-effort, text-CSV-only (11 verified files), uses idle callbacks and stops if disposed or a game function is missing; it does not prefetch images or screen DOM and does not guarantee zero wait on the first menu open. The `InventoryReplaceAppearance` fast path is limited to the shared `InventoryAllow` helper with unchanged inputs/output; repeated `CharacterLoadEffect`/`PoseRefresh` work inside `InventoryDisallow` is not cached. Addon hooks inside the skipped helper rebuild path (`InventoryWearItems`, `InventoryRemove` for the helper) or on `InventoryReplaceAppearance` at a lower priority than BCO's 0 do not run on fast-path hits; inspected CRABS/BCX do not hook them, BCTweaks was not inspected. The appearance map cache also requires the same `Asset` array reference, so a replaced table (even with equal length) is a miss. Live R135 menu numbers use a headless browser, a synthetic seeded player and no login; addons, real network latency and user hardware are not measured. No rendering/DOM hook, image prefetch, UI or public API was added.
 - Browser Ctrl+F only searches active DOM (plus protected collapsed messages and one temporary restored node). `BCO.searchChat` covers up to 50 active + 300 archived records; older messages are gone by design.
 - Collapsed sections keep real DOM nodes and do not consume the 50-message active window, so the DOM can exceed 50 messages while collapsed.
 - Pure-log fast path residual risk: replacing a middle child while keeping the same child count and the same first/last anchors is not detected by the anchor check; separators, wrappers, restored nodes and count/anchor changes do trigger a full scan.
@@ -190,11 +209,11 @@ Priority changes require source evidence from the game and inspected addons. v1.
 - `GetWrapTextSize` caching applies only to `MaxLine` call sites (for example ClubCard/padlock/item hints and dialogs), not per-message chat rendering. Its output font is verified equal to the base in tests and the synthetic workload; no live visual regression session was run.
 - Memo-cache cleanup is verified by source and simulated counters, not live heap profiling.
 - Long-session evidence is an accelerated JSDOM simulation (12 room cycles), not a real-time 15 min / 30 min / 1 h / 3 h / 6 h session.
-- No live logged-in gameplay, real CRABS/BCX/BCTweaks install or automatic Violentmonkey install test; the live R135 startup smoke test (not logged in) confirmed 6/6 modules, 14 hooks, idle-pump skipping, a `fragmentText` cache hit and a `GetWrapTextSize` cache hit with equal final font only. JSDOM append script time is still above unbounded append at 50–1000 messages and close at 5000; browser results are a layout proxy.
+- No live logged-in gameplay, real CRABS/BCX/BCTweaks install or automatic Violentmonkey install test. The live R135 measurements (not logged in) confirmed 8/8 modules, 17 hooks, 11/11 prefetched targets, cache/sort output equality and the measured menu opens only. JSDOM append script time is still above unbounded append at 50–1000 messages and close at 5000; browser results are a layout proxy. The v1.2 live startup smoke test (not logged in) remains in `benchmarks/live-smoke.md` for history.
 
 ## 14. Agent swarm workflow
 
-- Six specialists run concurrently: Chat, Rendering, Runtime, Memory, Networking, Verification. They communicate integration needs to the lead; each edits only its owned files.
+- Specialists run concurrently (Chat, Rendering, Runtime, Memory, Networking, Menu/Preload and Verification; six in the v1.2 cycle). They communicate integration needs to the lead; each edits only its owned files.
 - The lead sets shared interfaces (`docs/INTEGRATION-CONTRACT.md`, `src/core`, `src/shared`) first, reviews all agent output, integrates cross-module wiring, fixes defects found in review/smoke tests and owns the release.
 - Verification challenges results independently (baseline, regressions, compatibility gaps) and does not edit production source.
 - After file changes finish, run one audit; fix worthwhile findings and verify them. Keep the release factual: if it was not measured or observed, say so.

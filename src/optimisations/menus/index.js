@@ -1,0 +1,236 @@
+/**
+ * BCO menu-cache module (id: 'menu-cache').
+ *
+ * Three narrow, verified caches for frequent Bondage Club R135 menu work:
+ * 1. `AssetGetAllAppearanceForCharacter`: bounded map cache keyed by every
+ *    input the R135 function reads (family, inventory names, module/screen,
+ *    chat space, in-chat-room flag, Asset.length).
+ * 2. `DialogInventorySort`: one reused `Intl.Collator` with the same options
+ *    as R135's per-comparison `localeCompare`, for string SortOrder arrays.
+ * 3. `InventoryReplaceAppearance`: skip redundant rebuilds of the shared
+ *    `"InventoryAllow"` helper character for identical valid input.
+ *
+ * All hooks are priority 0. Every fallback or internal error delegates to the
+ * base function with `next(args)` exactly once; base errors propagate. No UI,
+ * no public API, no timers, no network activity.
+ */
+
+import { BCO_LIMITS } from '../../shared/constants.js';
+import {
+  APPEARANCE_MAP_TARGET,
+  createAppearanceMapCache,
+} from './appearance-map-cache.js';
+import {
+  INVENTORY_SORT_TARGET,
+  createInventorySortController,
+} from './inventory-sort.js';
+import {
+  REPLACE_APPEARANCE_TARGET,
+  createReplaceAppearanceController,
+} from './replace-appearance.js';
+
+/** Hook priority for all menu-cache targets. */
+export const MENU_CACHE_PRIORITY = 0;
+
+export {
+  APPEARANCE_MAP_TARGET,
+  createAppearanceMapCache,
+} from './appearance-map-cache.js';
+export {
+  INVENTORY_SORT_TARGET,
+  createInventorySortController,
+} from './inventory-sort.js';
+export {
+  REPLACE_APPEARANCE_TARGET,
+  createReplaceAppearanceController,
+} from './replace-appearance.js';
+
+/**
+ * Create the `menu-cache` module.
+ *
+ * @returns {{
+ *   id: string,
+ *   init: (ctx: any) => void,
+ *   dispose: () => void,
+ *   clearCache: () => void,
+ *   getStats: () => {
+ *     hooks: { appearanceMap: boolean, inventorySort: boolean, replaceAppearance: boolean },
+ *     appearance: { size: number, limit: number, hits: number, misses: number, evictions: number, bypasses: number },
+ *     inventorySort: { fastSorts: number, delegated: number },
+ *     replaceAppearance: { fastPathHits: number, baseCalls: number },
+ *   },
+ * }}
+ */
+export function createMenuCacheModule() {
+  let win = null;
+  let diagnostics = null;
+  let appearance = null;
+  let inventorySort = null;
+  let replaceAppearance = null;
+  let hooks = { appearanceMap: false, inventorySort: false, replaceAppearance: false };
+
+  /**
+   * @param {string} message
+   * @param {unknown} error
+   */
+  function reportError(message, error) {
+    try {
+      if (diagnostics && typeof diagnostics.error === 'function') {
+        diagnostics.error(message, error);
+      }
+    } catch {
+      // Diagnostics must never make the module fail.
+    }
+  }
+
+  /** @param {{ appearance?: any, inventorySort?: any, replaceAppearance?: any } | null} set */
+  function disposeSet(set) {
+    if (!set) return;
+    try {
+      if (set.appearance) set.appearance.dispose();
+    } catch {
+      // Ignore per-controller disposal problems.
+    }
+    try {
+      if (set.inventorySort) set.inventorySort.dispose();
+    } catch {
+      // Ignore per-controller disposal problems.
+    }
+    try {
+      if (set.replaceAppearance) set.replaceAppearance.dispose();
+    } catch {
+      // Ignore per-controller disposal problems.
+    }
+  }
+
+  function disposeControllers() {
+    const set = { appearance, inventorySort, replaceAppearance };
+    appearance = null;
+    inventorySort = null;
+    replaceAppearance = null;
+    hooks = { appearanceMap: false, inventorySort: false, replaceAppearance: false };
+    disposeSet(set);
+  }
+
+  return {
+    id: 'menu-cache',
+
+    init(ctx) {
+      let localSet = null;
+      try {
+        // Re-initialisation is allowed: retire any previous controllers first.
+        disposeControllers();
+
+        win = ctx && ctx.win ? ctx.win : null;
+        diagnostics = ctx && ctx.diagnostics ? ctx.diagnostics : null;
+
+        appearance = createAppearanceMapCache({ win });
+        inventorySort = createInventorySortController({ win });
+        replaceAppearance = createReplaceAppearanceController({ win });
+        localSet = { appearance, inventorySort, replaceAppearance };
+        hooks = { appearanceMap: false, inventorySort: false, replaceAppearance: false };
+
+        const hookFn = ctx && typeof ctx.hook === 'function' ? ctx.hook : null;
+        /** @param {string} target @param {any} controller @param {'appearanceMap'|'inventorySort'|'replaceAppearance'} key */
+        const register = (target, controller, key) => {
+          if (hookFn === null) return;
+          try {
+            const ok = hookFn.call(ctx, target, MENU_CACHE_PRIORITY, controller.hook);
+            hooks[key] = ok === true;
+          } catch (error) {
+            hooks[key] = false;
+            reportError(`Menu cache hook '${target}' failed to register.`, error);
+          }
+        };
+
+        // Register each hook independently: one failing target must not stop
+        // the other two.
+        register(APPEARANCE_MAP_TARGET, appearance, 'appearanceMap');
+        register(INVENTORY_SORT_TARGET, inventorySort, 'inventorySort');
+        register(REPLACE_APPEARANCE_TARGET, replaceAppearance, 'replaceAppearance');
+
+        if (ctx && typeof ctx.onDispose === 'function') {
+          const capturedSet = localSet;
+          try {
+            ctx.onDispose(() => {
+              // Only dispose the controllers created by this init call; an
+              // older cleanup must not disturb a later re-initialisation.
+              if (appearance === capturedSet.appearance) {
+                disposeControllers();
+              } else {
+                disposeSet(capturedSet);
+              }
+            });
+          } catch (error) {
+            reportError('Menu cache dispose cleanup could not be registered.', error);
+          }
+        }
+      } catch (error) {
+        disposeControllers();
+        if (localSet) disposeSet(localSet);
+        reportError('Menu cache module failed to initialise.', error);
+      }
+    },
+
+    dispose() {
+      disposeControllers();
+    },
+
+    clearCache() {
+      try {
+        if (appearance) appearance.clear();
+      } catch {
+        // Ignore cache-clear problems.
+      }
+      try {
+        if (replaceAppearance) replaceAppearance.clear();
+      } catch {
+        // Ignore cache-clear problems.
+      }
+    },
+
+    getStats() {
+      const appearanceStats = appearance
+        ? appearance.getStats()
+        : {
+            size: 0,
+            limit: BCO_LIMITS.MENU_APPEARANCE_CACHE_ENTRIES,
+            hits: 0,
+            misses: 0,
+            evictions: 0,
+            bypasses: 0,
+          };
+      const sortStats = inventorySort ? inventorySort.getStats() : { fastSorts: 0, delegated: 0 };
+      const replaceStats = replaceAppearance
+        ? replaceAppearance.getStats()
+        : { fastPathHits: 0, baseCalls: 0 };
+
+      return {
+        hooks: {
+          appearanceMap: hooks.appearanceMap === true,
+          inventorySort: hooks.inventorySort === true,
+          replaceAppearance: hooks.replaceAppearance === true,
+        },
+        appearance: {
+          size: appearanceStats.size,
+          limit: appearanceStats.limit,
+          hits: appearanceStats.hits,
+          misses: appearanceStats.misses,
+          evictions: appearanceStats.evictions,
+          bypasses: appearanceStats.bypasses,
+        },
+        inventorySort: {
+          fastSorts: sortStats.fastSorts,
+          delegated: sortStats.delegated,
+        },
+        replaceAppearance: {
+          fastPathHits: replaceStats.fastPathHits,
+          baseCalls: replaceStats.baseCalls,
+        },
+      };
+    },
+  };
+}
+
+/** Production module list consumed by the lead's entry point. */
+export const menuCacheModules = [createMenuCacheModule()];

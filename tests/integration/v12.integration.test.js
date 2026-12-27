@@ -69,7 +69,7 @@ function sendFrom(sim, sender, text, msgId, extra = {}) {
 }
 
 describe('BCO v1.2 - hook registry and startup', () => {
-  it('keeps six modules and the expected hook set, without hooking ChatRoomSendChat', async () => {
+  it('keeps eight modules and the expected hook set, without hooking ChatRoomSendChat', async () => {
     const sim = track(await bootSim());
     const { window: win } = sim;
     const diag = win.BCO.getDiagnostics();
@@ -82,6 +82,8 @@ describe('BCO v1.2 - hook registry and startup', () => {
       'rendering-text',
       'runtime',
       'networking',
+      'menu-cache',
+      'menu-preload',
     ]);
     expect(diag.modules.filter((m) => m.status !== 'active')).toEqual([]);
 
@@ -100,9 +102,13 @@ describe('BCO v1.2 - hook registry and startup', () => {
       'ServerConnect',
       'ServerDisconnect',
       'ServerReconnecting',
+      'AssetGetAllAppearanceForCharacter',
+      'DialogInventorySort',
+      'InventoryReplaceAppearance',
     ];
     const hooks = Array.isArray(diag.hooks) ? diag.hooks : [];
     const targets = hooks.map((h) => h.target);
+    expect(hooks).toHaveLength(17);
     expect(new Set(targets).size).toBe(targets.length);
     for (const target of requiredTargets) expect(targets).toContain(target);
     expect(targets).not.toContain('ChatRoomSendChat');
@@ -121,6 +127,12 @@ describe('BCO v1.2 - hook registry and startup', () => {
     expect(byTarget.GetWrapTextSize.module).toBe('rendering-text');
     expect(byTarget.GetWrapTextSize.priority).toBe(0);
     expect(byTarget.ChatRoomMessage.module).toBe('networking');
+    expect(byTarget.AssetGetAllAppearanceForCharacter.module).toBe('menu-cache');
+    expect(byTarget.AssetGetAllAppearanceForCharacter.priority).toBe(0);
+    expect(byTarget.DialogInventorySort.module).toBe('menu-cache');
+    expect(byTarget.DialogInventorySort.priority).toBe(0);
+    expect(byTarget.InventoryReplaceAppearance.module).toBe('menu-cache');
+    expect(byTarget.InventoryReplaceAppearance.priority).toBe(0);
 
     const patching = win.bcModSdk.getPatchingInfo();
     for (const info of patching.values()) expect(info.patchedByMods).toEqual([]);
@@ -131,7 +143,7 @@ describe('BCO v1.2 - hook registry and startup', () => {
     // One concise startup line and no BCO errors.
     const infoLines = sim.capture.info.filter((line) => line.includes('[BCO]'));
     expect(infoLines).toHaveLength(1);
-    expect(infoLines[0]).toContain(`v${BCO_VERSION} active: 6/6 modules.`);
+    expect(infoLines[0]).toContain(`v${BCO_VERSION} active: 8/8 modules.`);
     expect(bcoErrors(sim)).toEqual([]);
     expect(sim.capture.windowErrors).toEqual([]);
 

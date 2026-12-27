@@ -1,6 +1,6 @@
-# BCO Architecture Map (v1.2.0)
+# BCO Architecture Map (v1.3.0)
 
-BCO is a single Violentmonkey userscript that registers one Mod SDK mod (`BCO`) and starts six small modules. This map shows how the pieces interlock, which module owns each hook, the event/data flows and the cleanup rules.
+BCO is a single Violentmonkey userscript that registers one Mod SDK mod (`BCO`) and starts eight small modules. This map shows how the pieces interlock, which module owns each hook, the event/data flows and the cleanup rules.
 
 ## High-level diagram
 
@@ -8,7 +8,7 @@ BCO is a single Violentmonkey userscript that registers one Mod SDK mod (`BCO`) 
 flowchart TD
   VM["Violentmonkey (@match R*/BondageClub/*)"] --> Entry["src/entry/userscript.js"]
   Entry --> Bootstrap["startBco (src/core/bootstrap.js)"]
-  Entry --> Mods["6 production modules"]
+  Entry --> Mods["8 production modules"]
 
   Bootstrap --> Lifecycle["waitForGame (src/core/lifecycle.js): DOMContentLoaded/load + bounded retry"]
   Bootstrap --> Sdk["src/core/sdk.js: getGameSdk + registerBcoMod"]
@@ -30,23 +30,26 @@ flowchart TD
   RendText["rendering-text"] --> Targets4["fragmentText, GetWrapTextSize"]
   Runtime["runtime"] --> Targets5["ServerSendQueueProcess"]
   Net["networking"] --> Targets6["ServerSend, ChatRoomMessage, ServerConnect, ServerDisconnect, ServerReconnecting"]
+  Menu["menu-cache"] --> Targets7["AssetGetAllAppearanceForCharacter, DialogInventorySort, InventoryReplaceAppearance"]
+  Preload["menu-preload"] --> Targets8["11 TextPrefetch/TextPrefetchFile CSV targets (no hooks)"]
   HookMgr --> Chat
   HookMgr --> Mem
   HookMgr --> Rend
   HookMgr --> RendText
   HookMgr --> Runtime
   HookMgr --> Net
+  HookMgr --> Menu
 ```
 
 ## Startup and lifecycle
 
-1. Violentmonkey evaluates `dist/bco.user.js` at `document-end`. The IIFE bundle calls `startBco({ modules: [...all six arrays...] })`.
+1. Violentmonkey evaluates `dist/bco.user.js` at `document-end`. The IIFE bundle calls `startBco({ modules: [...all eight arrays...] })`.
 2. `startBco` guards duplicate loads with `win.__BCO_LOADED__`, resolves `window.bcModSdk` (must expose `registerMod` and `apiVersion === 1`) and registers mod metadata `{ name: 'BCO', fullName: 'Bondage Club Optimised', version: BCO_VERSION, repository }`. No other SDK copy is loaded. Never `allowReplace`.
 3. `waitForGame` waits for `ChatRoomAppendChat` and `ChatRoomMessageDisplay`: immediate check, then `DOMContentLoaded`/`load` listeners plus one bounded 250 ms startup retry timer (15 s timeout). All listeners/timers are removed on success, timeout or dispose. This is the only startup loop; there is no permanent polling.
-4. Core creates diagnostics, a hook manager and a registry, then registers/inits the production modules in order: `chat-retention`, `memory`, `rendering`, `rendering-text`, `runtime`, `networking`.
+4. Core creates diagnostics, a hook manager and a registry, then registers/inits the production modules in order: `chat-retention`, `memory`, `rendering`, `rendering-text`, `runtime`, `networking`, `menu-cache`, `menu-preload`.
 5. During init, each module calls `ctx.hook(...)`; the hook manager verifies the target exists as a function before calling `api.hookFunction`. Missing targets increment `hooks.skipped` and write one info line; they never throw. A module's `init` failure is isolated (`modules.failed`, module status `failed`) and other modules continue.
 6. `registry.getPublicApi()` collects `publicApi` functions from active modules only (first name wins; duplicates skipped with an event). Bootstrap filters invalid names and reserved names (`version`, `status`, `dispose`, `getDiagnostics`) and exposes a frozen `window.BCO`.
-7. When active, bootstrap logs one line: `[BCO] v1.2.0 active: 6/6 modules.` and sets `__BCO_LOADED__ = true`.
+7. When active, bootstrap logs one line: `[BCO] v1.3.0 active: 8/8 modules.` and sets `__BCO_LOADED__ = true`.
 8. If the SDK is missing, bootstrap warns once, exposes `BCO.status === 'skipped'` and stops without throwing. A duplicate load warns once and returns `null`.
 9. `BCO.dispose()` runs module dispose callbacks and `onDispose` cleanups (listeners, timers, caches, pending references), removes all BCO hooks via the SDK, calls `api.unload()`, clears `__BCO_LOADED__` and marks status `disposed`.
 
@@ -54,7 +57,7 @@ flowchart TD
 
 | File | Responsibility |
 | --- | --- |
-| `src/entry/userscript.js` | Imports the six module arrays in production order and calls `startBco`. |
+| `src/entry/userscript.js` | Imports the eight module arrays in production order and calls `startBco`. |
 | `src/core/sdk.js` | Validate/resolve the game SDK; register/unload the single `BCO` mod; duplicate check. |
 | `src/core/lifecycle.js` | Startup readiness wait and cleanup; `isGameReady`. |
 | `src/core/hooks.js` | Central hook registry: `HOOK_POLICIES` (owner/purpose/dependencies for every production target), wrapped hooks with error isolation, duplicate-target and wrong-module rejection (`hooks.conflicts`), per-module hook tracking/removal, lifecycle/failure metadata and `describe()` for `BCO.getDiagnostics().hooks`. |
@@ -73,10 +76,12 @@ flowchart TD
 | `rendering-text` | `src/optimisations/rendering/text-wrap.js` | `fragmentText` (0), `GetWrapTextSize` (0) | Two bounded 256-entry nested-Map caches | — |
 | `runtime` | `src/optimisations/runtime/server-queue.js` | `ServerSendQueueProcess` (-10000) | None | — |
 | `networking` | `src/optimisations/networking/` (`send-monitor.js`, `connection-monitor.js`, `echo-monitor.js`, `index.js`) | `ServerSend` (0), `ChatRoomMessage` (0), `ServerConnect` (0), `ServerDisconnect` (0), `ServerReconnecting` (0) | Bounded 32-entry pending list with lazy 30 s expiry for emitted entries; cleared on dispose | — |
+| `menu-cache` | `src/optimisations/menus/` (`appearance-map-cache.js`, `inventory-sort.js`, `replace-appearance.js`, `index.js`) | `AssetGetAllAppearanceForCharacter` (0), `DialogInventorySort` (0), `InventoryReplaceAppearance` (0) | Bounded 4-entry LRU appearance-map cache; WeakMap of helper input/output snapshots; one reused `Intl.Collator` | — |
+| `menu-preload` | `src/optimisations/preload/` (`menu-preload.js`, `index.js`) | None | One pending idle/timeout handle; fixed 11-entry prefetch queue; `ScreenIsLoading` busy retry; cancelled on dispose | — |
 
 SDK priority order: higher priority wraps lower priority. Pre-`next` code runs high → low, the base runs last, post-`next` code unwinds low → high. `-10000` is innermost (nearest the base function).
 
-v1.2 removes the v1.1 `ChatRoomSendChat` history-trim hook. `ChatRoomLastMessage` is game-owned and is never mutated by BCO (see Memory). The total is 14 SDK hooks across all modules.
+v1.2 removes the v1.1 `ChatRoomSendChat` history-trim hook. `ChatRoomLastMessage` is game-owned and is never mutated by BCO (see Memory). v1.3 adds three priority-0 `menu-cache` hooks. The total is 17 SDK hooks across all eight modules.
 
 Central hook registry: each record tracks owner (`BCO`), module, target, priority, purpose, dependencies, lifecycle (`active`/`disabled`/`removed`), failure message and cleanup remover. Registering a second hook for an existing target, or a hook from a module other than the `HOOK_POLICIES` owner, is rejected and counted as `hooks.conflicts`; missing targets are skipped before policy checks. `BCO.getDiagnostics().hooks` returns the metadata snapshot.
 
@@ -128,6 +133,13 @@ sequenceDiagram
   - `GetWrapTextSize` cache (v1.2): R135 `GetWrapTextSize(Text, Width, MaxLine)` is called only from `DrawTextWrap` when `MaxLine` is provided. It shrinks `MainCanvas.font` by 2 px until the wrapped line count fits `MaxLine`; its only observable result is the final font string (`DrawTextWrap` restores the saved font afterwards). The nested-Map cache is keyed by starting `font`, `text`, `width` and `maxLine`, bounded FIFO to 256 entries. On a hit BCO sets the canvas font to the cached final font and returns `undefined` like the base, with no measurement. On a miss the base runs once and the resulting font is stored; base errors propagate and nothing is stored on error. Font equality is checked against the base in tests and benchmarks. Only `MaxLine` call sites (for example ClubCard, padlock/item hints and dialogs) call this function; it is not part of the per-message chat path.
   - Stats: `cacheSize`, `cacheLimit`, `hits`, `misses`, `evictions`, `hookRegistered`, `wrapSizeHookRegistered`, and nested `wrapSize` with the same fields.
 
+### Menus
+
+- **Preload (`menu-preload`):** after the game's own startup load (`GameReadyState.load`, lexical first, `win.GameReadyState.load` fallback) or the bounded `MENU_PRELOAD_START_DELAY_MS` fallback, the module processes the frozen 11-entry list `MENU_PREFETCH_TARGETS` in order: Appearance, Wardrobe, InformationSheet, Preference, `Assets/LayerNames.csv`, `Assets/ColorGroups.csv`, FriendList, Title, OnlineProfile, BackgroundSelection, Relog. One item runs per `requestIdleCallback({ timeout: MENU_PRELOAD_IDLE_TIMEOUT_MS })` (fallback `setTimeout(0)`). If `ScreenIsLoading` is true it does not consume the item; it waits `MENU_PRELOAD_BUSY_RETRY_MS` and requests idle again. Screen entries call `win.TextPrefetch(module, screen)`; file entries call `win.TextPrefetchFile(file)`; both reuse the game's own text/CSV caches, so there are no duplicate requests and no other network traffic. A missing function stops the queue gracefully; per-item errors are counted and skipped; `dispose()` cancels the handle and drops the queue. No permanent timers, polling or rAF loops.
+- **Appearance map cache (`menu-cache`):** `AssetGetAllAppearanceForCharacter(char)` builds a `Map<GroupName, Asset[]>` from the static `Asset` table, the character's inventory, family/gender rules, current module/screen and chat availability. The hook caches up to `MENU_APPEARANCE_CACHE_ENTRIES` (4) results keyed by family, module, screen, chat space, in-chat-room flag, `Asset.length` and the ordered inventory Group/Name signature. A hit returns a fresh Map of fresh arrays (callers cannot mutate cached data); a miss returns the base result unchanged and stores a copy when it is a Map; unreadable inputs bypass to base; base errors propagate. LRU eviction keeps the bound; `clearCache()`/dispose drop entries.
+- **Inventory sort (`menu-cache`):** `DialogInventorySort` sorts `DialogInventory` in place by `SortOrder.localeCompare(..., { numeric: true, sensitivity: 'base' })` and returns undefined. The hook uses one lazily created `Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })` only when `DialogInventory` is an array with all string `SortOrder` values; otherwise or on error it calls base once. Order is checked equal in tests and the live R135 check.
+- **Inventory helper fast path (`menu-cache`):** in `InventoryDisallow`, R135 calls `InventoryReplaceAppearance(CharacterLoadSimple('InventoryAllow'), filteredItems, undefined)` for every asset with prerequisites; the filtered item list and helper appearance repeat across assets of one group. The hook keeps a WeakMap snapshot of the helper's last successful base input/output. It returns `undefined` without calling base only when the helper is `InventoryAllow`, options are null/undefined, all assets are valid, incoming items match the snapshot by reference/order, current `C.Appearance` matches the snapshot output by reference/order, and every item already has the base-normalized `Property`/`Color`/`Difficulty`/`Craft`. Any other call, any mismatch or any error path calls base once and returns its result; base errors propagate. Stats are exposed by `getStats()` (`hooks`, `appearance`, `inventorySort`, `replaceAppearance`).
+
 ### Runtime
 
 - R135 `ServerSendQueueProcess()` runs every animation frame from `GameRun`/`GameRunBackground` and after every `ServerSend`. Each base call filters `ServerSendRateLimitTimes` into a new array even when the queue is empty.
@@ -176,10 +188,14 @@ Notable counters: `runtime.idlePumpsSkipped`, `runtime.basePumps`, `memory.memoC
 | Pending chat payload list | BCO networking | Holds payload references only (max 32); read-only MsgId observation; lazy 30 s expiry for emitted entries; cleared on dispose. |
 | Materialised/restored nodes | BCO chat | WeakSet tracks materialised archive nodes; restored node marked `bco-restored-message`/`data-bco-restored="true"`, at most one, temporary. |
 | Archive records | BCO chat | Fixed-size ring of 300 plain record objects (strings only), no DOM references. |
+| `AssetGetAllAppearanceForCharacter` | Game | `menu-cache` wraps it at priority 0; returns a fresh copy on cache hits; misses call base unchanged. Never mutates the base result or `Asset`. |
+| `DialogInventorySort` | Game | `menu-cache` sorts the existing `DialogInventory` array in place with a reused collator; same order and `undefined` return as base. |
+| `InventoryReplaceAppearance` | Game | `menu-cache` skips only identical `InventoryAllow` helper rebuilds with unchanged input/output snapshots; all other characters use base. |
+| `TextPrefetch` / `TextPrefetchFile` | Game | `menu-preload` calls them after startup for 11 verified CSVs only; shares the game's `TextAllScreenCache`/`CommonCSVCache`, idempotent, no other network traffic. |
 
 ## Dependencies and boundaries
 
 - Modules depend only on their `ctx` and shared helpers (`src/shared/constants.js` and the read-only queue reader `src/shared/server-queue.js` used by runtime and networking); no module imports another module.
 - Cross-module coordination is only through shared targets/priority ownership above, the registry/diagnostics and the core hook manager.
 - Diagnostics never throws into game paths; module failures are isolated; base-game errors propagate unchanged.
-- Source facts and addon contracts are maintained in `docs/INTEGRATION-CONTRACT.md`; v1.2 design decisions in `docs/V12-CONTRACT.md`; v1.1 design decisions in `docs/V11-CONTRACT.md` (historical design record). Live R135 smoke testing found the dual `MainCanvas` object issue fixed in `rendering-text`.
+- Source facts and addon contracts are maintained in `docs/INTEGRATION-CONTRACT.md`; v1.3 design decisions and verified menu targets in `docs/V13-CONTRACT.md`; v1.2 design decisions in `docs/V12-CONTRACT.md`; v1.1 design decisions in `docs/V11-CONTRACT.md` (historical design record). Live R135 smoke testing found the dual `MainCanvas` object issue fixed in `rendering-text`. Live R135 menu measurements are recorded in `benchmarks/v1.3-live-results.md`.

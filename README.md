@@ -2,7 +2,7 @@
 
 BCO is a standalone Violentmonkey userscript for **Bondage Club**. It makes the game do less unnecessary work without changing gameplay, visuals, animations, chat behaviour, message order, autoscroll, replies or normal network behaviour. It starts automatically, has no settings interface and has no runtime dependencies.
 
-- **Current version:** 1.2.0
+- **Current version:** 1.3.0
 - **Game target:** Bondage Club R135 (uses the game's official Mod SDK v1.2.0)
 - **Production userscript:** https://raw.githubusercontent.com/AliciaxxBC/BCO-Bondage-Club-Optimised-/main/dist/bco.user.js
 
@@ -13,12 +13,12 @@ BCO is a standalone Violentmonkey userscript for **Bondage Club**. It makes the 
 3. Open Bondage Club R135. BCO starts automatically at page load. No command, menu or dashboard is needed. When active, the browser console shows one line:
 
    ```text
-   [BCO] v1.2.0 active: 6/6 modules.
+   [BCO] v1.3.0 active: 8/8 modules.
    ```
 
 Violentmonkey checks the userscript update URL on its normal update schedule.
 
-## What BCO v1.2 optimises
+## What BCO v1.3 optimises
 
 ### Chat
 
@@ -57,12 +57,20 @@ Violentmonkey checks the userscript update URL on its normal update schedule.
 - **Lower observation overhead (v1.2):** the send monitor skips its pre-send queue read unless a rate-limit episode is active and only reads rate-limit values when the queue is non-empty. Rate-limit episode detection and counters are unchanged.
 - BCO never resends, retries, drops, reorders, duplicates or bypasses rate limits. It does not change the protocol and does **not** claim to fix random voids; it only reports what the game's own queue and echo show.
 
+### Menus (new in v1.3)
+
+- **Menu text preloading (`menu-preload`):** after the game finishes its own startup load, one verified CSV text file is prefetched per idle callback. The fixed list has 11 targets: Appearance, Wardrobe, InformationSheet, Preference, FriendList, Title, OnlineProfile, BackgroundSelection, Relog and the lazy `Assets/LayerNames.csv` + `Assets/ColorGroups.csv`. Prefetch pauses while a screen is loading, never polls, stops if the needed game function is missing, and is cancelled on dispose. The game's own `TextPrefetch`/`TextPrefetchFile` caches are reused, so opening a menu before prefetch finishes does not make a duplicate request.
+- **Appearance asset-map cache (`menu-cache`):** `AssetGetAllAppearanceForCharacter` results (the R135 `Map` of every appearance asset the character can use) are cached in a bounded 4-entry LRU. The key includes character family, ordered inventory item names, current module/screen, chat space, in-chat-room flag and asset-table length, so changed inputs never reuse an old result. A hit returns a fresh Map of fresh arrays; misses and errors use the base function unchanged.
+- **Inventory sorting:** `DialogInventorySort` uses one reused `Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })` for in-place sorting when `DialogInventory` is an array with string `SortOrder` values; the order matches the game's `localeCompare` call. Other cases use the base function.
+- **Inventory helper fast path:** `InventoryReplaceAppearance` can skip the repeated rebuild of the shared `InventoryAllow` helper character only when the input item references/order and current helper appearance references/order match the last base result and every item already has the base-normalized fields. All other characters, options, lookups and error paths call the base function. This removes repeated identical helper rebuilds in `InventoryDisallow` during a group build. Addons that hook functions inside the skipped helper rebuild path (for example `InventoryWearItems` or `InventoryRemove` on that helper) or hook `InventoryReplaceAppearance` at a lower priority than BCO's 0 are not called for fast-path hits; none of the inspected addons (CRABS, BCX) does this, and BCTweaks was not inspected.
+- No rendering/DOM hook, image prefetch, UI or setting was added in v1.3.
+
 ### Compatibility and architecture
 
-- Six small modules (`chat-retention`, `memory`, `rendering`, `rendering-text`, `runtime`, `networking`) behind one Mod SDK registration named `BCO`, using only `hookFunction` (no `patchFunction`, no bundled SDK copy, one registration).
-- 14 SDK hooks in total (the v1.1 `ChatRoomSendChat` hook is removed; `GetWrapTextSize` is added). A central hook registry records owner, module, target, priority, purpose, dependencies, lifecycle, failure state and cleanup, and rejects a second hook on an already-owned target (`hooks.conflicts`). Missing targets are skipped gracefully; a failed module cannot stop the others.
+- Eight small modules (`chat-retention`, `memory`, `rendering`, `rendering-text`, `runtime`, `networking`, `menu-cache`, `menu-preload`) behind one Mod SDK registration named `BCO`, using only `hookFunction` (no `patchFunction`, no bundled SDK copy, one registration).
+- 17 SDK hooks in total (14 from v1.2; v1.3 adds `AssetGetAllAppearanceForCharacter`, `DialogInventorySort` and `InventoryReplaceAppearance`). A central hook registry records owner, module, target, priority, purpose, dependencies, lifecycle, failure state and cleanup, and rejects a second hook on an already-owned target (`hooks.conflicts`). Missing targets are skipped gracefully; a failed module cannot stop the others.
 - Frozen public handle `window.BCO`: `version`, `status`, `dispose()`, `getDiagnostics()` and `searchChat(query, { limit })`. `getDiagnostics()` includes a hook-registry snapshot in `hooks`.
-- No runtime dependencies, no new network requests, no permanent timers/polling loops, no settings UI.
+- No runtime dependencies, no protocol or chat traffic changes and no duplicate requests; v1.3 prefetches 11 fixed menu/asset text CSVs earlier through the game's own prefetch helpers after startup. No permanent timers/polling loops, no settings UI. The live R135 comparison can be reproduced with `node scripts/benchmark-live-v13.mjs` (headless Chrome, real R135 page, not logged in, seeded synthetic player).
 
 ## Diagnostics
 
@@ -83,15 +91,19 @@ It returns the version, live status, per-module status and stats, bounded counte
 - **`ChatRoomLastMessage` is unbounded again.** The v1.1 200-entry trim was removed because R135 auto-punish items rely on its length growing. It keeps one string per sent input for the whole session and preserves full PageUp/PageDown recall.
 - **Networking is observation-only.** Random voids are not proven fixed. Echo tracking only matches the player's own chat, emote and self-whisper echoes that carry the dictionary `MsgId`; whispers to other members are displayed locally by R135 and are not tracked. Emitted pending entries expire lazily after 30 s on a later observation; entries without a `MsgId` never expire by TTL and are bounded by the 32-entry list. Connection loss still leaves delivery uncertain and BCO does not resend.
 - **`GetWrapTextSize` caching is limited to `MaxLine` call sites** such as ClubCard, padlock/item hints and dialogs; it is not part of per-message chat rendering. Its output font is checked against the base in tests and the synthetic workload; no live visual regression session was run.
+- **Menu cache is bounded and input-keyed.** At most four appearance maps are kept (estimated ~150–250 KB at 420 owned items in the synthetic estimate; actual size depends on the character's owned items and loaded assets). A miss recomputes the base map. Cache entries are per-process and dropped on dispose or `BCO.dispose()`.
+- **Preloading is best-effort and text-only.** It prefetches 11 verified CSV text files after startup. It does not prefetch images, canvas assets or screen DOM, and it does not guarantee zero wait if the player opens a menu before a file finishes downloading. The first open of a menu still does its own screen construction (roughly 3–30 ms warm in live profiling). Prefetch uses idle callbacks only, with a bounded retry delay while a screen loads, and stops when disposed.
+- **Helper fast path is narrow.** `InventoryReplaceAppearance` fast-path hits apply only to the shared `InventoryAllow` helper with unchanged inputs/output; other characters and any option/null mismatch use the base function. Repeated game work inside `InventoryDisallow` (`CharacterLoadEffect`, `PoseRefresh`) still runs. Addon hooks on functions inside the skipped helper rebuild path (`InventoryWearItems`, `InventoryRemove` for the helper) or on `InventoryReplaceAppearance` at a lower priority than BCO's 0 do not run on fast-path hits; inspected CRABS/BCX do not hook them, BCTweaks was not inspected. The appearance map cache also treats a replaced `Asset` table as a miss.
+- **Live menu measurements use a synthetic player.** Live R135 numbers come from headless Chrome on the real R135 page, not logged in, with a seeded synthetic player (420 owned items, 8 outfits). Real sessions with addons, network latency and user hardware can differ.
 - **Memo-cache cleanup** is verified against R135 source and simulated cache counters, not live heap profiling. Cleared caches are recomputed on next use, which may cause a small one-time cost after a room leave.
 - **Benchmarks are proxies.** In the layout-less JSDOM simulation, BCO's append loop takes more script time than a plain unbounded append (about 1.2–1.6× in v1.2, improved from about 3.0–3.2× in v1.1) because of retention work. In the real headless Chromium layout proxy, the bounded log is much faster at high message counts. No logged-in live-session FPS, frame-time or heap profile is claimed, and long-session evidence is an accelerated simulation, not a real-time 15 min / 30 min / 1 h / 3 h / 6 h test.
 - **Compatibility testing is limited.** BCO has been tested with a source-faithful R135 simulator, a headless Chromium startup smoke test on the real R135 page (not logged in) and source inspection of CRABS and BCX. Real installed CRABS, BCX or BCTweaks sessions and automatic Violentmonkey installation were not tested.
 
-## Verification snapshot (v1.2.0)
+## Verification snapshot (v1.3.0)
 
-- `npm run check`: 21 test files / 283 tests passed; 19/19 distribution checks passed; artifact 116,784 bytes (23,239 bytes gzip, 3,563 lines), sha256 `90ad856a8ee86a52e4eae2fbd5d7834ded46c10a1f4d2ed4be7d47446b33e72f`.
-- Live R135 startup smoke test (headless Chrome, not logged in, CDP-injected final built userscript; see [`benchmarks/live-smoke.md`](benchmarks/live-smoke.md)): 6/6 modules active, 14 Mod SDK hooks (including `GetWrapTextSize`, without `ChatRoomSendChat`), 0 direct patches, one startup line, no console errors/SDK warnings; `runtime.idlePumpsSkipped` rose from 97 to 271 over 3 s with 0 base pumps; repeated `fragmentText` returned a cache hit with identical output; repeated `GetWrapTextSize` returned a cache hit with the same final font. This is a startup smoke test only, not logged-in gameplay.
-- Benchmarks (proxies, same-build comparisons) on the final artifact: [`benchmarks/v1.2-report.md`](benchmarks/v1.2-report.md), [`benchmarks/results.md`](benchmarks/results.md), [`benchmarks/browser-results.md`](benchmarks/browser-results.md) and [`benchmarks/live-smoke.md`](benchmarks/live-smoke.md). Key results are summarised in the report: JSDOM append overhead at 5000 messages fell from 3.18× baseline in v1.1 to 1.36× in v1.2 (BCO 1,498 ms vs baseline 1,098 ms); steady-state `fragmentText` and `GetWrapTextSize` base/measureText calls are zero; the idle queue pump ran 0 base calls for 60,000 empty-queue frames; the accelerated 12-cycle long-session simulation kept 50 rendered messages, 308 DOM nodes, archive at 300, wrap cache at 256 and hooks at 14 while the baseline DOM grew to 11,353 nodes. The headless Chromium layout proxy measured 19.1× faster append+autoscroll at 5000 messages for the 50-message bound (1,796 ms vs 34,310 ms). All figures are synthetic/proxy measurements, not live gameplay.
+- `npm run check`: 29 test files / 465 tests passed; 19/19 distribution checks passed; artifact 142,724 bytes (28,228 bytes gzip, 4,345 lines), sha256 `efdac9ce6259516909b7758bd12ba33cb4491c9c8d375cf3fe370bdb359c8f37`.
+- Live R135 comparison (headless Chrome on the real R135 page, not logged in, synthetic seeded player with 420 owned items and 8 outfits, fresh profile per variant; see [`benchmarks/v1.3-live-results.md`](benchmarks/v1.3-live-results.md), raw data in `benchmarks/v1.3-live-raw.json`, reproduce with `node scripts/benchmark-live-v13.mjs`): v1.3 loaded 8/8 modules and 17 hooks with 0 direct patches, one BCO registration, no console errors/warnings; `menu-preload` prefetched 11/11 targets; `menu-cache` recorded 12 appearance hits, 8 fast sorts and 2,644 helper fast-path hits (58 base calls). Median first open of Appearance fell from 717 ms to 37 ms (19×), InformationSheet from 500 ms to 75 ms (6.6×), Wardrobe from 175 ms to 42 ms (4.2×), OnlineProfile from 165 ms to 22 ms (7.7×), and first Layering use from 237 ms to 16 ms (15×). Warm Appearance reopen fell from 32 ms to 1.2 ms (26×); Cloth `DialogInventoryBuild` fell from 50 ms to 39 ms first and 38 ms to 31 ms repeat. Cached appearance maps and sorted inventory order matched the original game functions. This is a live R135 menu measurement with a synthetic player, not logged-in gameplay; cold text-fetch times vary with network timing.
+- Benchmarks (proxies and synthetic, same-build comparisons): [`benchmarks/v1.3-synthetic-results.md`](benchmarks/v1.3-synthetic-results.md), [`benchmarks/v1.3-report.md`](benchmarks/v1.3-report.md), [`benchmarks/v1.3-live-results.md`](benchmarks/v1.3-live-results.md). Chat, rendering, runtime, memory and networking behaviour from v1.2 is unchanged; the historical v1.2 benchmark reports remain in [`benchmarks/v1.2-report.md`](benchmarks/v1.2-report.md), [`benchmarks/results.md`](benchmarks/results.md), [`benchmarks/browser-results.md`](benchmarks/browser-results.md) and [`benchmarks/live-smoke.md`](benchmarks/live-smoke.md). All benchmark figures are proxies or synthetic measurements, not live logged-in gameplay.
 
 ## Development
 
@@ -99,6 +111,7 @@ It returns the version, live status, per-module status and stats, bounded counte
 - [`AGENTS.md`](AGENTS.md) — engineering rules, ownership, hooks, test/release procedure.
 - [`ARCHITECTURE-MAP.md`](ARCHITECTURE-MAP.md) — how bootstrap, SDK, hooks, modules and data flows interlock.
 - [`docs/INTEGRATION-CONTRACT.md`](docs/INTEGRATION-CONTRACT.md) — module/context API and source-verified game facts.
+- [`docs/V13-CONTRACT.md`](docs/V13-CONTRACT.md) — v1.3 design record, verified menu targets and implementation contract.
 - [`docs/V12-CONTRACT.md`](docs/V12-CONTRACT.md) — v1.2 design record and verified defects.
 
 ```bash
@@ -106,11 +119,14 @@ npm install
 npm run check                 # build + Vitest suite + distribution checks
 npm run benchmark:browser     # headless Chromium layout proxy
 node --expose-gc scripts/benchmark.mjs
-node --expose-gc scripts/benchmark-v12.mjs   # writes benchmarks/v1.2-report.md
+node scripts/benchmark-v13.mjs               # synthetic v1.3 menu microbenchmarks
+node --expose-gc scripts/benchmark-v13-report.mjs   # writes benchmarks/v1.3-report.md
+node scripts/benchmark-live-v13.mjs          # live R135 v1.2-vs-v1.3 comparison (needs network + Chrome; not logged in)
 ```
 
 ## Version history
 
+- **1.3.0** — faster menus: bounded `AssetGetAllAppearanceForCharacter` cache, reused `Intl.Collator` for `DialogInventorySort`, narrow `InventoryAllow` helper fast path for `InventoryReplaceAppearance`, idle-time prefetch of 11 verified menu/asset text CSVs after startup, 8 modules / 17 hooks, v1.3 synthetic, JSDOM and live R135 comparison reports.
 - **1.2.0** — fixed the sent-history regression (BCO no longer trims `ChatRoomLastMessage`; removed the `ChatRoomSendChat` hook), chat pure-log and separator fast paths, ring archive, cheaper record extraction, nested-Map `fragmentText` cache, new `GetWrapTextSize` cache, idle-pump overhead reduction, lazy TTL for emitted echo entries, lower send-monitor overhead, long-session simulation and expanded tests/docs.
 - **1.1.0** — lightweight chat history records and collapsed-separator protection, archived reply navigation, `BCO.searchChat`, `fragmentText` wrap cache, idle send-queue skip, R135 memo-cache cleanup after room leave, echo-confirmation diagnostics, module public API registry, six modules.
 - **1.0.0** — initial release: 50-message active chat window, 300 detached-element archive, archive-aware reply lookup, 200-entry history cap, chat input resize coalescing, room-leave character/memory cleanup, read-only networking diagnostics.

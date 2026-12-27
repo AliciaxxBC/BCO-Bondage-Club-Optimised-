@@ -1,6 +1,6 @@
 # BCO Quickstart
 
-BCO is a standalone Violentmonkey userscript for Bondage Club R135. It reduces wasted chat DOM, canvas text measurement, idle queue-pump, memory-cache and diagnostics work. It has no settings UI, no runtime dependencies and starts automatically.
+BCO is a standalone Violentmonkey userscript for Bondage Club R135. It reduces wasted chat DOM, canvas text measurement, idle queue-pump, memory-cache, diagnostics and menu-open work. It has no settings UI, no runtime dependencies and starts automatically.
 
 ## Install
 
@@ -10,10 +10,10 @@ BCO is a standalone Violentmonkey userscript for Bondage Club R135. It reduces w
    https://raw.githubusercontent.com/AliciaxxBC/BCO-Bondage-Club-Optimised-/main/dist/bco.user.js
 
 3. Confirm the install in Violentmonkey.
-4. Open Bondage Club R135. BCO registers itself once with the game's official Mod SDK v1.2.0 and starts all six modules automatically. The console shows:
+4. Open Bondage Club R135. BCO registers itself once with the game's official Mod SDK v1.2.0 and starts all eight modules automatically. The console shows:
 
    ```text
-   [BCO] v1.2.0 active: 6/6 modules.
+   [BCO] v1.3.0 active: 8/8 modules.
    ```
 
 Check status with `BCO.status`, `BCO.getDiagnostics()` and `BCO.searchChat('text')` in the console. `BCO.dispose()` unloads BCO.
@@ -37,16 +37,18 @@ node scripts/verify-dist.mjs --remote   # compare local dist with GitHub raw art
 ## Benchmarks
 
 ```bash
-npm run benchmark:browser                # headless Chromium layout proxy -> benchmarks/browser-results.md
-node --expose-gc scripts/benchmark.mjs   # JSDOM append/lookup/heap -> benchmarks/results.md
-node --expose-gc scripts/benchmark-v12.mjs  # v1.2 report -> benchmarks/v1.2-report.md
+npm run benchmark:browser                    # headless Chromium layout proxy -> benchmarks/browser-results.md
+node --expose-gc scripts/benchmark.mjs       # JSDOM append/lookup/heap -> benchmarks/results.md
+node scripts/benchmark-v13.mjs               # synthetic v1.3 menu microbenchmarks -> benchmarks/v1.3-synthetic-results.md
+node scripts/benchmark-live-v13.mjs          # live R135 comparison, not logged in -> benchmarks/v1.3-live-raw.json
+node --expose-gc scripts/benchmark-v13-report.mjs  # v1.3 JSDOM report -> benchmarks/v1.3-report.md
 ```
 
-Run them in that order: the v1.2 report embeds the current browser results and, when present, the live R135 startup smoke note in `benchmarks/live-smoke.md`. Re-run `benchmark-v12.mjs` after the final build so its artifact size/hash, integrity checks and numbers match `dist/bco.user.js`. The v1.1 report in `benchmarks/v1.1-report.md` is historical; `scripts/benchmark-v11.mjs` remains for history and needs the v1.1 dist to reproduce v1.1 numbers.
+Run them in that order: `benchmark-v13-report.mjs` embeds the current browser results and, when present, the live R135 v1.2-vs-v1.3 comparison note in `benchmarks/v1.3-live-results.md`. Re-run `benchmark-v13-report.mjs` after the final build so its artifact size/hash, integrity checks and numbers match `dist/bco.user.js`. The v1.2 report in `benchmarks/v1.2-report.md` and the v1.1 report in `benchmarks/v1.1-report.md` are historical; `scripts/benchmark-v12.mjs` and `scripts/benchmark-v11.mjs` remain to regenerate them with their matching dist versions.
 
 ## Modules
 
-Production startup order (6 modules):
+Production startup order (8 modules):
 
 | Module | Area | Main work |
 | --- | --- | --- |
@@ -56,6 +58,8 @@ Production startup order (6 modules):
 | `rendering-text` | Rendering | Bounded 256-entry `fragmentText` and `GetWrapTextSize` caches keyed by font/text/width (and maxLine) |
 | `runtime` | Runtime | Skip `ServerSendQueueProcess` base pump when the send queue is empty |
 | `networking` | Networking | Read-only send/connection counters, bounded echo confirmation with lazy 30 s TTL for emitted entries, disconnect warning |
+| `menu-cache` | Menus | Bounded 4-entry `AssetGetAllAppearanceForCharacter` cache, reused `Intl.Collator` for `DialogInventorySort`, narrow `InventoryAllow` helper fast path for `InventoryReplaceAppearance` |
+| `menu-preload` | Menus | Idle-time prefetch of 11 verified Character/asset CSV text files after startup; pauses while a screen loads; stops on dispose |
 
 All modules are registered in `src/entry/userscript.js` and documented in [`ARCHITECTURE-MAP.md`](ARCHITECTURE-MAP.md).
 

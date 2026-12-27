@@ -4,7 +4,7 @@
  * This file is owned by the lead integrator. Modules may import it read-only.
  * `BCO_VERSION` must match package.json (scripts/build.mjs enforces this).
  */
-export const BCO_VERSION = '1.2.0';
+export const BCO_VERSION = '1.3.0';
 export const BCO_NAME = 'BCO';
 export const BCO_FULL_NAME = 'Bondage Club Optimised';
 export const BCO_REPOSITORY = 'https://github.com/AliciaxxBC/BCO-Bondage-Club-Optimised-';
@@ -52,6 +52,14 @@ export const BCO_LIMITS = Object.freeze({
   NET_PENDING_CHAT_MAX: 32,
   /** Lazy expiry (ms) for emitted pending chat entries that still have no echo. */
   NET_PENDING_CHAT_TTL_MS: 30000,
+  /** Maximum cached AssetGetAllAppearanceForCharacter result maps. */
+  MENU_APPEARANCE_CACHE_ENTRIES: 4,
+  /** Initial delay (ms) before menu text prefetch when no game-load promise exists. */
+  MENU_PRELOAD_START_DELAY_MS: 1000,
+  /** requestIdleCallback timeout (ms) for one menu text prefetch step. */
+  MENU_PRELOAD_IDLE_TIMEOUT_MS: 2000,
+  /** Delay (ms) before retrying a busy menu text prefetch step. */
+  MENU_PRELOAD_BUSY_RETRY_MS: 750,
   /** Maximum diagnostic events kept in the in-memory ring buffer. */
   DIAGNOSTIC_EVENTS: 50,
   /** Maximum distinct counter/state keys tracked by diagnostics. */

@@ -1,11 +1,11 @@
-# BCO Integration Contract (v1.2.0)
+# BCO Integration Contract (v1.3.0)
 
-This file is the working contract for BCO modules and the lead integrator. It describes the module API, core services, verified Bondage Club/addon facts and hard rules. Update it when the contract or verified facts change. `docs/V12-CONTRACT.md` is the v1.2 design record and `docs/V11-CONTRACT.md` is the historical v1.1 design record.
+This file is the working contract for BCO modules and the lead integrator. It describes the module API, core services, verified Bondage Club/addon facts and hard rules. Update it when the contract or verified facts change. `docs/V13-CONTRACT.md` is the v1.3 design record, `docs/V12-CONTRACT.md` is the v1.2 design record and `docs/V11-CONTRACT.md` is the historical v1.1 design record.
 
 ## Project facts
 
 - Project root: `C:\Users\mantr\Projects\BCO` (ESM JavaScript, no TypeScript).
-- Version: `1.2.0` (`package.json`, `package-lock.json`, `src/shared/constants.js` `BCO_VERSION`).
+- Version: `1.3.0` (`package.json`, `package-lock.json`, `src/shared/constants.js` `BCO_VERSION`).
 - Runtime target: Bondage Club R135 (live) and R136Alpha1 (master source), in the browser.
 - Bondage Club ships the official Mod SDK v1.2.0 as `window.bcModSdk` (`Scripts/lib/bcmodsdk.min.js`). BCO uses that SDK and does **not** bundle another SDK copy.
 - Production artifact: `dist/bco.user.js` (built by `scripts/build.mjs`, owned by the lead).
@@ -35,8 +35,10 @@ export const exampleModule = {
 - `src/optimisations/rendering/index.js` -> `renderingModules` (`rendering`, `rendering-text`)
 - `src/optimisations/runtime/index.js` -> `runtimeModules` (`runtime`)
 - `src/optimisations/networking/index.js` -> `networkingModules` (`networking`)
+- `src/optimisations/menus/index.js` -> `menuCacheModules` (`menu-cache`)
+- `src/optimisations/preload/index.js` -> `menuPreloadModules` (`menu-preload`)
 
-The lead's entry file imports these arrays in production order (`chat-retention`, `memory`, `rendering`, `rendering-text`, `runtime`, `networking`) and calls `startBco({ modules: [...] })`.
+The lead's entry file imports these arrays in production order (`chat-retention`, `memory`, `rendering`, `rendering-text`, `runtime`, `networking`, `menu-cache`, `menu-preload`) and calls `startBco({ modules: [...] })`.
 
 ## Module context (`ctx`)
 
@@ -89,7 +91,7 @@ const ctx = {
   - `createDiagnostics({ logger, now, maxEvents, maxKeys })` -> diagnostics API above plus `snapshot()` -> `{ counters: {...}, state: {...}, events: [...] }` (copies, bounded by `BCO_LIMITS.DIAGNOSTIC_EVENTS = 50`, `DIAGNOSTIC_KEYS = 64`).
 - `src/core/hooks.js`
   - `isFunctionPath(win, target)` -> boolean.
-  - `HOOK_POLICIES` (lead-owned central ownership map): target -> `{ module, purpose, dependencies }` for all 14 production targets.
+  - `HOOK_POLICIES` (lead-owned central ownership map): target -> `{ module, purpose, dependencies }` for all 17 production targets.
   - `createHookManager({ win, api, diagnostics })` -> `{ hook(target, priority, callback, moduleId), removeModule(moduleId), removeAll(), describe(), size() }`. One active hook per target: duplicate targets and hooks from a module other than the policy owner are rejected (`hooks.conflicts`, one event). Each record tracks owner `BCO`, module, target, priority, purpose, dependencies, lifecycle (`active`/`disabled`/`removed`), failure message and cleanup remover; `describe()` returns a metadata-only snapshot exposed at `BCO.getDiagnostics().hooks`.
 - `src/core/registry.js`
   - `createRegistry({ win, api, diagnostics, hookManager, now })` -> `{ register(module), initAll(), disposeAll(), list(), getPublicApi() }`.
@@ -108,7 +110,7 @@ const ctx = {
 
 ## Shared limits (`src/shared/constants.js`)
 
-`CHAT_ACTIVE_MESSAGES: 50`, `CHAT_ARCHIVE_ENTRIES: 300`, `CHAT_SEARCH_RESULTS: 50`, `CHAT_RESTORE_VISIBLE_MS: 6000`, `RENDER_TEXT_CACHE_ENTRIES: 256`, `RENDER_WRAP_SIZE_CACHE_ENTRIES: 256`, `NET_PENDING_CHAT_MAX: 32`, `NET_PENDING_CHAT_TTL_MS: 30000`, `DIAGNOSTIC_EVENTS: 50`, `DIAGNOSTIC_KEYS: 64`. `SENT_MESSAGE_HISTORY` was removed with the v1.1 history trim.
+`CHAT_ACTIVE_MESSAGES: 50`, `CHAT_ARCHIVE_ENTRIES: 300`, `CHAT_SEARCH_RESULTS: 50`, `CHAT_RESTORE_VISIBLE_MS: 6000`, `RENDER_TEXT_CACHE_ENTRIES: 256`, `RENDER_WRAP_SIZE_CACHE_ENTRIES: 256`, `NET_PENDING_CHAT_MAX: 32`, `NET_PENDING_CHAT_TTL_MS: 30000`, `MENU_APPEARANCE_CACHE_ENTRIES: 4`, `MENU_PRELOAD_START_DELAY_MS: 1000`, `MENU_PRELOAD_IDLE_TIMEOUT_MS: 2000`, `MENU_PRELOAD_BUSY_RETRY_MS: 750`, `DIAGNOSTIC_EVENTS: 50`, `DIAGNOSTIC_KEYS: 64`. `SENT_MESSAGE_HISTORY` was removed with the v1.1 history trim.
 
 ## Bondage Club R135 facts (source verified)
 
@@ -136,6 +138,12 @@ const ctx = {
 - `CommonMemoize` (`Scripts/Common.js`) keeps a plain object that never evicts and provides `.clearCache()`. R135 top-level `const` caches: `DrawingGetTextSize`, `RectFitIntoRect` (`Scripts/Drawing.js`), `ExtendedItemRequirementCheckMessageMemo` (`Scripts/ExtendedItem.js`). They are global lexical bindings, not window properties.
 - Networking: `ServerSend(Message, ...args)` pushes `{ Message, args }` onto `ServerSendRateLimitQueue` (top-level `const`, not a window property) and calls `ServerSendQueueProcess()`. The queue is pumped every game frame from `GameRun`/`GameRunBackground`; each base call filters `ServerSendRateLimitTimes` into a new array even when the queue is empty. Limits: `ServerSendRateLimit = 14` messages per `ServerSendRateLimitInterval = 1200` ms. `ChatRoomChat` messages get a `MsgId` dictionary entry only when actually emitted. Incoming echoes carry the same `MsgId`, extracted into `metadata.MsgId`; chat has no client acknowledgement. `ServerConnect`, `ServerDisconnect(data, close)`, `ServerReconnecting` are top-level functions.
 - Memory: `DrawImageCache` and `GLDrawImageCache` are BC `ImageCache` instances. BC purges them from `TimerProcess` every hour (`ImageCachePurgeDelay`) and removes images unused for 30 minutes. CRABS also prunes legacy caches on room transitions. BCO must not clear these caches or duplicate that pruning.
+- Menus (v1.3 source-verified, live R135): `AssetGetAllAppearanceForCharacter(char)` (`Scripts/Asset.js:1727`) returns a `Map<GroupName, Asset[]>` built from the static `Asset` table filtered by `a.Group.Family === char.AssetFamily`, `a.Group.IsAppearance()`, `CharacterAppearanceGenderAllowed(a)` and `InventoryAvailable(char, a.Name, a.Group.Name)`. Inputs read: `char.AssetFamily`, `char.Inventory` (Group/Name membership), `Asset`, `CurrentModule`/`CurrentScreen` (`AvailableLocations` prefix), `ChatSearchGetSpace()` and `ServerPlayerIsInChatRoom()`. Callers (`Screens/Character/Appearance/Appearance.js`) only read the map. On live R135 `Asset` is an array (live check: `Array.isArray(Asset) === true`, length 2780).
+- Menus: `DialogInventorySort()` sorts `DialogInventory` in place by `SortOrder.localeCompare(other, undefined, { numeric: true, sensitivity: 'base' })` and returns `undefined`. One reused `Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })` produced the same order on sampled strings (ASCII, case, digits, accents) in live Chrome and Node; live Chrome measured 134 strings in 6.11 ms (`localeCompare`) vs 0.23 ms (collator).
+- Menus: `InventoryReplaceAppearance(C, items, options)` clears `C._Appearance` and calls `InventoryWearItems(C, [...mandatoryItems, ...items], options)`; `mandatoryItems` come from existing `C.Appearance` or a deterministic `group.Asset.find(...)` fallback. In `InventoryDisallow` it is called with the shared `CharacterLoadSimple("InventoryAllow")` helper, filtered real-character appearance items and no options, repeatedly for assets with prerequisites. Live `DialogInventoryBuild` for Cloth (134 assets) recorded 2,644 helper fast-path hits and 58 base calls in the final v1.3 live run.
+- Menus: `TextPrefetch(module, screen)` and `TextPrefetchFile(file)` exist on the live R135 page and are idempotent; they share `TextAllScreenCache` and `CommonCSVCache`. The 11 verified paths in `MENU_PREFETCH_TARGETS` return HTTP 200: 9 `Screens/Character/<Screen>/Text_<Screen>.csv` files plus `Assets/LayerNames.csv` (174,721 bytes) and `Assets/ColorGroups.csv` (11,801 bytes). `Text_ItemColor.csv` and `Text_ActivityDictionary.csv` do not exist and must not be prefetched. `InformationSheetLoad` awaits `TextPrefetch("Character", "FriendList"|"Preference"|"Title").loadedPromise`, which prefetching resolves early.
+- Menus: `GameReadyState.load` is a top-level `const` (not on `window`) that resolves after `GameStart()` finishes loading Login; `ScreenIsLoading` is `true` during `CommonSetScreenWrapped` and `false` after. Live R135 warm open measurements: Appearance ~25 ms construction (dominated by `AssetGetAllAppearanceForCharacter`), InformationSheet ~10–15 ms, Title ~10–12 ms, OnlineProfile ~5 ms, Preference tabs ~5–35 ms; cold first opens wait for text CSVs (hundreds of ms).
+- Menus: none of the inspected addon sources (BCX, CRABS notes) hooks `AssetGetAllAppearanceForCharacter`, `DialogInventorySort` or `InventoryReplaceAppearance`. BCTweaks was not inspected.
 
 ## CRABS compatibility facts (source: sin-1337/CRABS 3.1.0.11)
 
@@ -153,7 +161,14 @@ const ctx = {
 - Uses the same ModSDK (`registerMod` name `"BCX"`) and hooks `ChatRoomMessage` (priorities 1, 4, 5, 9, 10), `ChatRoomCreateElement` (0), `ChatRoomSendChat` (0), `ChatRoomSync` (0, 4), `ServerSend` (0, 1, 5) and others. BCX does not hook `ChatRoomAppendChat` or `ChatRoomMessageDisplay`.
 - BCX writes `ChatRoomLastMessage` at priorities 5/10/0: `src/modules/commands.ts` (priority 10) pushes command history and returns without calling `next`; `src/modules/speech.ts` (priority 5) can splice the last entry; chatroom priority 0. BCO v1.2 has no `ChatRoomSendChat` hook and never trims or otherwise touches `ChatRoomLastMessage`, so every BCX write is preserved in full.
 - BCX hooks `ChatRoomClearAllElements` at priorities 0/1/3.
-- Neither CRABS nor BCX uses BCO-changed reply helpers (`ChatRoomMessageGetById` result shape expectations beyond reply data were not observed in inspected code), `fragmentText` or `ServerSendQueueProcess`.
+- Neither CRABS nor BCX uses BCO-changed reply helpers (`ChatRoomMessageGetById` result shape expectations beyond reply data were not observed in inspected code), `fragmentText`, `GetWrapTextSize`, `ServerSendQueueProcess` or the three v1.3 menu hook targets (`AssetGetAllAppearanceForCharacter`, `DialogInventorySort`, `InventoryReplaceAppearance`).
+
+## v1.3 verification notes
+
+- `menu-preload` uses the existing game load promise with a bounded fallback delay, processes the 11-entry frozen target list one item per idle callback, defers while a screen loads, reuses the game's `TextPrefetch`/`TextPrefetchFile` caches, stops if a function is missing and cancels its handle on dispose. No hooks, no public API, no permanent timers/polling/rAF.
+- `menu-cache` registers three priority-0 hooks: bounded 4-entry LRU cache for `AssetGetAllAppearanceForCharacter` (fresh Map/arrays on hit, full input key including inventory signature/module/screen/chat space/in-chat-room flag/asset length, base errors propagate), reused `Intl.Collator` for `DialogInventorySort` (string `SortOrder` arrays only, same order and `undefined` return), and the narrow `InventoryAllow` helper snapshot fast path for `InventoryReplaceAppearance` (reference/order equality and normalization checks; all other calls use base).
+- Live R135 comparison (headless Chrome, real R135 page, not logged in, seeded synthetic player with 420 owned items and 8 outfits; `scripts/benchmark-live-v13.mjs`, raw data in `benchmarks/v1.3-live-raw.json`, results in `benchmarks/v1.3-live-results.md`): v1.2 vs v1.3 both had 0 console errors, 0 console warnings and 0 direct patches; v1.3 had 8/8 modules, 17 hooks, one BCO registration, `menu-preload` prefetched 11/11 targets (0 deferred, 0 errors), `menu-cache` recorded 12 appearance hits, 8 fast sorts, 2,644 helper fast-path hits and 58 base calls, cached appearance maps equal to the original function, sorted order equal, fresh Map/arrays on hits. Median first opens: Appearance 717 -> 37 ms, InformationSheet 500 -> 75 ms, Wardrobe 175 -> 42 ms, OnlineProfile 165 -> 22 ms, first Layering init 237 -> 16 ms; warm Appearance reopen 32 -> 1.2 ms; Cloth `DialogInventoryBuild` 50 -> 39 ms first and 38 -> 31 ms repeat. A focused warm-open probe (8 samples each) measured direct InformationSheet/Title/OnlineProfile opens as equal within noise; sequential probe differences were small and mixed across runs (no v1.3 code runs on those paths). These are live R135 measurements with a synthetic player, not logged-in gameplay; cold fetch times vary with network timing.
+- Release verification: `npm run check` passed 29 test files / 465 tests and 19/19 distribution checks; final artifact `dist/bco.user.js` is 142,724 bytes (28,228 bytes gzip, 4,345 lines), sha256 `efdac9ce6259516909b7758bd12ba33cb4491c9c8d375cf3fe370bdb359c8f37`. `benchmarks/v1.3-synthetic-results.md` and `benchmarks/v1.3-report.md` record the synthetic and JSDOM results; `benchmarks/v1.3-live-results.md` records the live R135 comparison (raw JSON in `benchmarks/v1.3-live-raw.json`, harness `scripts/benchmark-live-v13.mjs`).
 
 ## v1.2 verification notes
 

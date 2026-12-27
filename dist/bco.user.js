@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         BCO - Bondage Club Optimised
 // @namespace    https://github.com/AliciaxxBC/BCO-Bondage-Club-Optimised-
-// @version      1.2.0
+// @version      1.3.0
 // @description  Makes Bondage Club faster and more stable in long sessions. Same game, same look, same features.
 // @author       AliciaxxBC
 // @homepageURL  https://github.com/AliciaxxBC/BCO-Bondage-Club-Optimised-
@@ -26,7 +26,7 @@
 // License: MIT. Source: https://github.com/AliciaxxBC/BCO-Bondage-Club-Optimised-
 (() => {
   // src/shared/constants.js
-  var BCO_VERSION = "1.2.0";
+  var BCO_VERSION = "1.3.0";
   var BCO_NAME = "BCO";
   var BCO_FULL_NAME = "Bondage Club Optimised";
   var BCO_REPOSITORY = "https://github.com/AliciaxxBC/BCO-Bondage-Club-Optimised-";
@@ -59,6 +59,14 @@
     NET_PENDING_CHAT_MAX: 32,
     /** Lazy expiry (ms) for emitted pending chat entries that still have no echo. */
     NET_PENDING_CHAT_TTL_MS: 3e4,
+    /** Maximum cached AssetGetAllAppearanceForCharacter result maps. */
+    MENU_APPEARANCE_CACHE_ENTRIES: 4,
+    /** Initial delay (ms) before menu text prefetch when no game-load promise exists. */
+    MENU_PRELOAD_START_DELAY_MS: 1e3,
+    /** requestIdleCallback timeout (ms) for one menu text prefetch step. */
+    MENU_PRELOAD_IDLE_TIMEOUT_MS: 2e3,
+    /** Delay (ms) before retrying a busy menu text prefetch step. */
+    MENU_PRELOAD_BUSY_RETRY_MS: 750,
     /** Maximum diagnostic events kept in the in-memory ring buffer. */
     DIAGNOSTIC_EVENTS: 50,
     /** Maximum distinct counter/state keys tracked by diagnostics. */
@@ -288,6 +296,21 @@
       module: "networking",
       purpose: "Count reconnect attempts without sending or altering traffic",
       dependencies: Object.freeze([])
+    }),
+    AssetGetAllAppearanceForCharacter: Object.freeze({
+      module: "menu-cache",
+      purpose: "Cache the grouped appearance asset map keyed by inventory, screen and chat-space state",
+      dependencies: Object.freeze(["Character.Inventory", "CurrentModule", "CurrentScreen", "ChatSearchGetSpace", "ServerPlayerIsInChatRoom", "Asset"])
+    }),
+    DialogInventorySort: Object.freeze({
+      module: "menu-cache",
+      purpose: "Sort the inventory dialog with a reused ICU collator for string sort orders",
+      dependencies: Object.freeze(["DialogInventory"])
+    }),
+    InventoryReplaceAppearance: Object.freeze({
+      module: "menu-cache",
+      purpose: "Skip redundant rebuilds of the shared InventoryAllow check character for identical valid input",
+      dependencies: Object.freeze(["InventoryAllow helper character", "Asset"])
     })
   });
   function resolvePath(win, target) {
@@ -3550,13 +3573,772 @@
   var networkingModule = createNetworkingModule();
   var networkingModules = [networkingModule];
 
+  // src/optimisations/menus/appearance-map-cache.js
+  var APPEARANCE_MAP_TARGET = "AssetGetAllAppearanceForCharacter";
+  function isObject(value) {
+    return !!value && typeof value === "object" && !Array.isArray(value);
+  }
+  function copyMap(map) {
+    const copy = /* @__PURE__ */ new Map();
+    for (const [key, value] of map) {
+      copy.set(key, Array.isArray(value) ? value.slice() : value);
+    }
+    return copy;
+  }
+  function computeKey(win, char) {
+    if (!win || !isObject(char)) return null;
+    const assetTable = win.Asset;
+    const currentModule = win.CurrentModule;
+    const currentScreen = win.CurrentScreen;
+    const getSpace = win.ChatSearchGetSpace;
+    const isInChatRoom = win.ServerPlayerIsInChatRoom;
+    if (!Array.isArray(assetTable)) return null;
+    if (typeof char.AssetFamily !== "string" || !Array.isArray(char.Inventory)) return null;
+    if (typeof currentModule !== "string" || typeof currentScreen !== "string") return null;
+    if (typeof getSpace !== "function" || typeof isInChatRoom !== "function") return null;
+    const space = getSpace.call(win);
+    const inChatRoom = isInChatRoom.call(win);
+    let inventorySignature = "";
+    const inventory = char.Inventory;
+    for (let i = 0; i < inventory.length; i++) {
+      const item = inventory[i];
+      if (!isObject(item) || typeof item.Group !== "string" || typeof item.Name !== "string") {
+        return null;
+      }
+      inventorySignature += item.Group + "" + item.Name + "";
+    }
+    return {
+      key: [
+        char.AssetFamily,
+        currentModule,
+        currentScreen,
+        String(space),
+        inChatRoom ? "1" : "0",
+        String(assetTable.length),
+        inventorySignature
+      ].join(""),
+      assetTable
+    };
+  }
+  function createAppearanceMapCache({ win = null, limit = BCO_LIMITS.MENU_APPEARANCE_CACHE_ENTRIES } = {}) {
+    const maxEntries = Number.isFinite(limit) && limit >= 1 ? Math.floor(limit) : BCO_LIMITS.MENU_APPEARANCE_CACHE_ENTRIES;
+    let entries = [];
+    let hits = 0;
+    let misses = 0;
+    let evictions = 0;
+    let bypasses = 0;
+    let disposed = false;
+    function lookup(key, assetTable) {
+      for (let i = 0; i < entries.length; i++) {
+        if (entries[i].key !== key || entries[i].assetTable !== assetTable) continue;
+        const [entry] = entries.splice(i, 1);
+        entries.push(entry);
+        return entry;
+      }
+      return null;
+    }
+    return {
+      target: APPEARANCE_MAP_TARGET,
+      /**
+       * Mod SDK hook callback.
+       *
+       * @this {unknown}
+       * @param {unknown[]} args
+       * @param {(args: unknown[]) => unknown} next
+       */
+      hook(args, next) {
+        if (disposed) return next(args);
+        let computed = null;
+        try {
+          computed = computeKey(win, args ? args[0] : void 0);
+        } catch {
+          computed = null;
+        }
+        if (computed === null) {
+          bypasses += 1;
+          return next(args);
+        }
+        const { key, assetTable } = computed;
+        try {
+          const entry = lookup(key, assetTable);
+          if (entry !== null) {
+            const copy = copyMap(entry.map);
+            hits += 1;
+            return copy;
+          }
+        } catch {
+        }
+        const result = next(args);
+        misses += 1;
+        try {
+          if (result instanceof Map) {
+            for (let i = entries.length - 1; i >= 0; i--) {
+              if (entries[i].key === key) entries.splice(i, 1);
+            }
+            entries.push({ key, assetTable, map: copyMap(result) });
+            if (entries.length > maxEntries) {
+              entries.shift();
+              evictions += 1;
+            }
+          }
+        } catch {
+        }
+        return result;
+      },
+      /** Drop cached entries without touching counters or hook state. */
+      clear() {
+        entries = [];
+      },
+      /** Clear entries and reset all stats. Idempotent. */
+      dispose() {
+        disposed = true;
+        entries = [];
+        hits = 0;
+        misses = 0;
+        evictions = 0;
+        bypasses = 0;
+      },
+      getStats() {
+        return {
+          size: entries.length,
+          limit: maxEntries,
+          hits,
+          misses,
+          evictions,
+          bypasses
+        };
+      }
+    };
+  }
+
+  // src/optimisations/menus/inventory-sort.js
+  var INVENTORY_SORT_TARGET = "DialogInventorySort";
+  var COLLATOR_OPTIONS = Object.freeze({ numeric: true, sensitivity: "base" });
+  function createInventorySortController({ win = null } = {}) {
+    let collator = null;
+    let collatorReady = false;
+    let fastSorts = 0;
+    let delegated = 0;
+    let disposed = false;
+    function getCollator() {
+      if (collatorReady) return collator;
+      collatorReady = true;
+      try {
+        let intl = null;
+        if (win && win.Intl && typeof win.Intl.Collator === "function") {
+          intl = win.Intl;
+        } else if (typeof Intl !== "undefined" && Intl && typeof Intl.Collator === "function") {
+          intl = Intl;
+        }
+        if (intl) collator = new intl.Collator(void 0, COLLATOR_OPTIONS);
+      } catch {
+        collator = null;
+      }
+      return collator;
+    }
+    return {
+      target: INVENTORY_SORT_TARGET,
+      /**
+       * Mod SDK hook callback.
+       *
+       * @this {unknown}
+       * @param {unknown[]} args
+       * @param {(args: unknown[]) => unknown} next
+       */
+      hook(args, next) {
+        if (disposed) return next(args);
+        try {
+          const list = win ? win.DialogInventory : void 0;
+          if (Array.isArray(list)) {
+            let allStringSortOrders = true;
+            for (let i = 0; i < list.length; i++) {
+              const item = list[i];
+              if (!item || typeof item !== "object" || typeof item.SortOrder !== "string") {
+                allStringSortOrders = false;
+                break;
+              }
+            }
+            if (allStringSortOrders) {
+              const active = getCollator();
+              if (active !== null) {
+                list.sort((a, b) => active.compare(a.SortOrder, b.SortOrder));
+                fastSorts += 1;
+                return void 0;
+              }
+            }
+          }
+        } catch {
+          delegated += 1;
+          return next(args);
+        }
+        delegated += 1;
+        return next(args);
+      },
+      /** No cached entries; kept for symmetry with other controllers. */
+      clear() {
+      },
+      /** Disable the fast path and reset stats. Idempotent. */
+      dispose() {
+        disposed = true;
+        collator = null;
+        collatorReady = false;
+        fastSorts = 0;
+        delegated = 0;
+      },
+      getStats() {
+        return { fastSorts, delegated };
+      }
+    };
+  }
+
+  // src/optimisations/menus/replace-appearance.js
+  var REPLACE_APPEARANCE_TARGET = "InventoryReplaceAppearance";
+  var HELPER_CHARACTER_ID = "InventoryAllow";
+  function isObject2(value) {
+    return !!value && typeof value === "object" && !Array.isArray(value);
+  }
+  function itemsAreValid(items, assetTable) {
+    if (!Array.isArray(items) || !Array.isArray(assetTable)) return false;
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (!isObject2(item) || !assetTable.includes(item.Asset)) return false;
+    }
+    return true;
+  }
+  function itemsAreNormalizedWithAssets(items, assets) {
+    if (!Array.isArray(items) || !Array.isArray(assets) || items.length !== assets.length) return false;
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (!isObject2(item)) return false;
+      if (item.Asset !== assets[i]) return false;
+      if (!isObject2(item.Property)) return false;
+      if (!Array.isArray(item.Color)) return false;
+      if (typeof item.Difficulty !== "number" || !Number.isFinite(item.Difficulty)) return false;
+      if (!(item.Craft === void 0 || isObject2(item.Craft))) return false;
+    }
+    return true;
+  }
+  function sameRefs(left, right) {
+    if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) return false;
+    for (let i = 0; i < left.length; i++) {
+      if (left[i] !== right[i]) return false;
+    }
+    return true;
+  }
+  function createReplaceAppearanceController({ win = null } = {}) {
+    let helperSnapshots = /* @__PURE__ */ new WeakMap();
+    let fastPathHits = 0;
+    let baseCalls = 0;
+    let disposed = false;
+    return {
+      target: REPLACE_APPEARANCE_TARGET,
+      /**
+       * Mod SDK hook callback.
+       *
+       * @this {unknown}
+       * @param {unknown[]} args
+       * @param {(args: unknown[]) => unknown} next
+       */
+      hook(args, next) {
+        if (disposed) return next(args);
+        const C = args ? args[0] : void 0;
+        const items = args ? args[1] : void 0;
+        const options = args ? args[2] : void 0;
+        let assetTable = null;
+        try {
+          assetTable = win ? win.Asset : void 0;
+        } catch {
+          assetTable = null;
+        }
+        try {
+          if (isObject2(C) && C.CharacterID === HELPER_CHARACTER_ID && Array.isArray(C.Appearance) && (options === void 0 || options === null) && Array.isArray(items) && Array.isArray(assetTable)) {
+            const snapshot = helperSnapshots.get(C);
+            if (snapshot && snapshot.assetTable === assetTable && snapshot.assetLength === assetTable.length && snapshot.assetFirst === assetTable[0] && snapshot.assetLast === assetTable[assetTable.length - 1] && sameRefs(snapshot.input, items) && sameRefs(snapshot.output, C.Appearance) && itemsAreNormalizedWithAssets(items, snapshot.assets) && itemsAreNormalizedWithAssets(C.Appearance, snapshot.outputAssets)) {
+              fastPathHits += 1;
+              return void 0;
+            }
+          }
+        } catch {
+        }
+        let eligible = false;
+        try {
+          eligible = isObject2(C) && C.CharacterID === HELPER_CHARACTER_ID && Array.isArray(C.Appearance) && (options === void 0 || options === null) && Array.isArray(items) && Array.isArray(assetTable) && itemsAreValid(items, assetTable);
+        } catch {
+          eligible = false;
+        }
+        baseCalls += 1;
+        const result = next(args);
+        if (eligible) {
+          try {
+            if (Array.isArray(C.Appearance)) {
+              const assets = new Array(items.length);
+              for (let i = 0; i < items.length; i++) assets[i] = items[i].Asset;
+              const outputAssets = new Array(C.Appearance.length);
+              for (let i = 0; i < C.Appearance.length; i++) {
+                outputAssets[i] = isObject2(C.Appearance[i]) ? C.Appearance[i].Asset : void 0;
+              }
+              helperSnapshots.set(C, {
+                input: items.slice(),
+                output: C.Appearance.slice(),
+                assets,
+                outputAssets,
+                assetTable,
+                assetLength: assetTable.length,
+                assetFirst: assetTable[0],
+                assetLast: assetTable[assetTable.length - 1]
+              });
+            }
+          } catch {
+          }
+        }
+        return result;
+      },
+      /** Drop helper snapshots without touching counters or hook state. */
+      clear() {
+        helperSnapshots = /* @__PURE__ */ new WeakMap();
+      },
+      /** Drop snapshots and reset stats. Idempotent. */
+      dispose() {
+        disposed = true;
+        helperSnapshots = /* @__PURE__ */ new WeakMap();
+        fastPathHits = 0;
+        baseCalls = 0;
+      },
+      getStats() {
+        return { fastPathHits, baseCalls };
+      }
+    };
+  }
+
+  // src/optimisations/menus/index.js
+  var MENU_CACHE_PRIORITY = 0;
+  function createMenuCacheModule() {
+    let win = null;
+    let diagnostics = null;
+    let appearance = null;
+    let inventorySort = null;
+    let replaceAppearance = null;
+    let hooks = { appearanceMap: false, inventorySort: false, replaceAppearance: false };
+    function reportError2(message, error) {
+      try {
+        if (diagnostics && typeof diagnostics.error === "function") {
+          diagnostics.error(message, error);
+        }
+      } catch {
+      }
+    }
+    function disposeSet(set) {
+      if (!set) return;
+      try {
+        if (set.appearance) set.appearance.dispose();
+      } catch {
+      }
+      try {
+        if (set.inventorySort) set.inventorySort.dispose();
+      } catch {
+      }
+      try {
+        if (set.replaceAppearance) set.replaceAppearance.dispose();
+      } catch {
+      }
+    }
+    function disposeControllers() {
+      const set = { appearance, inventorySort, replaceAppearance };
+      appearance = null;
+      inventorySort = null;
+      replaceAppearance = null;
+      hooks = { appearanceMap: false, inventorySort: false, replaceAppearance: false };
+      disposeSet(set);
+    }
+    return {
+      id: "menu-cache",
+      init(ctx) {
+        let localSet = null;
+        try {
+          disposeControllers();
+          win = ctx && ctx.win ? ctx.win : null;
+          diagnostics = ctx && ctx.diagnostics ? ctx.diagnostics : null;
+          appearance = createAppearanceMapCache({ win });
+          inventorySort = createInventorySortController({ win });
+          replaceAppearance = createReplaceAppearanceController({ win });
+          localSet = { appearance, inventorySort, replaceAppearance };
+          hooks = { appearanceMap: false, inventorySort: false, replaceAppearance: false };
+          const hookFn = ctx && typeof ctx.hook === "function" ? ctx.hook : null;
+          const register = (target, controller, key) => {
+            if (hookFn === null) return;
+            try {
+              const ok = hookFn.call(ctx, target, MENU_CACHE_PRIORITY, controller.hook);
+              hooks[key] = ok === true;
+            } catch (error) {
+              hooks[key] = false;
+              reportError2(`Menu cache hook '${target}' failed to register.`, error);
+            }
+          };
+          register(APPEARANCE_MAP_TARGET, appearance, "appearanceMap");
+          register(INVENTORY_SORT_TARGET, inventorySort, "inventorySort");
+          register(REPLACE_APPEARANCE_TARGET, replaceAppearance, "replaceAppearance");
+          if (ctx && typeof ctx.onDispose === "function") {
+            const capturedSet = localSet;
+            try {
+              ctx.onDispose(() => {
+                if (appearance === capturedSet.appearance) {
+                  disposeControllers();
+                } else {
+                  disposeSet(capturedSet);
+                }
+              });
+            } catch (error) {
+              reportError2("Menu cache dispose cleanup could not be registered.", error);
+            }
+          }
+        } catch (error) {
+          disposeControllers();
+          if (localSet) disposeSet(localSet);
+          reportError2("Menu cache module failed to initialise.", error);
+        }
+      },
+      dispose() {
+        disposeControllers();
+      },
+      clearCache() {
+        try {
+          if (appearance) appearance.clear();
+        } catch {
+        }
+        try {
+          if (replaceAppearance) replaceAppearance.clear();
+        } catch {
+        }
+      },
+      getStats() {
+        const appearanceStats = appearance ? appearance.getStats() : {
+          size: 0,
+          limit: BCO_LIMITS.MENU_APPEARANCE_CACHE_ENTRIES,
+          hits: 0,
+          misses: 0,
+          evictions: 0,
+          bypasses: 0
+        };
+        const sortStats = inventorySort ? inventorySort.getStats() : { fastSorts: 0, delegated: 0 };
+        const replaceStats = replaceAppearance ? replaceAppearance.getStats() : { fastPathHits: 0, baseCalls: 0 };
+        return {
+          hooks: {
+            appearanceMap: hooks.appearanceMap === true,
+            inventorySort: hooks.inventorySort === true,
+            replaceAppearance: hooks.replaceAppearance === true
+          },
+          appearance: {
+            size: appearanceStats.size,
+            limit: appearanceStats.limit,
+            hits: appearanceStats.hits,
+            misses: appearanceStats.misses,
+            evictions: appearanceStats.evictions,
+            bypasses: appearanceStats.bypasses
+          },
+          inventorySort: {
+            fastSorts: sortStats.fastSorts,
+            delegated: sortStats.delegated
+          },
+          replaceAppearance: {
+            fastPathHits: replaceStats.fastPathHits,
+            baseCalls: replaceStats.baseCalls
+          }
+        };
+      }
+    };
+  }
+  var menuCacheModules = [createMenuCacheModule()];
+
+  // src/optimisations/preload/menu-preload.js
+  var MENU_PREFETCH_TARGETS = Object.freeze([
+    Object.freeze({ module: "Character", screen: "Appearance" }),
+    Object.freeze({ module: "Character", screen: "Wardrobe" }),
+    Object.freeze({ module: "Character", screen: "InformationSheet" }),
+    Object.freeze({ module: "Character", screen: "Preference" }),
+    Object.freeze({ file: "Assets/LayerNames.csv" }),
+    Object.freeze({ file: "Assets/ColorGroups.csv" }),
+    Object.freeze({ module: "Character", screen: "FriendList" }),
+    Object.freeze({ module: "Character", screen: "Title" }),
+    Object.freeze({ module: "Character", screen: "OnlineProfile" }),
+    Object.freeze({ module: "Character", screen: "BackgroundSelection" }),
+    Object.freeze({ module: "Character", screen: "Relog" })
+  ]);
+  function emptyStats() {
+    return {
+      started: false,
+      finished: false,
+      unavailable: false,
+      prefetched: 0,
+      deferred: 0,
+      errors: 0,
+      remaining: 0
+    };
+  }
+  function readGameLoadPromise(win) {
+    try {
+      if (typeof GameReadyState !== "undefined" && GameReadyState && GameReadyState.load && typeof GameReadyState.load.then === "function") {
+        return GameReadyState.load;
+      }
+    } catch {
+    }
+    try {
+      const state = win && win.GameReadyState;
+      if (state && state.load && typeof state.load.then === "function") return state.load;
+    } catch {
+    }
+    return null;
+  }
+  function isScreenLoading(win) {
+    try {
+      if (win && typeof win.ScreenIsLoading === "boolean") return win.ScreenIsLoading;
+    } catch {
+    }
+    try {
+      return typeof ScreenIsLoading !== "undefined" && ScreenIsLoading === true;
+    } catch {
+      return false;
+    }
+  }
+  function createMenuPreloadController({ win = null, targets = MENU_PREFETCH_TARGETS } = {}) {
+    const stats = {
+      started: false,
+      finished: false,
+      unavailable: false,
+      prefetched: 0,
+      deferred: 0,
+      errors: 0
+    };
+    let queue = Array.isArray(targets) ? targets.slice() : [];
+    let pending = null;
+    let disposed = false;
+    function cancelPending() {
+      const entry = pending;
+      pending = null;
+      if (!entry || !win) return;
+      try {
+        if (entry.kind === "idle") {
+          if (typeof win.cancelIdleCallback === "function") win.cancelIdleCallback(entry.handle);
+        } else if (typeof win.clearTimeout === "function") {
+          win.clearTimeout(entry.handle);
+        }
+      } catch {
+      }
+    }
+    function scheduleTimeout(fn, delay) {
+      if (disposed || !win || typeof win.setTimeout !== "function") return false;
+      cancelPending();
+      const entry = { kind: (
+        /** @type {'timeout'} */
+        "timeout"
+      ), handle: null };
+      pending = entry;
+      try {
+        const handle = win.setTimeout(() => {
+          if (pending === entry) pending = null;
+          if (!disposed) fn();
+        }, delay);
+        entry.handle = handle;
+        return true;
+      } catch {
+        if (pending === entry) pending = null;
+        return false;
+      }
+    }
+    function stopWithoutWork() {
+      queue = [];
+      stats.finished = true;
+    }
+    function scheduleIdle() {
+      if (disposed || stats.finished) return;
+      if (queue.length === 0) {
+        stats.finished = true;
+        return;
+      }
+      if (win && typeof win.requestIdleCallback === "function") {
+        cancelPending();
+        const entry = { kind: (
+          /** @type {'idle'} */
+          "idle"
+        ), handle: null };
+        pending = entry;
+        try {
+          const handle = win.requestIdleCallback(
+            () => {
+              if (pending === entry) pending = null;
+              if (!disposed) runStep();
+            },
+            { timeout: BCO_LIMITS.MENU_PRELOAD_IDLE_TIMEOUT_MS }
+          );
+          entry.handle = handle;
+          return;
+        } catch {
+          if (pending === entry) pending = null;
+        }
+      }
+      if (!scheduleTimeout(runStep, 0)) {
+        stopWithoutWork();
+      }
+    }
+    function runStep() {
+      if (disposed || stats.finished) return;
+      if (isScreenLoading(win)) {
+        stats.deferred += 1;
+        if (!scheduleTimeout(() => {
+          if (!disposed) scheduleIdle();
+        }, BCO_LIMITS.MENU_PRELOAD_BUSY_RETRY_MS)) {
+          stopWithoutWork();
+        }
+        return;
+      }
+      if (queue.length === 0) {
+        stats.finished = true;
+        return;
+      }
+      const target = queue[0];
+      const isFile = !!target && typeof target.file === "string";
+      const isScreen = !!target && !isFile && typeof target.module === "string" && typeof target.screen === "string";
+      if (!isFile && !isScreen) {
+        queue.shift();
+        stats.errors += 1;
+        if (queue.length === 0) {
+          stats.finished = true;
+        } else {
+          scheduleIdle();
+        }
+        return;
+      }
+      const fnName = isFile ? "TextPrefetchFile" : "TextPrefetch";
+      if (!win || typeof win[fnName] !== "function") {
+        stats.unavailable = true;
+        stopWithoutWork();
+        return;
+      }
+      queue.shift();
+      try {
+        if (isFile) {
+          win.TextPrefetchFile(target.file);
+        } else {
+          win.TextPrefetch(target.module, target.screen);
+        }
+        stats.prefetched += 1;
+      } catch {
+        stats.errors += 1;
+      }
+      if (queue.length === 0) {
+        stats.finished = true;
+        return;
+      }
+      scheduleIdle();
+    }
+    function beginScheduling() {
+      if (disposed) return;
+      stats.started = true;
+      if (queue.length === 0) {
+        stats.finished = true;
+        return;
+      }
+      scheduleIdle();
+    }
+    function scheduleFallbackStart() {
+      if (disposed) return;
+      if (!scheduleTimeout(beginScheduling, BCO_LIMITS.MENU_PRELOAD_START_DELAY_MS)) {
+        stopWithoutWork();
+      }
+    }
+    function start() {
+      if (disposed) return;
+      if (!win) {
+        stats.unavailable = true;
+        stopWithoutWork();
+        return;
+      }
+      const load = readGameLoadPromise(win);
+      if (load) {
+        try {
+          load.then(
+            () => {
+              if (!disposed) beginScheduling();
+            },
+            () => {
+              if (!disposed) stopWithoutWork();
+            }
+          );
+        } catch {
+          scheduleFallbackStart();
+        }
+        return;
+      }
+      scheduleFallbackStart();
+    }
+    function dispose() {
+      if (disposed) return;
+      disposed = true;
+      cancelPending();
+      queue = [];
+    }
+    function getStats() {
+      return {
+        started: stats.started,
+        finished: stats.finished,
+        unavailable: stats.unavailable,
+        prefetched: stats.prefetched,
+        deferred: stats.deferred,
+        errors: stats.errors,
+        remaining: disposed ? 0 : queue.length
+      };
+    }
+    return { start, dispose, getStats };
+  }
+  function createMenuPreloadModule() {
+    let controller = null;
+    return {
+      id: "menu-preload",
+      init(ctx) {
+        let next = null;
+        try {
+          if (controller) controller.dispose();
+          const win = ctx && ctx.win ? ctx.win : null;
+          next = createMenuPreloadController({ win });
+          controller = next;
+          next.start();
+          if (ctx && typeof ctx.onDispose === "function") {
+            try {
+              ctx.onDispose(() => {
+                next.dispose();
+              });
+            } catch {
+            }
+          }
+        } catch (error) {
+          if (next) next.dispose();
+          if (controller === next) controller = null;
+          try {
+            if (ctx && ctx.diagnostics && typeof ctx.diagnostics.error === "function") {
+              ctx.diagnostics.error("Menu preload module failed to initialise.", error);
+            }
+          } catch {
+          }
+        }
+      },
+      dispose() {
+        if (controller) controller.dispose();
+      },
+      getStats() {
+        return controller ? controller.getStats() : emptyStats();
+      }
+    };
+  }
+  var menuPreloadModules = [createMenuPreloadModule()];
+
   // src/entry/userscript.js
   var modules = [
     ...chatModules,
     ...memoryModules,
     ...renderingModules,
     ...runtimeModules,
-    ...networkingModules
+    ...networkingModules,
+    ...menuCacheModules,
+    ...menuPreloadModules
   ];
   void startBco({ modules });
 })();

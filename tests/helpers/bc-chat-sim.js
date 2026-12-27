@@ -148,14 +148,19 @@ const OPTIONAL_FUNCTIONS = [
  * @param {object} [options]
  * @param {boolean} [options.withSdk=true] Evaluate the official Mod SDK release in the page.
  * @param {boolean} [options.withOptionalFunctions=true] Define optional game functions.
+ * @param {boolean} [options.withMenuFunctions=true] Define R135 menu/text-prefetch functions and hook targets.
+ * @param {boolean} [options.withGameReady=true] Expose a controllable GameReadyState.load promise.
  * @returns {object} simulation handle
  */
 export function createSim(options = {}) {
-  const { withSdk = true, withOptionalFunctions = true } = options;
+  const { withSdk = true, withOptionalFunctions = true, withMenuFunctions = true, withGameReady = true } = options;
 
   const capture = { log: [], info: [], warn: [], error: [], alerts: [], jsdomErrors: [], windowErrors: [] };
   const rafQueue = new Map();
   let nextRafId = 1;
+  const idleQueue = new Map();
+  let nextIdleId = 1;
+  const idleStats = { requested: 0, cancelled: 0, options: [] };
 
   const formatArg = (arg) => {
     if (typeof arg === 'string') return arg;
@@ -201,6 +206,18 @@ export function createSim(options = {}) {
         rafQueue.delete(id);
       };
 
+      // Deterministic idle callbacks (requestIdleCallback is not provided by JSDOM).
+      window.requestIdleCallback = (callback, options) => {
+        const id = nextIdleId++;
+        idleQueue.set(id, { callback, options });
+        idleStats.requested += 1;
+        idleStats.options.push(options);
+        return id;
+      };
+      window.cancelIdleCallback = (id) => {
+        if (idleQueue.delete(id)) idleStats.cancelled += 1;
+      };
+
       window.addEventListener('error', (event) => {
         capture.windowErrors.push(String(event.message || event.error || 'window error'));
       });
@@ -242,6 +259,12 @@ export function createSim(options = {}) {
     scrollToReplyCalls: [],
     scrollIntoViewCalls: 0,
     cacheClears: { drawingTextSize: 0, rectFitIntoRect: 0, extendedItemRequirement: 0 },
+    idle: idleStats,
+    textFetchLog: [],
+    textFetchCounts: Object.create(null),
+    dialogBuildCalls: 0,
+    dialogStatus: null,
+    gameReadyResolved: false,
   };
   win.__sim = state;
 
@@ -292,6 +315,17 @@ export function createSim(options = {}) {
     Nickname: null,
     CharacterID: 'sim-char',
     LabelColor: '#00aaff',
+    AssetFamily: 'Female3DCG',
+    Type: 'player',
+    Inventory: [],
+    PermissionItems: {},
+    _Appearance: [],
+    get Appearance() {
+      return this._Appearance;
+    },
+    set Appearance(value) {
+      this._Appearance = Array.isArray(value) ? value : [];
+    },
     ChatSettings: {
       PreserveChat: true,
       ColorNames: true,
@@ -339,6 +373,25 @@ export function createSim(options = {}) {
     { ID: 2003, MemberNumber: 2003, Name: 'Cara', AccountName: 'Online-3' },
     { ID: 9000, MemberNumber: 0, Name: 'Maid', AccountName: 'NPC-Maid' },
   ];
+
+  // R135 `GameReadyState` is a top-level lexical const; the window property below
+  // is the fallback path read by BCO's menu-preload module and is controllable here.
+  let resolveGameReady = null;
+  let rejectGameReady = null;
+  if (withGameReady) {
+    const gameLoadPromise = new Promise((resolve, reject) => {
+      resolveGameReady = resolve;
+      rejectGameReady = reject;
+    });
+    win.GameReadyState = { load: gameLoadPromise };
+  }
+  win.CurrentModule = 'Character';
+  win.CurrentScreen = 'Login';
+  win.ScreenIsLoading = false;
+  win.ChatSearchSpace = undefined;
+  win.DialogInventory = [];
+  win.DialogInventoryOffset = 0;
+  win.DialogMenuMode = 'dialog';
 
   // ── Chat DOM helpers (modelled on R135 ChatRoom.js) ───────────────────────
   const fn = {};
@@ -866,6 +919,409 @@ export function createSim(options = {}) {
     state.reconnectAttempts += 1;
   };
 
+  // ── R135-like menu subset (for v1.3 menu hooks) ───────────────────────────
+  // Minimal but faithful implementations of the R135 functions read by
+  // menu-cache / menu-preload. This is a simulation, not the full UI.
+  const isPlainObject = (value) => !!value && typeof value === 'object' && !Array.isArray(value);
+  const dialogSortOrder = Object.freeze({
+    Enabled: 1,
+    Equipped: 2,
+    BothFavoriteUsable: 3,
+    TargetFavoriteUsable: 4,
+    PlayerFavoriteUsable: 5,
+    Usable: 6,
+    TargetFavoriteUnusable: 7,
+    PlayerFavoriteUnusable: 8,
+    Unusable: 9,
+    Blocked: 10,
+  });
+  win.DialogSortOrder = dialogSortOrder;
+
+  const assetMap = new Map();
+  const makeGroup = (name, allowNone) => {
+    const group = {
+      Name: name,
+      Family: 'Female3DCG',
+      AllowNone: allowNone,
+      Clothing: name.startsWith('Cloth'),
+      Asset: [],
+      IsAppearance() {
+        return true;
+      },
+    };
+    win.AssetGroup.push(group);
+    return group;
+  };
+  win.Asset = [];
+  win.AssetGroup = [];
+  win.AssetBuyGroupMap = new Map();
+  const groupHair = makeGroup('Hair', false);
+  makeGroup('Cloth', true);
+  makeGroup('ItemArms', true);
+  makeGroup('ItemHands', true);
+  void groupHair;
+
+  const makeAsset = (def) => {
+    const group = typeof def.group === 'string' ? win.AssetGroup.find((g) => g.Name === def.group) : def.group;
+    const asset = {
+      Name: def.name,
+      Description: def.description ?? def.name,
+      Group: group,
+      Gender: def.gender,
+      AvailableLocations: def.availableLocations ?? ['Appearance'],
+      Value: def.value ?? 0,
+      BuyGroup: def.buyGroup ?? null,
+      DefaultColor: def.defaultColor ?? ['#ffffff'],
+      Difficulty: def.difficulty ?? 0,
+      Effect: def.effect ?? [],
+      Attribute: def.attribute ?? [],
+      Prerequisite: def.prerequisite,
+      AllowActivePose: def.allowActivePose,
+      Enable: true,
+      IsLock: false,
+    };
+    group.Asset.push(asset);
+    win.Asset.push(asset);
+    assetMap.set(`${group.Name}/${asset.Name}`, asset);
+    return asset;
+  };
+
+  makeAsset({ group: 'Hair', name: 'HairDefault', availableLocations: ['Appearance'], value: 0 });
+  makeAsset({ group: 'Hair', name: 'HairPonytail', gender: 'F', availableLocations: ['Appearance'], value: 0 });
+  makeAsset({ group: 'Hair', name: 'HairShort', gender: 'M', availableLocations: ['Appearance'], value: 0 });
+  makeAsset({ group: 'Hair', name: 'HairChatOnly', availableLocations: ['ChatRoom'], value: 5 });
+  makeAsset({ group: 'Hair', name: 'HairOwnedOnly', availableLocations: [], value: 10 });
+  makeAsset({ group: 'Hair', name: 'HairAppearanceBought', availableLocations: ['Appearance'], value: 7 });
+  for (let i = 1; i <= 12; i++) {
+    makeAsset({
+      group: 'Cloth',
+      name: `Cloth${i}`,
+      availableLocations: ['Appearance'],
+      value: 0,
+      prerequisite: i % 2 === 0 ? ['NoItemArms'] : undefined,
+      gender: i % 3 === 0 ? 'F' : undefined,
+    });
+  }
+  makeAsset({
+    group: 'Cloth',
+    name: 'ClothOwnedOnly',
+    availableLocations: [],
+    value: 10,
+    prerequisite: ['NoItemArms'],
+  });
+  makeAsset({ group: 'ItemArms', name: 'ArmRope', availableLocations: ['Appearance'], value: 0 });
+  makeAsset({ group: 'ItemHands', name: 'HandWraps', availableLocations: ['Appearance'], value: 0 });
+
+  fn.AssetGet = function AssetGet(Family, Group, Name) {
+    const asset = assetMap.get(`${Group}/${Name}`) ?? null;
+    return asset && asset.Group.Family === Family ? asset : null;
+  };
+  fn.ChatSearchGetSpace = function ChatSearchGetSpace() {
+    return win.ChatRoomData?.Space ?? win.ChatSearchSpace ?? 'X';
+  };
+  fn.ChatSelectGendersAllowed = function ChatSelectGendersAllowed(space, genders) {
+    return !(space == 'M' && genders.includes('F')) && !(space == '' && genders.includes('M'));
+  };
+  fn.ServerPlayerIsInChatRoom = function ServerPlayerIsInChatRoom() {
+    return win.CurrentModule === 'Online' && win.CurrentScreen === 'ChatRoom';
+  };
+  fn.CharacterAppearanceGenderAllowed = function CharacterAppearanceGenderAllowed(asset) {
+    return !asset.Gender || !win.ServerPlayerIsInChatRoom() || win.ChatSelectGendersAllowed(win.ChatSearchGetSpace(), [asset.Gender]);
+  };
+  fn.InventoryAvailable = function InventoryAvailable(C, Name, Group) {
+    if ((C.Inventory || []).find((i) => i.Group === Group && i.Name === Name)) return true;
+    const asset = win.AssetGet(C.AssetFamily, Group, Name);
+    if (!asset) return false;
+    if ((asset.AvailableLocations || []).some((loc) => String(win.CurrentScreen).startsWith(loc) || win.ChatSearchGetSpace() === loc)) return true;
+    if (asset.Value === 0) return true;
+    if (asset.BuyGroup != null) return false;
+    return false;
+  };
+  fn.InventoryIsPermissionBlocked = function InventoryIsPermissionBlocked(C, AssetName, AssetGroup, AssetType) {
+    if (!AssetType) return C.PermissionItems?.[`${AssetGroup}/${AssetName}`]?.Permission === 'Block';
+    return C.PermissionItems?.[`${AssetGroup}/${AssetName}`]?.TypePermissions?.[AssetType] === 'Block';
+  };
+  fn.InventoryGet = function InventoryGet(C, AssetGroup) {
+    return (C.Appearance || []).find((A) => A.Asset.Group.Family === C.AssetFamily && A.Asset.Group.Name === AssetGroup) ?? null;
+  };
+  fn.AppearanceItem = {
+    fromAsset(asset, options = {}) {
+      return {
+        Asset: asset,
+        Property: isPlainObject(options.Property) ? options.Property : {},
+        Color: Array.isArray(options.Color) ? [...options.Color] : [...(asset.DefaultColor || [])],
+        Difficulty:
+          typeof options.Difficulty === 'number' && Number.isFinite(options.Difficulty)
+            ? options.Difficulty
+            : asset.Difficulty ?? 0,
+      };
+    },
+  };
+  fn.CharacterLoadSimple = function CharacterLoadSimple(CharacterID) {
+    const existing = (win.Character || []).find((c) => c && c.CharacterID === CharacterID);
+    if (existing) return existing;
+    const helper = {
+      ID: 90000 + win.Character.length,
+      CharacterID,
+      AssetFamily: 'Female3DCG',
+      Type: 'simple',
+      Name: '',
+      Inventory: [],
+      PermissionItems: {},
+      _Appearance: [],
+      get Appearance() {
+        return this._Appearance;
+      },
+      set Appearance(value) {
+        this._Appearance = Array.isArray(value) ? value : [];
+      },
+      Effect: [],
+      Attribute: [],
+      AllowedActivePoseMapping: {},
+      PoseMapping: {},
+      IsPlayer() {
+        return false;
+      },
+    };
+    win.Character.push(helper);
+    return helper;
+  };
+  fn.InventoryRemove = function InventoryRemove(C, AssetGroup) {
+    const groups = Array.isArray(AssetGroup) ? AssetGroup : [AssetGroup];
+    C._Appearance = (C.Appearance || []).filter((item) => !groups.includes(item.Asset.Group.Name));
+    return [];
+  };
+  fn.InventoryWearItems = function InventoryWearItems(C, items, options = undefined) {
+    items = Array.isArray(items) ? items : [items];
+    if (!items.length) return [];
+    const deduplicated = new Map(
+      items.filter((item) => isPlainObject(item)).map((item) => [item.Asset?.Group, item]),
+    );
+    const invalidated = items.filter((i) => i != null && deduplicated.get(i.Asset?.Group) !== i);
+    const validated = [];
+    for (const item of deduplicated.values()) {
+      if (!win.Asset.includes(item.Asset)) {
+        invalidated.push(item);
+        continue;
+      }
+      if (!isPlainObject(item.Property)) item.Property = {};
+      if (!Array.isArray(item.Color)) item.Color = [...(item.Asset.DefaultColor || [])];
+      if (typeof item.Difficulty !== 'number' || !Number.isFinite(item.Difficulty)) {
+        item.Difficulty = item.Asset.Difficulty ?? 0;
+      }
+      if (!(item.Craft === undefined || isPlainObject(item.Craft))) delete item.Craft;
+      validated.push(item);
+    }
+    if (invalidated.length) {
+      win.console.error(
+        `Skipping ${invalidated.length} invalid items:`,
+        invalidated.map((item) => `${item.Asset?.Group?.Name}/${item.Asset?.Name}`).sort().join(', '),
+      );
+    }
+    if (!validated.length) return [];
+    fn.InventoryRemove(
+      C,
+      validated.map((item) => item.Asset.Group.Name),
+      options,
+    );
+    C._Appearance.push(...validated);
+    return validated;
+  };
+  fn.InventoryReplaceAppearance = function InventoryReplaceAppearance(C, items, options = undefined) {
+    const { neverFallback = false } = options ?? {};
+    const mandatoryItems = [];
+    const newGroups = items.map((item) => item.Asset.Group.Name);
+    for (const group of win.AssetGroup) {
+      if (group.AllowNone || newGroups.includes(group.Name)) continue;
+      let fallbackCandidate = !neverFallback ? C.Appearance.find((i) => i.Asset.Group.Name === group.Name) : undefined;
+      if (!fallbackCandidate) {
+        const asset = group.Asset.find(
+          (a) =>
+            win.CharacterAppearanceGenderAllowed(a) &&
+            win.InventoryAvailable(C, a.Name, a.Group.Name) &&
+            !win.InventoryIsPermissionBlocked(C, a.Name, a.Group.Name),
+        );
+        fallbackCandidate = fn.AppearanceItem.fromAsset(asset ?? group.Asset[0]);
+      }
+      mandatoryItems.push(fallbackCandidate);
+    }
+    C._Appearance = [];
+    fn.InventoryWearItems(C, [...mandatoryItems, ...items], options);
+  };
+  fn.CharacterLoadEffect = function CharacterLoadEffect(C) {
+    const effects = new Set();
+    const attributes = new Set();
+    for (const item of C.Appearance || []) {
+      for (const effect of item.Asset?.Effect || []) effects.add(effect);
+      for (const effect of item.Property?.Effect || []) effects.add(effect);
+      for (const attr of item.Asset?.Attribute || []) attributes.add(attr);
+      for (const attr of item.Property?.Attribute || []) attributes.add(attr);
+    }
+    C.Effect = Array.from(effects);
+    C.Attribute = Array.from(attributes);
+  };
+  fn.PoseRefresh = function PoseRefresh(C) {
+    C.AllowedActivePoseMapping = {};
+    C.PoseMapping = {};
+  };
+  fn.InventoryPrerequisiteMessage = function InventoryPrerequisiteMessage(C, Prerequisite, asset = null) {
+    void asset;
+    switch (Prerequisite) {
+      case 'NoItemArms':
+        return win.InventoryGet(C, 'ItemArms') != null ? 'MustFreeArmsFirst' : '';
+      case 'NoItemLegs':
+        return win.InventoryGet(C, 'ItemLegs') != null ? 'MustFreeLegsFirst' : '';
+      case 'NoItemFeet':
+        return win.InventoryGet(C, 'ItemFeet') != null ? 'MustFreeFeetFirst' : '';
+      case 'NoItemHands':
+        return win.InventoryGet(C, 'ItemHands') != null ? 'MustFreeHandsFirst' : '';
+      default:
+        return '';
+    }
+  };
+  fn.DialogSetStatus = function DialogSetStatus(message) {
+    state.dialogStatus = message;
+  };
+  fn.InventoryDisallow = function InventoryDisallow(C, asset, prerequisites = asset.Prerequisite, allowActivePose = asset.AllowActivePose) {
+    if (typeof prerequisites === 'string') prerequisites = [prerequisites];
+    if (!Array.isArray(prerequisites)) return null;
+    const checkCharacter = win.CharacterLoadSimple('InventoryAllow');
+    const replace = typeof win.InventoryReplaceAppearance === 'function' ? win.InventoryReplaceAppearance : fn.InventoryReplaceAppearance;
+    replace(checkCharacter, C.Appearance.filter((item) => item.Asset.Group.Name !== asset.Group.Name));
+    const loadEffect = typeof win.CharacterLoadEffect === 'function' ? win.CharacterLoadEffect : fn.CharacterLoadEffect;
+    loadEffect(checkCharacter);
+    const poseRefresh = typeof win.PoseRefresh === 'function' ? win.PoseRefresh : fn.PoseRefresh;
+    poseRefresh(checkCharacter);
+    let Msg = '';
+    const list = Array.isArray(prerequisites) ? prerequisites : [];
+    void allowActivePose;
+    list.some((prereq) => (Msg = win.InventoryPrerequisiteMessage(checkCharacter, prereq, asset)));
+    return Msg ? `Prerequisite${Msg}` : null;
+  };
+  fn.InventoryAllow = function InventoryAllow(C, asset, prerequisites = asset.Prerequisite, setDialog = true, allowActivePose = asset.AllowActivePose) {
+    const errMessage = win.InventoryDisallow(C, asset, prerequisites, allowActivePose);
+    if (errMessage && setDialog) win.DialogSetStatus(errMessage);
+    return errMessage === null;
+  };
+  fn.DialogInventorySort = function DialogInventorySort() {
+    win.DialogInventory.sort((a, b) =>
+      a.SortOrder.localeCompare(b.SortOrder, undefined, { numeric: true, sensitivity: 'base' }),
+    );
+  };
+  fn.DialogInventoryBuild = function DialogInventoryBuild(C, focusGroup) {
+    state.dialogBuildCalls += 1;
+    const focus = typeof focusGroup === 'string' ? win.AssetGroup.find((g) => g.Name === focusGroup) : focusGroup;
+    win.DialogInventory = [];
+    if (!focus) return;
+    const worn = C.Appearance.find((A) => A.Asset.Group.Name === focus.Name);
+    if (worn) {
+      win.DialogInventory.push({
+        Asset: worn.Asset,
+        SortOrder: `${dialogSortOrder.Enabled}${worn.Asset.Description}`,
+        Worn: true,
+      });
+    }
+    for (const asset of focus.Asset) {
+      if (worn && asset.Name === worn.Asset.Name) continue;
+      if (!win.CharacterAppearanceGenderAllowed(asset)) continue;
+      if (!win.InventoryAvailable(C, asset.Name, asset.Group.Name)) continue;
+      if (!win.InventoryAllow(C, asset, undefined, false)) continue;
+      win.DialogInventory.push({
+        Asset: asset,
+        SortOrder: `${dialogSortOrder.Usable}${asset.Description}`,
+        Worn: false,
+      });
+    }
+    win.DialogInventorySort();
+  };
+  fn.AssetGetAllAppearanceForCharacter = function AssetGetAllAppearanceForCharacter(char) {
+    // Use the page realm's Map so the built BCO bundle (evaluated in JSDOM) sees a
+    // same-realm Map via `instanceof Map`, exactly as in the live game.
+    const map = new win.Map();
+    for (const a of win.Asset) {
+      if (
+        a.Group.Family === char.AssetFamily &&
+        a.Group.IsAppearance() &&
+        win.CharacterAppearanceGenderAllowed(a) &&
+        win.InventoryAvailable(char, a.Name, a.Group.Name)
+      ) {
+        let list = map.get(a.Group.Name);
+        if (!list) {
+          list = [];
+          map.set(a.Group.Name, list);
+        }
+        list.push(a);
+      }
+    }
+    return map;
+  };
+
+  const textCaches = new Map();
+  const textCacheFor = (path) => {
+    let cache = textCaches.get(path);
+    if (cache) return cache;
+    state.textFetchLog.push(path);
+    state.textFetchCounts[path] = (state.textFetchCounts[path] || 0) + 1;
+    cache = {
+      path,
+      loaded: true,
+      loadedPromise: Promise.resolve(),
+      cache: Object.create(null),
+      get(key) {
+        return typeof this.cache[key] === 'string' ? this.cache[key] : `MISSING TEXT IN "${path}": ${key}`;
+      },
+      getOptional(key) {
+        return this.cache[key];
+      },
+      fileName() {
+        return path.slice(path.lastIndexOf('/') + 1);
+      },
+    };
+    textCaches.set(path, cache);
+    return cache;
+  };
+  fn.TextPrefetchFile = function TextPrefetchFile(file) {
+    return textCacheFor(String(file));
+  };
+  fn.TextPrefetch = function TextPrefetch(Module, TextGroup) {
+    return textCacheFor(`Screens/${Module}/${TextGroup}/Text_${TextGroup}.csv`);
+  };
+  fn.TextLoad = function TextLoad(TextGroup) {
+    const group = !TextGroup ? win.CurrentScreen : TextGroup;
+    return textCacheFor(`Screens/${win.CurrentModule}/${group}/Text_${group}.csv`);
+  };
+
+  const MENU_HELPERS = [
+    'AssetGet',
+    'ChatSearchGetSpace',
+    'ChatSelectGendersAllowed',
+    'ServerPlayerIsInChatRoom',
+    'CharacterAppearanceGenderAllowed',
+    'InventoryAvailable',
+    'InventoryIsPermissionBlocked',
+    'InventoryGet',
+    'CharacterLoadSimple',
+    'InventoryRemove',
+    'InventoryWearItems',
+    'CharacterLoadEffect',
+    'PoseRefresh',
+    'InventoryPrerequisiteMessage',
+    'DialogSetStatus',
+    'InventoryDisallow',
+    'InventoryAllow',
+    'DialogInventoryBuild',
+  ];
+  for (const name of MENU_HELPERS) win[name] = fn[name];
+  win.AppearanceItem = fn.AppearanceItem;
+  if (withMenuFunctions) {
+    win.InventoryReplaceAppearance = fn.InventoryReplaceAppearance;
+    win.DialogInventorySort = fn.DialogInventorySort;
+    win.AssetGetAllAppearanceForCharacter = fn.AssetGetAllAppearanceForCharacter;
+    win.TextPrefetch = fn.TextPrefetch;
+    win.TextPrefetchFile = fn.TextPrefetchFile;
+    win.TextLoad = fn.TextLoad;
+  }
+
   // Required entry points for BCO's readiness check.
   win.ChatRoomAppendChat = fn.ChatRoomAppendChat;
   win.ChatRoomMessageDisplay = fn.ChatRoomMessageDisplay;
@@ -1160,6 +1616,70 @@ export function createSim(options = {}) {
       const chatLog = chatLogElement();
       if (!chatLog) return 0;
       return chatLog.querySelectorAll('*').length + 1;
+    },
+
+    /** Resolve the simulated GameReadyState.load promise (startup complete). */
+    resolveGameReady() {
+      state.gameReadyResolved = true;
+      if (typeof resolveGameReady === 'function') resolveGameReady();
+    },
+
+    /** Reject the simulated GameReadyState.load promise (failed startup). */
+    rejectGameReady(reason = new Error('simulated game load failure')) {
+      if (typeof rejectGameReady === 'function') rejectGameReady(reason);
+    },
+
+    /** Run queued requestIdleCallback callbacks once (snapshot semantics). */
+    flushIdle() {
+      const entries = Array.from(idleQueue.entries());
+      idleQueue.clear();
+      for (const [, entry] of entries) {
+        entry.callback({ didTimeout: false, timeRemaining: () => 50 });
+      }
+      return entries.length;
+    },
+
+    idlePending() {
+      return idleQueue.size;
+    },
+
+    /** List of CSV paths fetched through simulated TextPrefetch/TextPrefetchFile. */
+    textFetches() {
+      return state.textFetchLog.slice();
+    },
+
+    setScreen(module, screen) {
+      win.CurrentModule = module;
+      win.CurrentScreen = screen;
+    },
+
+    setChatSpace(space) {
+      win.ChatRoomData = win.ChatRoomData || {};
+      win.ChatRoomData.Space = space;
+    },
+
+    getAsset(groupOrName, maybeName) {
+      if (groupOrName && typeof groupOrName === 'object') return groupOrName;
+      if (typeof maybeName === 'string') return assetMap.get(`${groupOrName}/${maybeName}`) ?? null;
+      const name = String(groupOrName);
+      return win.Asset.find((asset) => asset.Name === name) ?? null;
+    },
+
+    addAsset(def) {
+      return makeAsset(def);
+    },
+
+    createItem(assetOrName, overrides = {}) {
+      const asset = typeof assetOrName === 'string' ? this.getAsset(assetOrName) : assetOrName;
+      if (!asset) throw new Error(`Sim asset not found: ${String(assetOrName)}`);
+      const item = {
+        Asset: asset,
+        Property: {},
+        Color: [...(asset.DefaultColor || [])],
+        Difficulty: asset.Difficulty ?? 0,
+      };
+      for (const key of Object.keys(overrides)) item[key] = overrides[key];
+      return item;
     },
 
     /** Run queued requestAnimationFrame callbacks once (snapshot semantics). */

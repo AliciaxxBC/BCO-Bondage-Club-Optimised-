@@ -25,7 +25,16 @@ import {
 } from '../../src/shared/constants.js';
 
 const packageJson = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, 'package.json'), 'utf8'));
-const EXPECTED_MODULE_IDS = ['chat-retention', 'memory', 'rendering', 'rendering-text', 'runtime', 'networking'];
+const EXPECTED_MODULE_IDS = [
+  'chat-retention',
+  'memory',
+  'rendering',
+  'rendering-text',
+  'runtime',
+  'networking',
+  'menu-cache',
+  'menu-preload',
+];
 
 let activeSims = [];
 
@@ -71,7 +80,7 @@ function noteOf(sim, name) {
 }
 
 describe('BCO built userscript - registration and SDK integration', () => {
-  it('registers once with the official Mod SDK, activates all six modules and prints one startup line', async () => {
+  it('registers once with the official Mod SDK, activates all eight modules and prints one startup line', async () => {
     const sim = track(await bootSim());
     const { window: win } = sim;
 
@@ -118,6 +127,9 @@ describe('BCO built userscript - registration and SDK integration', () => {
       'ServerConnect',
       'ServerDisconnect',
       'ServerReconnecting',
+      'AssetGetAllAppearanceForCharacter',
+      'DialogInventorySort',
+      'InventoryReplaceAppearance',
     ];
     for (const target of hookedTargets) {
       const info = patching.get(target);
@@ -131,10 +143,10 @@ describe('BCO built userscript - registration and SDK integration', () => {
     const sendChatInfo = patching.get('ChatRoomSendChat');
     expect(sendChatInfo ? sendChatInfo.hookedByMods.includes('BCO') : false).toBe(false);
 
-    // Exactly one concise startup info line with the six-module count.
+    // Exactly one concise startup info line with the eight-module count.
     const infoLines = sim.capture.info.filter((line) => line.includes('[BCO]'));
     expect(infoLines, `BCO info lines: ${JSON.stringify(infoLines)}`).toHaveLength(1);
-    expect(infoLines[0]).toContain(`v${BCO_VERSION} active: 6/6 modules.`);
+    expect(infoLines[0]).toContain(`v${BCO_VERSION} active: 8/8 modules.`);
     expect(bcoErrors(sim)).toEqual([]);
   });
 

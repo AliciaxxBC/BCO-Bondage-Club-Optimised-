@@ -191,6 +191,91 @@ Limits of the v1.2 benchmark:
 - Negative results are kept in the report (for example, JSDOM append script time may remain above
   the unbounded baseline because its layout savings are excluded from that simulation).
 
+## v1.3 benchmarks
+
+### Synthetic menu microbenchmark (`scripts/benchmark-v13.mjs`)
+
+Node.js-only benchmark of the actual v1.3 `menu-cache` and `menu-preload`
+module factories against v1.2-equivalent base implementations on deterministic,
+R135-shaped synthetic data. It writes `benchmarks/v1.3-synthetic-results.md`
+(no browser, no live game, no network):
+
+- **Preload model:** runs `menu-preload` against a virtual clock (`GameReadyState.load`
+  resolves at t=0, idle steps every 16 ms, fake `TextPrefetch`/`TextPrefetchFile`)
+  and checks the 11 targets run in contract order. Per-target completion times use
+  an illustrative latency model taken from earlier live R135 observations, not a
+  live measurement.
+- **Appearance map cache:** 3000 appearance assets, 45 groups, 420 owned items,
+  comparing the base implementation, cache hits and cache misses; output equality
+  is checked before timing.
+- **Inventory sort:** 134 mixed numeric/case/accented sort orders, base
+  `localeCompare` per comparison vs the reused `Intl.Collator` hook; order equality
+  is checked.
+- **Helper fast path:** 268 `InventoryReplaceAppearance` helper calls per group
+  build with fresh input arrays holding the same item references; compares 268
+  base rebuilds vs the hook (steady hit build and first build) and checks the
+  helper appearance equality.
+- **Bypass/delegate overhead:** 200,000 iterations on invalid/delegated inputs.
+
+Limits: Node.js and synthetic data only; no live game, layout, canvas, image
+loading, network wait or long-session memory. Percentiles vary with JIT/GC.
+
+### Live R135 comparison (`benchmarks/v1.3-live-results.md`)
+
+Headless Chrome on the real R135 page (`GameVersion = R135`, Mod SDK v1.2.0),
+not logged in, comparing the built v1.2.0 artifact and the final v1.3.0 artifact
+in separate fresh browser profiles with the same seeded synthetic player (420
+owned items, 8 wardrobe outfits, fixed `Math.random` seed). Reproduce with:
+
+```bash
+node scripts/benchmark-live-v13.mjs
+```
+
+The harness reads the v1.2.0 baseline from `git show cf895db:dist/bco.user.js`
+(or `BCO_V12_ARTIFACT`), the v1.3.0 artifact from `dist/bco.user.js` (or
+`BCO_V13_ARTIFACT`), needs network access to live R135 and a local Chrome/Edge
+(`BCO_BROWSER` overrides auto-detection), and writes raw JSON to
+`benchmarks/v1.3-live-raw.json` (or `BCO_LIVE_OUT`). `BCO_LIVE_PROBE=0` skips
+the probe. It waits for `menu-preload` to finish before measuring. It records
+module/hook counts, direct patches, console errors, prefetch and cache stats,
+cache-output equality against the original game functions, and
+`performance.now()` timings for Appearance, InformationSheet, Cloth
+`DialogInventoryBuild`, Wardrobe, Preference/tabs, Title, OnlineProfile and
+`Layering.Init`, plus a focused 8-sample warm-open probe for InformationSheet,
+Title and OnlineProfile. The final reported run used one fresh-profile run per
+variant. Results are in `benchmarks/v1.3-live-results.md`.
+
+Limits: synthetic player, not signed in, no real user session; single-process
+timings depend on machine, network and browser frame timing; no real addons,
+logged-in gameplay, long session, FPS/heap/frame-time profile or Violentmonkey
+installation test. Prefetch benefit depends on when a menu is opened after
+startup.
+
+### v1.3 JSDOM report (`scripts/benchmark-v13-report.mjs`)
+
+`scripts/benchmark-v13-report.mjs` is the v1.3 version of the full JSDOM report
+generator (`benchmarks/v1.3-report.md`). It runs the same chat, collapsed
+separator, wrap, `GetWrapTextSize`, idle-queue, SDK pass-through, simulated
+room-transition and accelerated long-session workloads as v1.2, plus integrity
+checks for 8 active modules, all 17 hooks, the three `menu-cache` hooks, one SDK
+registration, no direct patches, no history trim, archive bounds, no extra
+traffic and dispose cleanup. It embeds the current `benchmarks/browser-results.md`
+and `benchmarks/v1.3-live-results.md` excerpts.
+
+Reproduce:
+
+```bash
+npm run build
+npm run benchmark:browser
+node --expose-gc scripts/benchmark.mjs
+node scripts/benchmark-v13.mjs
+node --expose-gc scripts/benchmark-v13-report.mjs
+```
+
+`scripts/benchmark-v12.mjs` and `benchmarks/v1.2-report.md` remain as the
+historical v1.2 report generator and report; run them only with the v1.2 dist
+if v1.2 numbers need to be regenerated.
+
 ## Limitations
 
 - **No layout engine in JSDOM.** JSDOM does not compute CSS layout, paint, scrolling, or
