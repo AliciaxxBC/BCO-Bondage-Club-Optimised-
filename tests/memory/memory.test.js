@@ -1,8 +1,6 @@
 import { afterEach, describe, it, expect, vi } from 'vitest';
 
-import { BCO_LIMITS } from '../../src/shared/constants.js';
 import { createMemoryModule, memoryModules } from '../../src/optimisations/memory/index.js';
-import { capSentMessageHistory, HISTORY_CAP_PRIORITY } from '../../src/optimisations/memory/history-cap.js';
 import { releaseOnlineCharacters, ROOM_CLEANUP_PRIORITY } from '../../src/optimisations/memory/room-cleanup.js';
 import { collectResourceStats } from '../../src/optimisations/memory/resource-report.js';
 import { clearGameMemoCaches, GAME_MEMO_CACHE_NAMES } from '../../src/optimisations/memory/memo-caches.js';
@@ -111,231 +109,6 @@ describe('memory module', () => {
     expect(typeof memoryModules[0].init).toBe('function');
     expect(typeof memoryModules[0].getStats).toBe('function');
     expect(typeof memoryModules[0].dispose).toBe('function');
-  });
-});
-
-describe('sent-message history cap', () => {
-  it('keeps the newest 200 sent inputs, preserves order and clamps the recall index', () => {
-    const win = {
-      ChatRoomLastMessage: [''],
-      ChatRoomLastMessageIndex: 0,
-    };
-    let nextMessage = '';
-    const base = () => {
-      win.ChatRoomLastMessage.push(nextMessage);
-      win.ChatRoomLastMessageIndex = win.ChatRoomLastMessage.length;
-      return 'sent';
-    };
-
-    const { ctx, hooks, counters, errors } = createFakeCtx(win);
-    createMemoryModule().init(ctx);
-
-    expect(hooks.ChatRoomSendChat.priority).toBe(HISTORY_CAP_PRIORITY);
-
-    for (let i = 1; i <= 260; i++) {
-      nextMessage = `message-${i}`;
-      expect(invokeHook(hooks.ChatRoomSendChat.callback, base, [])).toBe('sent');
-    }
-
-    expect(BCO_LIMITS.SENT_MESSAGE_HISTORY).toBe(200);
-    expect(win.ChatRoomLastMessage).toHaveLength(200);
-    expect(win.ChatRoomLastMessage[0]).toBe('message-61');
-    expect(win.ChatRoomLastMessage[199]).toBe('message-260');
-    expect(win.ChatRoomLastMessageIndex).toBe(200);
-    expect(counterTotal(counters, 'memory.historyTrimmed')).toBe(61);
-    expect(errors).toHaveLength(0);
-  });
-
-  it('does not trim or count when the history is within the limit', () => {
-    const win = { ChatRoomLastMessage: ['a', 'b'], ChatRoomLastMessageIndex: 2 };
-    const { ctx, hooks, counters, errors } = createFakeCtx(win);
-    createMemoryModule().init(ctx);
-
-    const result = invokeHook(hooks.ChatRoomSendChat.callback, () => 'ok', []);
-
-    expect(result).toBe('ok');
-    expect(win.ChatRoomLastMessage).toEqual(['a', 'b']);
-    expect(win.ChatRoomLastMessageIndex).toBe(2);
-    expect(counters).toHaveLength(0);
-    expect(errors).toHaveLength(0);
-  });
-
-  it('clamps an index above the new length and an index below zero', () => {
-    const high = { ChatRoomLastMessage: new Array(205).fill('x'), ChatRoomLastMessageIndex: 999 };
-    expect(capSentMessageHistory(high)).toBe(5);
-    expect(high.ChatRoomLastMessage).toHaveLength(200);
-    expect(high.ChatRoomLastMessageIndex).toBe(200);
-
-    const low = { ChatRoomLastMessage: new Array(205).fill('x'), ChatRoomLastMessageIndex: -4 };
-    expect(capSentMessageHistory(low)).toBe(5);
-    expect(low.ChatRoomLastMessageIndex).toBe(0);
-
-    const middle = { ChatRoomLastMessage: new Array(205).fill('x'), ChatRoomLastMessageIndex: 3 };
-    expect(capSentMessageHistory(middle)).toBe(5);
-    expect(middle.ChatRoomLastMessageIndex).toBe(3);
-  });
-
-  it('ignores a missing or non-array history', () => {
-    const { ctx, hooks, counters, errors } = createFakeCtx({ ChatRoomLastMessage: null });
-    createMemoryModule().init(ctx);
-
-    expect(invokeHook(hooks.ChatRoomSendChat.callback, () => 'ok', [])).toBe('ok');
-    expect(capSentMessageHistory({})).toBe(0);
-    expect(capSentMessageHistory(null)).toBe(0);
-    expect(counters).toHaveLength(0);
-    expect(errors).toHaveLength(0);
-  });
-
-  it('lets a base-game error propagate unchanged and skips trimming', () => {
-    const win = { ChatRoomLastMessage: new Array(300).fill('x'), ChatRoomLastMessageIndex: 300 };
-    const { ctx, hooks, errors } = createFakeCtx(win);
-    createMemoryModule().init(ctx);
-
-    const baseError = new Error('send failed');
-    expect(() => invokeHook(hooks.ChatRoomSendChat.callback, () => { throw baseError; }, [])).toThrow(baseError);
-
-    expect(win.ChatRoomLastMessage).toHaveLength(300);
-    expect(errors).toHaveLength(0);
-  });
-
-  it('reports an internal error once and still returns the base result', () => {
-    const history = new Array(205).fill('x');
-    history.splice = () => {
-      throw new Error('splice unavailable');
-    };
-    const win = { ChatRoomLastMessage: history, ChatRoomLastMessageIndex: 205 };
-    const { ctx, hooks, errors } = createFakeCtx(win);
-    createMemoryModule().init(ctx);
-
-    const base = () => 'still-sent';
-    expect(invokeHook(hooks.ChatRoomSendChat.callback, base, [])).toBe('still-sent');
-    expect(invokeHook(hooks.ChatRoomSendChat.callback, base, [])).toBe('still-sent');
-
-    expect(errors).toHaveLength(1);
-    expect(errors[0].error).toBeInstanceOf(Error);
-    expect(errors[0].message).toMatch(/history cap/i);
-  });
-
-  it('uses priority 20 so it wraps lower-priority addon history writes', () => {
-    expect(HISTORY_CAP_PRIORITY).toBe(20);
-    // BCX commands hook at 10 and can return without calling next; BCX speech
-    // (5), BCX chatroom (0) and CRABS (10) also write history.
-    expect(HISTORY_CAP_PRIORITY).toBeGreaterThan(10);
-
-    const win = {
-      ChatRoomLastMessage: Array.from({ length: 200 }, (_, i) => `old-${i}`),
-      ChatRoomLastMessageIndex: 200,
-    };
-    const { ctx, hooks, counters, errors } = createFakeCtx(win);
-    createMemoryModule().init(ctx);
-
-    // Lower-priority command hook: pushes a command input and returns without
-    // calling next. From BCO's hook this is the value returned by next(args).
-    const innerCommandHook = () => {
-      win.ChatRoomLastMessage.push('/command');
-      win.ChatRoomLastMessageIndex = win.ChatRoomLastMessage.length;
-      return 'command-handled';
-    };
-    expect(invokeHook(hooks.ChatRoomSendChat.callback, innerCommandHook, [])).toBe('command-handled');
-    expect(win.ChatRoomLastMessage).toHaveLength(200);
-    expect(win.ChatRoomLastMessage[0]).toBe('old-1');
-    expect(win.ChatRoomLastMessage[199]).toBe('/command');
-    expect(win.ChatRoomLastMessageIndex).toBe(200);
-
-    // Lower-priority after-next mutation: a reverse substitution runs after the
-    // push but before BCO's outer post-processing trims.
-    const innerAfterNextHook = () => {
-      win.ChatRoomLastMessage.push('substitute-back');
-      win.ChatRoomLastMessageIndex = win.ChatRoomLastMessage.length;
-      win.ChatRoomLastMessage[win.ChatRoomLastMessage.length - 1] =
-        '.' + win.ChatRoomLastMessage[win.ChatRoomLastMessage.length - 1];
-      return 'sent';
-    };
-    expect(invokeHook(hooks.ChatRoomSendChat.callback, innerAfterNextHook, [])).toBe('sent');
-    expect(win.ChatRoomLastMessage).toHaveLength(200);
-    expect(win.ChatRoomLastMessage[199]).toBe('.substitute-back');
-    expect(win.ChatRoomLastMessageIndex).toBe(200);
-    expect(counterTotal(counters, 'memory.historyTrimmed')).toBe(2);
-    expect(errors).toHaveLength(0);
-  });
-
-  it('preserves PageUp/PageDown recall for empty and repeated histories', () => {
-    const win = { ChatRoomLastMessage: [''], ChatRoomLastMessageIndex: 0 };
-    const recall = createRecallHarness(win);
-
-    // Empty starting history: PageUp stays at the blank entry, PageDown past
-    // the end keeps the current input value (R135 ElementValue(null)).
-    expect(recall.scrollHistory(true)).toBe('');
-    expect(win.ChatRoomLastMessageIndex).toBe(0);
-    expect(recall.scrollHistory(false)).toBe('');
-    expect(win.ChatRoomLastMessageIndex).toBe(1);
-
-    // Repeated messages are all kept in order; recall stops at both ends.
-    win.ChatRoomLastMessage = ['same', 'same', 'other'];
-    win.ChatRoomLastMessageIndex = 3;
-    expect(recall.scrollHistory(true)).toBe('other');
-    expect(recall.scrollHistory(true)).toBe('same');
-    expect(recall.scrollHistory(true)).toBe('same');
-    expect(recall.scrollHistory(true)).toBe('same');
-    expect(win.ChatRoomLastMessageIndex).toBe(0);
-    expect(recall.scrollHistory(false)).toBe('same');
-    expect(recall.scrollHistory(false)).toBe('other');
-    expect(win.ChatRoomLastMessageIndex).toBe(2);
-    expect(recall.scrollHistory(false)).toBe('other');
-    expect(win.ChatRoomLastMessageIndex).toBe(3);
-    expect(recall.scrollHistory(false)).toBe('other');
-  });
-
-  it('keeps recall working when the history is trimmed during navigation', () => {
-    const win = { ChatRoomLastMessage: [''], ChatRoomLastMessageIndex: 0 };
-    const recall = createRecallHarness(win);
-    let sent = 0;
-    const base = () => {
-      sent += 1;
-      win.ChatRoomLastMessage.push(`m-${sent}`);
-      win.ChatRoomLastMessageIndex = win.ChatRoomLastMessage.length;
-      return 'sent';
-    };
-    const { ctx, hooks, errors } = createFakeCtx(win);
-    createMemoryModule().init(ctx);
-
-    // 199 sends: history is ['', m-1..m-199], length 200, index at the end.
-    for (let i = 0; i < 199; i++) invokeHook(hooks.ChatRoomSendChat.callback, base, []);
-    expect(win.ChatRoomLastMessage).toHaveLength(200);
-    expect(win.ChatRoomLastMessageIndex).toBe(200);
-
-    // Navigate up, then send while the cursor points at an older entry.
-    expect(recall.scrollHistory(true)).toBe('m-199');
-    expect(recall.scrollHistory(true)).toBe('m-198');
-    expect(recall.scrollHistory(true)).toBe('m-197');
-    expect(win.ChatRoomLastMessageIndex).toBe(197);
-
-    invokeHook(hooks.ChatRoomSendChat.callback, base, []); // m-200 forces a trim
-    expect(win.ChatRoomLastMessage).toHaveLength(200);
-    expect(win.ChatRoomLastMessage[0]).toBe('m-1');
-    expect(win.ChatRoomLastMessage[199]).toBe('m-200');
-    expect(win.ChatRoomLastMessageIndex).toBe(200);
-
-    expect(recall.scrollHistory(true)).toBe('m-200');
-    expect(recall.scrollHistory(true)).toBe('m-199');
-    expect(recall.scrollHistory(false)).toBe('m-200');
-
-    // Fill well past the cap; recall covers exactly the newest 200 entries.
-    while (sent < 260) invokeHook(hooks.ChatRoomSendChat.callback, base, []);
-    expect(win.ChatRoomLastMessage).toHaveLength(200);
-    expect(win.ChatRoomLastMessage[0]).toBe('m-61');
-    expect(win.ChatRoomLastMessage[199]).toBe('m-260');
-    expect(win.ChatRoomLastMessageIndex).toBe(200);
-
-    expect(recall.scrollHistory(true)).toBe('m-260');
-    expect(recall.scrollHistory(true)).toBe('m-259');
-    for (let i = 0; i < 260; i++) recall.scrollHistory(true);
-    expect(win.ChatRoomLastMessageIndex).toBe(0);
-    expect(recall.value).toBe('m-61');
-    for (let i = 0; i < 260; i++) recall.scrollHistory(false);
-    expect(win.ChatRoomLastMessageIndex).toBe(200);
-    expect(recall.value).toBe('m-260');
-    expect(errors).toHaveLength(0);
   });
 });
 
@@ -474,7 +247,7 @@ describe('room character cleanup', () => {
     expect(win.CharacterDeleteAllOnline).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps recall history unchanged across a room change', () => {
+  it('keeps the full unbounded recall history unchanged across a room change', () => {
     const win = {
       ChatRoomLastMessage: [''],
       ChatRoomLastMessageIndex: 0,
@@ -483,29 +256,27 @@ describe('room character cleanup', () => {
       Character: [],
     };
     const recall = createRecallHarness(win);
-    let sent = 0;
-    const baseSend = () => {
-      sent += 1;
-      win.ChatRoomLastMessage.push(`room-a-${sent}`);
-      win.ChatRoomLastMessageIndex = win.ChatRoomLastMessage.length;
-      return 'sent';
-    };
     const leaveBase = () => {
       win.ChatRoomData = null;
       return 'left';
     };
     const { ctx, hooks, errors } = createFakeCtx(win);
     createMemoryModule().init(ctx);
+    expect(Object.keys(hooks)).toEqual(['ChatRoomLeave']);
 
-    for (let i = 0; i < 205; i++) invokeHook(hooks.ChatRoomSendChat.callback, baseSend, []);
-    expect(win.ChatRoomLastMessage).toHaveLength(200);
+    // Base R135 ChatRoomSendChat appends every sent input; BCO adds no hook.
+    for (let i = 1; i <= 230; i++) {
+      win.ChatRoomLastMessage.push(`room-a-${i}`);
+      win.ChatRoomLastMessageIndex = win.ChatRoomLastMessage.length;
+    }
+    expect(win.ChatRoomLastMessage).toHaveLength(231);
     expect(invokeHook(hooks.ChatRoomLeave.callback, leaveBase, [])).toBe('left');
 
     // ChatRoomLeave does not reset the game's recall array; BCO must not either.
-    expect(win.ChatRoomLastMessage).toHaveLength(200);
-    expect(win.ChatRoomLastMessageIndex).toBe(200);
-    expect(recall.scrollHistory(true)).toBe('room-a-205');
-    expect(recall.scrollHistory(false)).toBe('room-a-205');
+    expect(win.ChatRoomLastMessage).toHaveLength(231);
+    expect(win.ChatRoomLastMessageIndex).toBe(231);
+    expect(recall.scrollHistory(true)).toBe('room-a-230');
+    expect(recall.scrollHistory(false)).toBe('room-a-230');
     expect(errors).toHaveLength(0);
   });
 });
@@ -631,20 +402,23 @@ describe('memo cache cleanup', () => {
 });
 
 describe('module resilience', () => {
-  it('keeps the other hook working when one registration fails', () => {
+  it('reports a failed room-cleanup hook registration once without throwing', () => {
     const win = { ChatRoomLastMessage: ['a'], ChatRoomLastMessageIndex: 1, ChatRoomData: null };
-    const { ctx, hooks, errors } = createFakeCtx(win, { throwOn: ['ChatRoomSendChat'] });
+    const { ctx, hooks, errors } = createFakeCtx(win, { throwOn: ['ChatRoomLeave'] });
     const module = createMemoryModule();
 
     expect(() => module.init(ctx)).not.toThrow();
-    expect(hooks.ChatRoomSendChat).toBeUndefined();
-    expect(hooks.ChatRoomLeave).toBeDefined();
+    expect(Object.keys(hooks)).toHaveLength(0);
     expect(errors).toHaveLength(1);
+    expect(errors[0].message).toMatch(/room cleanup hook/i);
+    expect(module.getStats().sentHistory.length).toBe(1);
+    // The game history is not touched when the cleanup hook cannot register.
+    expect(win.ChatRoomLastMessage).toEqual(['a']);
   });
 
-  it('tolerates missing hook targets', () => {
+  it('tolerates a missing ChatRoomLeave target and still reports resources', () => {
     const win = { ChatRoomLastMessage: ['a'], ChatRoomLastMessageIndex: 1 };
-    const { ctx, hooks, errors } = createFakeCtx(win, { missing: ['ChatRoomSendChat', 'ChatRoomLeave'] });
+    const { ctx, hooks, errors } = createFakeCtx(win, { missing: ['ChatRoomLeave'] });
     const module = createMemoryModule();
 
     expect(() => module.init(ctx)).not.toThrow();
@@ -671,7 +445,7 @@ describe('resource report', () => {
     };
 
     expect(collectResourceStats(fakeWin)).toEqual({
-      sentHistory: { length: 12, limit: 200 },
+      sentHistory: { length: 12 },
       onlineCharacters: 3,
       imageCaches: { draw: 7, glDraw: 4 },
       heapMB: 12.3,
@@ -683,7 +457,7 @@ describe('resource report', () => {
 
   it('returns null fields when APIs are missing', () => {
     const empty = {
-      sentHistory: { length: null, limit: 200 },
+      sentHistory: { length: null },
       onlineCharacters: null,
       imageCaches: { draw: null, glDraw: null },
       heapMB: null,
@@ -717,21 +491,22 @@ describe('resource report', () => {
 
     expect(() => collectResourceStats(throwingWin)).not.toThrow();
     expect(collectResourceStats(throwingWin)).toEqual({
-      sentHistory: { length: null, limit: 200 },
+      sentHistory: { length: null },
       onlineCharacters: null,
       imageCaches: { draw: null, glDraw: null },
       heapMB: null,
     });
   });
 
-  it('module getStats reports limits and live values, and survives before init', () => {
+  it('module getStats reports live values and survives before init', () => {
     const module = createMemoryModule();
     expect(module.id).toBe('memory');
 
     const before = module.getStats();
-    expect(before.limits).toEqual({ sentMessageHistory: 200 });
-    expect(before.sentHistory).toEqual({ length: null, limit: 200 });
+    expect(before.sentHistory).toEqual({ length: null });
     expect(before.onlineCharacters).toBeNull();
+    expect(before.imageCaches).toEqual({ draw: null, glDraw: null });
+    expect(before.heapMB).toBeNull();
 
     const win = {
       ChatRoomLastMessage: ['a'],
@@ -743,8 +518,7 @@ describe('resource report', () => {
     module.init(ctx);
 
     const stats = module.getStats();
-    expect(stats.limits).toEqual({ sentMessageHistory: 200 });
-    expect(stats.sentHistory).toEqual({ length: 1, limit: 200 });
+    expect(stats.sentHistory).toEqual({ length: 1 });
     expect(stats.onlineCharacters).toBe(1);
     expect(stats.imageCaches).toEqual({ draw: 2, glDraw: null });
     expect(stats.heapMB).toBeNull();

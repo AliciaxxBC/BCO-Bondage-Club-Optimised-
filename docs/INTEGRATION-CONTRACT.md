@@ -1,18 +1,18 @@
-# BCO Integration Contract (v1.1.0)
+# BCO Integration Contract (v1.2.0)
 
-This file is the working contract for BCO modules and the lead integrator. It describes the module API, core services, verified Bondage Club/addon facts and hard rules. Update it when the contract or verified facts change. `docs/V11-CONTRACT.md` is the historical v1.1 design record.
+This file is the working contract for BCO modules and the lead integrator. It describes the module API, core services, verified Bondage Club/addon facts and hard rules. Update it when the contract or verified facts change. `docs/V12-CONTRACT.md` is the v1.2 design record and `docs/V11-CONTRACT.md` is the historical v1.1 design record.
 
 ## Project facts
 
 - Project root: `C:\Users\mantr\Projects\BCO` (ESM JavaScript, no TypeScript).
-- Version: `1.1.0` (`package.json`, `package-lock.json`, `src/shared/constants.js` `BCO_VERSION`).
+- Version: `1.2.0` (`package.json`, `package-lock.json`, `src/shared/constants.js` `BCO_VERSION`).
 - Runtime target: Bondage Club R135 (live) and R136Alpha1 (master source), in the browser.
 - Bondage Club ships the official Mod SDK v1.2.0 as `window.bcModSdk` (`Scripts/lib/bcmodsdk.min.js`). BCO uses that SDK and does **not** bundle another SDK copy.
 - Production artifact: `dist/bco.user.js` (built by `scripts/build.mjs`, owned by the lead).
 - Test runner: Vitest (`npx vitest run tests/<folder>`), jsdom environment.
 - Dependencies: none at runtime. Dev dependencies: esbuild, vitest, jsdom only.
 - Do not edit files you do not own (`package.json`, `vitest.config.mjs`, `src/shared/constants.js`, `tests/vendor/*`, `scripts/build.mjs`, docs) or files owned by another specialist. Do not run `git commit` or `git push`.
-- Do not use `eval` or set `innerHTML` from BCO code. Do not mutate the game's data structures except the documented `ChatRoomLastMessage` trim. Network payloads, queues and timestamp arrays are read-only.
+- Do not use `eval` or set `innerHTML` from BCO code. Do not mutate game-owned data structures. In particular `ChatRoomLastMessage` is game-owned and is **never** trimmed, clamped or reordered in v1.2. Network payloads, queues and timestamp arrays are read-only.
 
 ## Module shape
 
@@ -108,7 +108,7 @@ const ctx = {
 
 ## Shared limits (`src/shared/constants.js`)
 
-`CHAT_ACTIVE_MESSAGES: 50`, `CHAT_ARCHIVE_ENTRIES: 300`, `CHAT_SEARCH_RESULTS: 50`, `CHAT_RESTORE_VISIBLE_MS: 6000`, `SENT_MESSAGE_HISTORY: 200`, `RENDER_TEXT_CACHE_ENTRIES: 256`, `NET_PENDING_CHAT_MAX: 32`, `DIAGNOSTIC_EVENTS: 50`, `DIAGNOSTIC_KEYS: 64`.
+`CHAT_ACTIVE_MESSAGES: 50`, `CHAT_ARCHIVE_ENTRIES: 300`, `CHAT_SEARCH_RESULTS: 50`, `CHAT_RESTORE_VISIBLE_MS: 6000`, `RENDER_TEXT_CACHE_ENTRIES: 256`, `RENDER_WRAP_SIZE_CACHE_ENTRIES: 256`, `NET_PENDING_CHAT_MAX: 32`, `NET_PENDING_CHAT_TTL_MS: 30000`, `DIAGNOSTIC_EVENTS: 50`, `DIAGNOSTIC_KEYS: 64`. `SENT_MESSAGE_HISTORY` was removed with the v1.1 history trim.
 
 ## Bondage Club R135 facts (source verified)
 
@@ -125,13 +125,14 @@ const ctx = {
 - `ChatRoomClearAllElements()` removes `#chat-room-wrapper` only when `Player.ChatSettings.PreserveChat` is false; otherwise it hides it.
 - `ChatRoomLeave(clearCharacters = false)` resets room state, calls `ChatRoomClearAllElements()`, and only calls `CharacterDeleteAllOnline()` when `clearCharacters` is true. Normal room exits use `ChatRoomLeave()` with no argument, so `Online-*` characters stay in the global `Character` array until a hard exit or page reload.
 - `CharacterDeleteAllOnline()` is a base game function (R135 and master) that deletes every `Character` whose `AccountName` starts with `"Online-"`.
-- `ChatRoomLastMessage` (`var`, on `window`) stores every sent chat input for PageUp/PageDown recall and is never trimmed. `ChatRoomLastMessageIndex` points at the current position.
+- `ChatRoomLastMessage` (`var`, on `window`) stores every sent chat input for PageUp/PageDown recall and is never trimmed by the game. R135 also uses its growing length as a "player spoke" counter: `PropertyAutoPunishDetectSpeech` (`Scripts/Property.js`) compares `ChatRoomLastMessage.length` with the saved `LastMessageLen`, and seven auto-punish item scripts compare them too. Trimming the array breaks those items after 200 sends. BCO v1.2 never mutates it. `ChatRoomLastMessageIndex` points at the current position.
 - Chat input: `ChatRoomChatInputChangeHandler` runs on every `input` event. It updates the length label, sets `this.style.height = "100%"`, reads `this.scrollHeight` (forced layout), writes the height, reads `this.clientHeight`, and calls `ChatRoomInputResize(this)` when the height changed.
 - Whispers: `ChatRoomSendWhisper(targetNumber, msg)` calls `ServerSend("ChatRoomChat", data)` with `data.Type = "Whisper"` and `data.Target = targetNumber`. For a self-whisper (`targetChar.IsPlayer()`) it returns without local display; the server echo later supplies the message. For a whisper to another member it sets `data.Sender = Player.MemberNumber` and calls `ChatRoomMessage(data)` locally (the server does not echo it back to the sender). BCO echo tracking therefore covers Chat, Emote and self-Whisper only.
 - Room separators: `ChatRoomSep.Create(appendChat=true)` builds a separator with `data-sender = Player.MemberNumber` and calls `ChatRoomAppendChat(elem)` **before** assigning `ChatRoomSep.ActiveElem = elem`. Because R135 treats the separator as a player message, creating a new separator while the previous active separator is collapsed uncollapses the previous section first. Retention accounting counts only unprotected messages toward the 50-message active window; collapsed-section messages are extra DOM nodes until uncollapse.
 - Drawing / `MainCanvas`: R135 `Scripts/Drawing.js` creates the 2D drawing context in a top-level binding named `MainCanvas` (global lexical binding). On the live R135 page there is **also** a different `window.MainCanvas` object (the canvas element) with no `.font`; `MainCanvas !== window.MainCanvas`. BCO's text cache therefore checks both and accepts only an object with a non-empty string `.font` (live smoke test found this; unit test covers window-without-font + lexical fallback).
 - `DrawTextFit` already uses `DrawingGetTextSize`, memoised with `CommonMemoize` (`Scripts/Drawing.js:1058-1115`). Do not wrap/duplicate it.
 - `fragmentText(text, maxWidth)` (`Scripts/Drawing.js:899-931`) is a top-level function declaration (hookable) called by `GetWrapTextSize` and `DrawTextWrap`; each call repeatedly calls `MainCanvas.measureText`. Callers only read the returned array of lines.
+- `GetWrapTextSize(Text, Width, MaxLine)` (`Scripts/Drawing.js`) is called only from `DrawTextWrap` when `MaxLine` is provided. It shrinks `MainCanvas.font` by 2 px until the wrapped line count fits and has no other observable result; `DrawTextWrap` restores the saved font afterwards. BCO caches its resulting font string and sets the canvas font on a hit.
 - `CommonMemoize` (`Scripts/Common.js`) keeps a plain object that never evicts and provides `.clearCache()`. R135 top-level `const` caches: `DrawingGetTextSize`, `RectFitIntoRect` (`Scripts/Drawing.js`), `ExtendedItemRequirementCheckMessageMemo` (`Scripts/ExtendedItem.js`). They are global lexical bindings, not window properties.
 - Networking: `ServerSend(Message, ...args)` pushes `{ Message, args }` onto `ServerSendRateLimitQueue` (top-level `const`, not a window property) and calls `ServerSendQueueProcess()`. The queue is pumped every game frame from `GameRun`/`GameRunBackground`; each base call filters `ServerSendRateLimitTimes` into a new array even when the queue is empty. Limits: `ServerSendRateLimit = 14` messages per `ServerSendRateLimitInterval = 1200` ms. `ChatRoomChat` messages get a `MsgId` dictionary entry only when actually emitted. Incoming echoes carry the same `MsgId`, extracted into `metadata.MsgId`; chat has no client acknowledgement. `ServerConnect`, `ServerDisconnect(data, close)`, `ServerReconnecting` are top-level functions.
 - Memory: `DrawImageCache` and `GLDrawImageCache` are BC `ImageCache` instances. BC purges them from `TimerProcess` every hour (`ImageCachePurgeDelay`) and removes images unused for 30 minutes. CRABS also prunes legacy caches on room transitions. BCO must not clear these caches or duplicate that pruning.
@@ -150,11 +151,22 @@ const ctx = {
 ## BCX compatibility facts (source: Jomshir98/bondage-club-extended)
 
 - Uses the same ModSDK (`registerMod` name `"BCX"`) and hooks `ChatRoomMessage` (priorities 1, 4, 5, 9, 10), `ChatRoomCreateElement` (0), `ChatRoomSendChat` (0), `ChatRoomSync` (0, 4), `ServerSend` (0, 1, 5) and others. BCX does not hook `ChatRoomAppendChat` or `ChatRoomMessageDisplay`.
-- BCX writes `ChatRoomLastMessage` at priorities 5/10/0: `src/modules/commands.ts` (priority 10) pushes command history and returns without calling `next`; `src/modules/speech.ts` (priority 5) can splice the last entry; chatroom priority 0. BCO's history trim at priority 20 wraps these writers.
+- BCX writes `ChatRoomLastMessage` at priorities 5/10/0: `src/modules/commands.ts` (priority 10) pushes command history and returns without calling `next`; `src/modules/speech.ts` (priority 5) can splice the last entry; chatroom priority 0. BCO v1.2 has no `ChatRoomSendChat` hook and never trims or otherwise touches `ChatRoomLastMessage`, so every BCX write is preserved in full.
 - BCX hooks `ChatRoomClearAllElements` at priorities 0/1/3.
 - Neither CRABS nor BCX uses BCO-changed reply helpers (`ChatRoomMessageGetById` result shape expectations beyond reply data were not observed in inspected code), `fragmentText` or `ServerSendQueueProcess`.
 
-## v1.1 verification notes
+## v1.2 verification notes
+
+- `ChatRoomLastMessage` was confirmed in R135 source to be used both for recall and as a speech counter by auto-punish items. v1.2 removes the `memory` `ChatRoomSendChat` hook and the 200-entry trim, restores the game's unbounded recall history, and adds regression tests (unit, built-userscript integration and benchmark integrity checks) for history past 200 entries, the auto-punish length check and PageUp recall.
+- Chat retention hot paths: pure-log fast path (cached count plus first/last anchors, direct prune, full-scan fallback), cached collapse controls, cached `aria-expanded` in the protected-only fast path, O(1) fixed-size ring archive with read-only newest-first search scan, `getElementsByClassName` record extraction with selector fallbacks and a cached chat log owner.
+- Rendering: nested-Map keyed `fragmentText` cache (no key string allocation on hit), lexical-first `MainCanvas` font lookup, new `GetWrapTextSize` cache with exact-font equivalence checks, and fewer per-event allocations in input resize. `DrawTextWrap` was rejected because it has drawing side effects.
+- Runtime: cached lexical `ServerSendRateLimitQueue` reference (window property still checked each call), bound diagnostics counter and one queue-length read; no extra room-entry/UI hook was added because inspected R135 candidates (`ChatRoomTopMenuSync`, `ChatRoomRun`, `ChatRoomCreateElement`, `ChatRoomMenuBuild`, `ChatRoomUpdateDisplay`, `ChatRoomMessageRunHandlers`, `ChatRoomSync`/`CharacterLoadOnline`) carried stale-state or reimplementation risk.
+- Memory: only normal `ChatRoomLeave` cleanup (online characters and three pure memo caches) and dispose; no extra game cleanup added. History is game-owned.
+- Networking: lazy 30 s expiry for pending entries that already carry an emitted `MsgId` (checked on send/echo/disconnect/getStats, no timers), queued entries without `MsgId` never expire by TTL, 32-entry FIFO bound kept; send-monitor skips the pre-send queue read unless a rate-limit episode is active. Observation only, zero protocol changes or extra traffic.
+- `tests/helpers/bc-chat-sim.js` models R135 `ChatRoomScrollHistory` and `GetWrapTextSize` (with base-call counter) in addition to its v1.1 features.
+- v1.2 release verification: `npm run check` passed 21 test files / 283 tests and 19/19 distribution checks; final artifact `dist/bco.user.js` is 116,784 bytes (23,239 bytes gzip, 3,563 lines), sha256 `90ad856a8ee86a52e4eae2fbd5d7834ded46c10a1f4d2ed4be7d47446b33e72f`; `benchmarks/v1.2-report.md` passed all 20 integrity checks on that artifact. The final live R135 startup smoke (same artifact, headless Chrome, not logged in) shows 6/6 modules, 14 active hooks, 0 patches, one startup line, no console errors/SDK warnings, `runtime.skipped` 97→271 over 3 s with 0 base pumps, `fragmentText` miss→hit, and `GetWrapTextSize` 11 nested misses→1 hit with equal final font (see `benchmarks/live-smoke.md`).
+
+## v1.1 verification notes (historical)
 
 - `tests/helpers/bc-chat-sim.js` models R135 chat/separators/replies (including separator-as-player-message uncollapse), lexical `MainCanvas`/memo caches, `fragmentText` measureText, queue pump and MsgId echoes.
 - Live headless Chrome R135 startup smoke test (not logged in): BCO injected after page load via CDP, SDK v1.2.0; 6/6 modules active, 14 SDK hooks, 0 direct patches, one `[BCO] v1.1.0 active: 6/6 modules.` line, no console errors/SDK warnings; `runtime.idlePumpsSkipped` increased while idle, and a repeated `fragmentText` call returned a cache hit after the dual-`MainCanvas` font fix (`hits: 1`, `cacheSize: 1`). It is a startup smoke test only — not live gameplay, not Violentmonkey installation, not real addon installs.

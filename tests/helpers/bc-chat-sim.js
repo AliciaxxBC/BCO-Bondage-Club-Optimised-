@@ -113,6 +113,7 @@ const SIM_HTML = `<!DOCTYPE html>
 
 const OPTIONAL_FUNCTIONS = [
   'ChatRoomMessage',
+  'ChatRoomScrollHistory',
   'ChatRoomMessageGetById',
   'ChatRoomMessageGetReplyId',
   'ChatRoomMessageGetReplyName',
@@ -138,6 +139,7 @@ const OPTIONAL_FUNCTIONS = [
   'ServerDisconnect',
   'ServerReconnecting',
   'fragmentText',
+  'GetWrapTextSize',
 ];
 
 /**
@@ -234,6 +236,7 @@ export function createSim(options = {}) {
     serverQueueProcessCalls: 0,
     measureTextCalls: 0,
     fragmentTextBaseCalls: 0,
+    getWrapTextSizeBaseCalls: 0,
     replyIndicatorClicks: 0,
     replyPreviewClicks: 0,
     scrollToReplyCalls: [],
@@ -627,6 +630,31 @@ export function createSim(options = {}) {
     return lines;
   };
 
+  // R135 Drawing.js GetWrapTextSize (exact algorithm; shrinks MainCanvas.font until the
+  // wrapped text fits MaxLine). It calls the global (possibly hooked) fragmentText and
+  // recursively calls the global (possibly hooked) GetWrapTextSize.
+  fn.GetWrapTextSize = function GetWrapTextSize(Text, Width, MaxLine) {
+    state.getWrapTextSizeBaseCalls += 1;
+    if (mainCanvas.measureText(Text).width <= Width) return;
+
+    const fragment = typeof win.fragmentText === 'function' ? win.fragmentText : fn.fragmentText;
+    const words = fragment(Text, Width);
+    let line = '';
+    let LineCount = 1;
+    for (let n = 0; n < words.length; n++) {
+      const testLine = line + words[n] + ' ';
+      if (mainCanvas.measureText(testLine).width > Width && n > 0) {
+        line = words[n] + ' ';
+        LineCount++;
+      } else line = testLine;
+    }
+    if (LineCount > MaxLine) {
+      mainCanvas.font = `${parseInt(mainCanvas.font.substring(0, 2), 10) - 2}px arial`;
+      const reenter = typeof win.GetWrapTextSize === 'function' ? win.GetWrapTextSize : fn.GetWrapTextSize;
+      reenter(Text, Width, MaxLine);
+    }
+  };
+
   fn.ChatRoomMessageDisplay = function ChatRoomMessageDisplay(data, msg, SenderCharacter, metadata) {
     metadata = metadata || {};
     const time = '12:00:00';
@@ -734,6 +762,17 @@ export function createSim(options = {}) {
     if (typeof win.ServerSend === 'function') {
       win.ServerSend('ChatRoomChat', { Content: msg, Type: 'Chat', Dictionary: [] });
     }
+  };
+
+  // R135 ChatRoomScrollHistory: PageUp/PageDown recall over ChatRoomLastMessage.
+  fn.ChatRoomScrollHistory = function ChatRoomScrollHistory(up) {
+    if (up && win.ChatRoomLastMessageIndex > 0) {
+      win.ChatRoomLastMessageIndex--;
+    } else if (!up && win.ChatRoomLastMessageIndex < win.ChatRoomLastMessage.length) {
+      win.ChatRoomLastMessageIndex++;
+    }
+    const input = doc.getElementById('InputChat');
+    if (input) input.value = win.ChatRoomLastMessage[win.ChatRoomLastMessageIndex] ?? '';
   };
 
   fn.ChatRoomClearAllElements = function ChatRoomClearAllElements() {

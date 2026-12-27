@@ -219,6 +219,69 @@ describe('runtime ServerSendQueueProcess idle pump skip', () => {
     expect(module.getStats()).toEqual({ hookRegistered: true, skipped: 1, basePumps: 0 });
   });
 
+  it('follows a replaced or removed window queue without caching a stale array', () => {
+    const win = { ServerSendRateLimitQueue: [] };
+    const env = createFakeCtx(win);
+    const module = createRuntimeModule();
+    module.init(env.ctx);
+    const callback = env.hooks.ServerSendQueueProcess.callback;
+    const base = vi.fn(() => 'sent');
+
+    // Idle on the first array.
+    expect(invokeHook(callback, base)).toBeUndefined();
+
+    // Replacing the window array with a non-empty one must be seen immediately.
+    win.ServerSendRateLimitQueue = [{ Message: 'Ping' }];
+    expect(invokeHook(callback, base)).toBe('sent');
+    win.ServerSendRateLimitQueue.length = 0;
+    expect(invokeHook(callback, base)).toBeUndefined();
+
+    // A non-array window value is ignored; with no readable queue the base runs.
+    win.ServerSendRateLimitQueue = { length: 0 };
+    expect(invokeHook(callback, base)).toBe('sent');
+
+    // Removing the window queue also falls back to the base (no lexical queue in Node).
+    delete win.ServerSendRateLimitQueue;
+    expect(invokeHook(callback, base)).toBe('sent');
+    expect(base).toHaveBeenCalledTimes(3);
+    expect(module.getStats()).toEqual({ hookRegistered: true, skipped: 2, basePumps: 3 });
+  });
+
+  it('delegates when the window queue getter throws after earlier idle skips', () => {
+    const win = { ServerSendRateLimitQueue: [] };
+    const env = createFakeCtx(win);
+    const module = createRuntimeModule();
+    module.init(env.ctx);
+    const callback = env.hooks.ServerSendQueueProcess.callback;
+    const base = vi.fn(() => 'sent');
+    expect(invokeHook(callback, base)).toBeUndefined();
+
+    delete win.ServerSendRateLimitQueue;
+    Object.defineProperty(win, 'ServerSendRateLimitQueue', {
+      configurable: true,
+      get() {
+        throw new Error('queue read failed');
+      },
+    });
+    expect(invokeHook(callback, base)).toBe('sent');
+    expect(base).toHaveBeenCalledTimes(1);
+  });
+
+  it('binds the diagnostics counter once and stays safe if the counter is missing later', () => {
+    const win = { ServerSendRateLimitQueue: [] };
+    const env = createFakeCtx(win);
+    const module = createRuntimeModule();
+    module.init(env.ctx);
+    const originalCounter = env.diagnostics.counter;
+
+    // Replacing counter after init must not break the hot path (the bound one is used).
+    env.ctx.diagnostics.counter = null;
+    const base = vi.fn(() => 'sent');
+    expect(invokeHook(env.hooks.ServerSendQueueProcess.callback, base)).toBeUndefined();
+    expect(originalCounter).toHaveBeenCalledWith('runtime.idlePumpsSkipped', 1);
+    expect(base).not.toHaveBeenCalled();
+  });
+
   it('transitions between idle skip and real pump as the queue changes', () => {
     const win = { ServerSendRateLimitQueue: [] };
     const env = createFakeCtx(win);

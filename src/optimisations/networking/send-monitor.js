@@ -43,8 +43,12 @@ export function createSendMonitor({ win, diagnostics, now, chatTracker = null })
       diagnostics.counter('net.outbound.chat');
       const payload = args[1];
       const kind = payload && typeof payload === 'object' ? payload.Type : undefined;
-      if (typeof kind === 'string' && Object.prototype.hasOwnProperty.call(CHAT_KIND_COUNTERS, kind)) {
-        diagnostics.counter(CHAT_KIND_COUNTERS[kind]);
+      if (kind === 'Chat') {
+        diagnostics.counter(CHAT_KIND_COUNTERS.Chat);
+      } else if (kind === 'Whisper') {
+        diagnostics.counter(CHAT_KIND_COUNTERS.Whisper);
+      } else if (kind === 'Emote') {
+        diagnostics.counter(CHAT_KIND_COUNTERS.Emote);
       }
       lastChatQueuedAt = clock();
       diagnostics.note('net.lastChatQueuedAt', lastChatQueuedAt);
@@ -63,10 +67,9 @@ export function createSendMonitor({ win, diagnostics, now, chatTracker = null })
       diagnostics.note('net.queueMax', queueMax);
     }
 
-    const limit = readRateLimit(win);
-    if (limit === null) return;
-
     if (length > 0) {
+      const limit = readRateLimit(win);
+      if (limit === null) return;
       if (!saturated) {
         saturated = true;
         diagnostics.counter('net.rateLimitEpisodes');
@@ -91,13 +94,15 @@ export function createSendMonitor({ win, diagnostics, now, chatTracker = null })
      * @param {(args: any[]) => any} next
      */
     hook(args, next) {
-      // If the queue is already empty before this send, the game drained any
-      // earlier backpressure between sends, so that episode has ended.
-      try {
-        const before = readRateLimitQueue(win);
-        if (saturated && (!before || before.length === 0)) saturated = false;
-      } catch {
-        // The pre-send check is optional.
+      // Only read the queue before the send while an episode is active: if the
+      // game drained it between sends, that backpressure episode has ended.
+      if (saturated) {
+        try {
+          const before = readRateLimitQueue(win);
+          if (!before || before.length === 0) saturated = false;
+        } catch {
+          // The pre-send check is optional.
+        }
       }
       const result = next(args);
       try {

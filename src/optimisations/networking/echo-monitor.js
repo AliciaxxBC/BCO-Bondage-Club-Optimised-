@@ -21,6 +21,11 @@
  *   MsgId (which the game may add later when a queued message is emitted);
  * - it counts confirmed, queued, unconfirmed and at-disconnect pending
  *   messages for diagnostics.
+ * - pending entries that already carry an emitted MsgId are lazily expired
+ *   after `BCO_LIMITS.NET_PENDING_CHAT_TTL_MS` on the next observation
+ *   (send, echo, disconnect or stats read). No timer is created. Entries
+ *   without a MsgId may still be waiting in the game's rate-limit queue and
+ *   are never expired by this rule; the 32-entry FIFO bound still applies.
  *
  * It never sends, resends, retries, drops, reorders or modifies any message,
  * dictionary, queue, rate limit or argument. This does not fix "random voids";
@@ -98,16 +103,22 @@ function readMsgId(data) {
  *   win: any,
  *   diagnostics?: any,
  *   now?: () => number,
+ *   ttlMs?: number,
  * }} deps
  */
-export function createChatEchoTracker({ win, diagnostics, now } = {}) {
+export function createChatEchoTracker({ win, diagnostics, now, ttlMs } = {}) {
   const clock = typeof now === 'function' ? now : () => Date.now();
   const cap =
     Number.isFinite(BCO_LIMITS.NET_PENDING_CHAT_MAX) && BCO_LIMITS.NET_PENDING_CHAT_MAX >= 1
       ? Math.floor(BCO_LIMITS.NET_PENDING_CHAT_MAX)
       : 32;
+  const defaultTtl =
+    Number.isFinite(BCO_LIMITS.NET_PENDING_CHAT_TTL_MS) && BCO_LIMITS.NET_PENDING_CHAT_TTL_MS > 0
+      ? Math.floor(BCO_LIMITS.NET_PENDING_CHAT_TTL_MS)
+      : 30000;
+  const ttl = Number.isFinite(ttlMs) && ttlMs > 0 ? Math.floor(ttlMs) : defaultTtl;
 
-  /** @type {{ data: any, type: string, at: number }[]} */
+  /** @type {{ data: any, type: string, at: number | null }[]} */
   const pending = [];
   let tracking = true;
   let disposed = false;
@@ -137,6 +148,60 @@ export function createChatEchoTracker({ win, diagnostics, now } = {}) {
       // Diagnostics must never affect chat or networking.
     }
   };
+
+  /**
+   * Read the clock as a finite number, or null when it is unavailable.
+   *
+   * @returns {number | null}
+   */
+  const readClock = () => {
+    try {
+      const value = Number(clock());
+      return Number.isFinite(value) ? value : null;
+    } catch {
+      return null;
+    }
+  };
+
+  /**
+   * Lazily expire pending entries that already carry an emitted MsgId and are
+   * older than the bounded confirmation window. Entries without a MsgId may
+   * still be waiting in the game's rate-limit queue, so they are never
+   * expired by this rule. No timer is created; this runs only when another
+   * observation happens. Removes entries in place, keeping FIFO order.
+   *
+   * @param {number | null} [nowMs]
+   * @returns {number} Number of expired entries.
+   */
+  function pruneExpired(nowMs) {
+    if (disposed || !tracking || pending.length === 0) return 0;
+    if (nowMs === undefined) nowMs = readClock();
+    if (typeof nowMs !== 'number' || !Number.isFinite(nowMs)) return 0;
+    // Pending entries are appended in send order, so when the oldest entry is
+    // younger than the TTL, no later entry can be expired. This keeps the
+    // common path (recent messages) to one timestamp comparison.
+    const oldest = pending[0];
+    if (oldest.at !== null && nowMs - oldest.at < ttl) return 0;
+    let expired = 0;
+    let write = 0;
+    for (let i = 0; i < pending.length; i += 1) {
+      const entry = pending[i];
+      if (entry.at !== null && nowMs - entry.at >= ttl && readMsgId(entry.data) !== null) {
+        expired += 1;
+        continue;
+      }
+      if (write !== i) pending[write] = entry;
+      write += 1;
+    }
+    if (expired === 0) return 0;
+    pending.length = write;
+    counter('net.chat.unconfirmed', expired);
+    event(
+      `${expired} outbound chat message(s) left the ${ttl} ms confirmation window without a server echo.`
+    );
+    notePending();
+    return expired;
+  }
 
   /**
    * Match one incoming echo MsgId against the pending payloads. A call that
@@ -213,12 +278,23 @@ export function createChatEchoTracker({ win, diagnostics, now } = {}) {
         return;
       }
 
-      let at = 0;
+      // Inline the clock read on this hot path (no extra helper call).
+      let nowMs = null;
       try {
         const value = Number(clock());
-        at = Number.isFinite(value) ? value : 0;
+        if (Number.isFinite(value)) nowMs = value;
       } catch {
-        at = 0;
+        nowMs = null;
+      }
+      // A clock value of 0 is valid; only an unavailable clock stores at = null.
+      const at = nowMs;
+
+      // Expire stale emitted entries before adding the new one (inline due check
+      // keeps the common recent-message path to one comparison). If the clock
+      // is unavailable the new entry gets at = null and is only bounded by the cap.
+      if (nowMs !== null && pending.length > 0) {
+        const oldest = pending[0];
+        if (oldest.at === null || nowMs - oldest.at >= ttl) pruneExpired(nowMs);
       }
 
       pending.push({ data, type, at });
@@ -263,12 +339,31 @@ export function createChatEchoTracker({ win, diagnostics, now } = {}) {
 
       const result = next(args);
 
+      // Match the incoming echo first so a real (even late) echo counts as
+      // confirmed, then lazily expire other stale emitted entries.
       if (echoId !== null) {
         try {
           confirmEcho(echoId, sourceData);
         } catch {
           // Observation must never affect the chat pipeline.
         }
+      }
+      try {
+        if (pending.length > 0) {
+          let nowMs = null;
+          try {
+            const value = Number(clock());
+            if (Number.isFinite(value)) nowMs = value;
+          } catch {
+            nowMs = null;
+          }
+          if (nowMs !== null) {
+            const oldest = pending[0];
+            if (oldest.at === null || nowMs - oldest.at >= ttl) pruneExpired(nowMs);
+          }
+        }
+      } catch {
+        // Observation must never affect the chat pipeline.
       }
       return result;
     },
@@ -283,6 +378,11 @@ export function createChatEchoTracker({ win, diagnostics, now } = {}) {
      */
     countAtRisk() {
       if (!tracking || disposed) return 0;
+      try {
+        pruneExpired();
+      } catch {
+        // Observation must never affect disconnect handling.
+      }
       const count = pending.length;
       if (count > 0) counter('net.chat.atRisk', count);
       return count;
@@ -296,6 +396,11 @@ export function createChatEchoTracker({ win, diagnostics, now } = {}) {
     },
 
     getStats() {
+      try {
+        pruneExpired();
+      } catch {
+        // Reading stats must never throw.
+      }
       return {
         pending: pending.length,
         tracking: tracking && !disposed,

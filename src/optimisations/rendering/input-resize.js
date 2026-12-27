@@ -38,8 +38,10 @@ const FRAME_FALLBACK_MS = 16;
  * @returns {{ hook: Function, dispose: () => void, getStats: () => { pending: boolean, scheduled: boolean, lastPassAt: number } }}
  */
 export function createInputResizeCoalescer({ win, diagnostics, now = Date.now } = {}) {
-  /** @type {{ next: Function, args: any[] } | null} */
-  let pending = null;
+  /** @type {Function | null} */
+  let pendingNext = null;
+  /** @type {any[] | null} */
+  let pendingArgs = null;
   let scheduled = false;
   /** @type {null | (() => void)} */
   let cancelScheduled = null;
@@ -78,10 +80,12 @@ export function createInputResizeCoalescer({ win, diagnostics, now = Date.now } 
     scheduled = false;
     cancelScheduled = null;
 
-    const work = pending;
-    pending = null;
+    const workNext = pendingNext;
+    const workArgs = pendingArgs;
+    pendingNext = null;
+    pendingArgs = null;
 
-    if (disposed || !work) {
+    if (disposed || workNext === null) {
       return;
     }
 
@@ -89,7 +93,7 @@ export function createInputResizeCoalescer({ win, diagnostics, now = Date.now } 
     lastPassAt = now();
 
     try {
-      work.next(work.args);
+      workNext(workArgs);
     } catch (error) {
       // Deferred base-handler errors must not escape into the animation frame
       // callback (that would surface as an unrelated uncaught error). Report
@@ -174,9 +178,11 @@ export function createInputResizeCoalescer({ win, diagnostics, now = Date.now } 
 
     count('rendering.inputEvents');
 
-    // Keep only the latest call. `next` is bound to the invoking textarea by
-    // the ModSDK wrapper, so the latest call also carries the latest `this`.
-    pending = { next, args };
+    // Keep only the latest call without allocating a wrapper object per input
+    // event. `next` is bound to the invoking textarea by the ModSDK wrapper, so
+    // the latest call also carries the latest `this`.
+    pendingNext = next;
+    pendingArgs = args;
 
     if (!scheduled) {
       schedule();
@@ -187,7 +193,8 @@ export function createInputResizeCoalescer({ win, diagnostics, now = Date.now } 
 
   function dispose() {
     disposed = true;
-    pending = null;
+    pendingNext = null;
+    pendingArgs = null;
     if (scheduled) {
       clearScheduled();
     }
@@ -196,7 +203,7 @@ export function createInputResizeCoalescer({ win, diagnostics, now = Date.now } 
 
   function getStats() {
     return {
-      pending: pending !== null,
+      pending: pendingNext !== null,
       scheduled,
       lastPassAt,
     };

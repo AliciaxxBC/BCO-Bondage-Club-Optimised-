@@ -38,11 +38,6 @@ export const HOOK_POLICIES = Object.freeze({
     purpose: 'Clear archive state and any temporary restored reply node',
     dependencies: Object.freeze([]),
   }),
-  ChatRoomSendChat: Object.freeze({
-    module: 'memory',
-    purpose: 'Trim sent-message recall history after base and lower-priority addon writers',
-    dependencies: Object.freeze(['ChatRoomLastMessage']),
-  }),
   ChatRoomLeave: Object.freeze({
     module: 'memory',
     purpose: 'Release online characters and clear R135 memo caches when the room is gone',
@@ -57,6 +52,11 @@ export const HOOK_POLICIES = Object.freeze({
     module: 'rendering-text',
     purpose: 'Cache wrapped text line arrays keyed by font, text and width',
     dependencies: Object.freeze(['MainCanvas']),
+  }),
+  GetWrapTextSize: Object.freeze({
+    module: 'rendering-text',
+    purpose: 'Cache the resulting canvas font for wrapped text that fits a maximum line count',
+    dependencies: Object.freeze(['MainCanvas', 'fragmentText']),
   }),
   ServerSendQueueProcess: Object.freeze({
     module: 'runtime',

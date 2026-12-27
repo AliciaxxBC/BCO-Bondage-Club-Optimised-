@@ -4,7 +4,7 @@
  * This file is owned by the lead integrator. Modules may import it read-only.
  * `BCO_VERSION` must match package.json (scripts/build.mjs enforces this).
  */
-export const BCO_VERSION = '1.1.0';
+export const BCO_VERSION = '1.2.0';
 export const BCO_NAME = 'BCO';
 export const BCO_FULL_NAME = 'Bondage Club Optimised';
 export const BCO_REPOSITORY = 'https://github.com/AliciaxxBC/BCO-Bondage-Club-Optimised-';
@@ -44,12 +44,14 @@ export const BCO_LIMITS = Object.freeze({
   CHAT_SEARCH_RESULTS: 50,
   /** How long a temporarily restored archived message stays in the chat log (ms). */
   CHAT_RESTORE_VISIBLE_MS: 6000,
-  /** Maximum number of sent chat inputs kept by the game for PageUp/PageDown recall. */
-  SENT_MESSAGE_HISTORY: 200,
   /** Maximum entries in the bounded fragmentText wrap cache. */
   RENDER_TEXT_CACHE_ENTRIES: 256,
+  /** Maximum entries in the bounded GetWrapTextSize result-font cache. */
+  RENDER_WRAP_SIZE_CACHE_ENTRIES: 256,
   /** Maximum outbound chat payloads tracked while waiting for a server echo. */
   NET_PENDING_CHAT_MAX: 32,
+  /** Lazy expiry (ms) for emitted pending chat entries that still have no echo. */
+  NET_PENDING_CHAT_TTL_MS: 30000,
   /** Maximum diagnostic events kept in the in-memory ring buffer. */
   DIAGNOSTIC_EVENTS: 50,
   /** Maximum distinct counter/state keys tracked by diagnostics. */

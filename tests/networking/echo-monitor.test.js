@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { BCO_LIMITS } from '../../src/shared/constants.js';
 import {
   createChatEchoTracker,
@@ -10,7 +10,7 @@ import {
  * `presentTargets` lets a test simulate a game version that lacks optional
  * functions; a missing target makes ctx.hook return false, as the core does.
  */
-function createFakeCtx(win, { presentTargets = null } = {}) {
+function createFakeCtx(win, { presentTargets = null, now = null } = {}) {
   const hooks = {};
   const skipped = [];
   const log = { info: [], warn: [], error: [], counters: {}, notes: {}, events: [] };
@@ -39,7 +39,7 @@ function createFakeCtx(win, { presentTargets = null } = {}) {
     },
     onDispose() {},
     diagnostics,
-    now: () => 4321,
+    now: typeof now === 'function' ? now : () => 4321,
   };
   return { ctx, hooks, log, skipped };
 }
@@ -50,7 +50,7 @@ function invoke(hookEntry, baseFn, thisArg, args) {
   return hookEntry.callback.call(thisArg, args, next);
 }
 
-function setupModule({ presentTargets = null, queue = [], player = true } = {}) {
+function setupModule({ presentTargets = null, queue = [], player = true, now = null } = {}) {
   const calls = { send: 0, connect: 0, disconnect: 0, reconnecting: 0, chatMessage: 0 };
   const win = {
     ServerSendRateLimit: 14,
@@ -81,10 +81,40 @@ function setupModule({ presentTargets = null, queue = [], player = true } = {}) 
     },
   };
   if (player) win.Player = { MemberNumber: 1000 };
-  const { ctx, hooks, log, skipped } = createFakeCtx(win, { presentTargets });
+  const { ctx, hooks, log, skipped } = createFakeCtx(win, { presentTargets, now });
   const module = createNetworkingModule();
   module.init(ctx);
   return { win, calls, hooks, log, skipped, module };
+}
+
+/**
+ * Small direct tracker harness with a mutable clock, for TTL tests that do not
+ * need the full module hooks.
+ */
+function createTrackerHarness({ ttlMs } = {}) {
+  const clock = { value: 1000 };
+  const log = { counters: {}, notes: {}, events: [], warn: [] };
+  const diagnostics = {
+    counter(name, delta = 1) {
+      log.counters[name] = (log.counters[name] || 0) + delta;
+    },
+    note(name, value) {
+      log.notes[name] = value;
+    },
+    event(message) {
+      log.events.push(message);
+    },
+    warn(message) {
+      log.warn.push(message);
+    },
+  };
+  const tracker = createChatEchoTracker({
+    win: { Player: { MemberNumber: 1000 } },
+    diagnostics,
+    now: () => clock.value,
+    ttlMs,
+  });
+  return { tracker, log, clock };
 }
 
 const msgEntry = (msgId) => ({ Tag: 'MsgId', MsgId: msgId });
@@ -478,6 +508,205 @@ describe('chat echo confirmation tracker', () => {
 
     // Repeated disposal is harmless.
     expect(() => module.dispose()).not.toThrow();
+  });
+
+  it('lazily expires emitted pending entries after the TTL without creating timers', () => {
+    const timeoutSpy = vi.spyOn(globalThis, 'setTimeout');
+    const intervalSpy = vi.spyOn(globalThis, 'setInterval');
+    try {
+      const { tracker, log, clock } = createTrackerHarness();
+      const emitted = chatPayload('Chat', [msgEntry('ttl-emitted')]);
+      const queued = chatPayload('Chat');
+
+      // Emitted entry (has a MsgId) and a queued entry (no MsgId yet).
+      tracker.trackSend(['ChatRoomChat', emitted]);
+      tracker.trackSend(['ChatRoomChat', queued]);
+      expect(log.counters['net.chat.queued']).toBe(1);
+      expect(tracker.getStats().pending).toBe(2);
+
+      // One millisecond before the limit nothing expires.
+      clock.value = 1000 + BCO_LIMITS.NET_PENDING_CHAT_TTL_MS - 1;
+      expect(tracker.getStats().pending).toBe(2);
+      expect(log.counters['net.chat.unconfirmed']).toBeUndefined();
+      expect(log.events).toHaveLength(0);
+
+      // At the limit the emitted entry expires; the queued entry stays.
+      clock.value = 1000 + BCO_LIMITS.NET_PENDING_CHAT_TTL_MS;
+      expect(tracker.getStats()).toEqual({ pending: 1, tracking: true });
+      expect(log.counters['net.chat.unconfirmed']).toBe(1);
+      expect(log.events).toHaveLength(1);
+      expect(log.events[0]).toContain(`${BCO_LIMITS.NET_PENDING_CHAT_TTL_MS} ms confirmation window`);
+      expect(log.notes['net.chat.pending']).toBe(1);
+      expect(log.warn).toHaveLength(0);
+
+      // Repeated observation does not expire the same entry twice.
+      expect(tracker.getStats().pending).toBe(1);
+      expect(log.counters['net.chat.unconfirmed']).toBe(1);
+      expect(log.events).toHaveLength(1);
+
+      // Much later, the still-queued entry without a MsgId is kept, not expired.
+      clock.value = 1000 + BCO_LIMITS.NET_PENDING_CHAT_TTL_MS * 100;
+      expect(tracker.getStats().pending).toBe(1);
+      expect(log.counters['net.chat.unconfirmed']).toBe(1);
+
+      // Once the game emits it (adds a MsgId), the stale entry expires on the
+      // next observation because its send time is already past the TTL.
+      queued.Dictionary = [msgEntry('ttl-late-emit')];
+      expect(tracker.getStats().pending).toBe(0);
+      expect(log.counters['net.chat.unconfirmed']).toBe(2);
+      expect(log.events).toHaveLength(2);
+      expect(log.notes['net.chat.pending']).toBe(0);
+      expect(timeoutSpy).not.toHaveBeenCalled();
+      expect(intervalSpy).not.toHaveBeenCalled();
+    } finally {
+      timeoutSpy.mockRestore();
+      intervalSpy.mockRestore();
+    }
+  });
+
+  it('expires on send and batches several expired entries into one event', () => {
+    const { tracker, log, clock } = createTrackerHarness();
+    const ids = ['batch-1', 'batch-2', 'batch-3'];
+    for (const id of ids) {
+      tracker.trackSend(['ChatRoomChat', chatPayload('Chat', [msgEntry(id)])]);
+    }
+    tracker.trackSend(['ChatRoomChat', chatPayload('Emote')]);
+    expect(tracker.getStats().pending).toBe(4);
+
+    // A new send at t = 1000 + TTL is the next observation: the three emitted
+    // entries expire together, one event is recorded, and the new entry stays.
+    clock.value = 1000 + BCO_LIMITS.NET_PENDING_CHAT_TTL_MS;
+    tracker.trackSend(['ChatRoomChat', chatPayload('Chat', [msgEntry('fresh')])]);
+
+    expect(tracker.getStats().pending).toBe(2); // queued emote + fresh chat
+    expect(log.counters['net.chat.unconfirmed']).toBe(3);
+    expect(log.events).toHaveLength(1);
+    expect(log.events[0]).toContain('3 outbound chat message(s)');
+    expect(log.notes['net.chat.pending']).toBe(2);
+
+    // Expired ids can no longer confirm; the fresh one still can.
+    tracker.onChatRoomMessageHook([echoData('batch-1')], (args) => args);
+    expect(log.counters['net.chat.confirmed']).toBeUndefined();
+    tracker.onChatRoomMessageHook([echoData('fresh')], (args) => args);
+    expect(log.counters['net.chat.confirmed']).toBe(1);
+    expect(tracker.getStats().pending).toBe(1); // queued emote without MsgId
+  });
+
+  it('expires on echo observation, but a late matching echo confirms first', () => {
+    const { tracker, log, clock } = createTrackerHarness();
+    tracker.trackSend(['ChatRoomChat', chatPayload('Chat', [msgEntry('late-1')])]);
+    tracker.trackSend(['ChatRoomChat', chatPayload('Chat', [msgEntry('late-2')])]);
+
+    clock.value = 1000 + BCO_LIMITS.NET_PENDING_CHAT_TTL_MS;
+    // A non-matching incoming chat message is an observation point: both stale
+    // entries expire and one bounded event is recorded.
+    let nextCalls = 0;
+    const result = tracker.onChatRoomMessageHook([echoData('unrelated-9')], (args) => {
+      nextCalls += 1;
+      return args;
+    });
+    expect(Array.isArray(result)).toBe(true);
+    expect(nextCalls).toBe(1);
+    expect(tracker.getStats().pending).toBe(0);
+    expect(log.counters['net.chat.unconfirmed']).toBe(2);
+    expect(log.events).toHaveLength(1);
+
+    // A late echo that actually matches is counted as confirmed, not expired.
+    tracker.trackSend(['ChatRoomChat', chatPayload('Chat', [msgEntry('late-3')])]);
+    clock.value += BCO_LIMITS.NET_PENDING_CHAT_TTL_MS;
+    tracker.onChatRoomMessageHook([echoData('late-3')], (args) => args);
+    expect(log.counters['net.chat.confirmed']).toBe(1);
+    expect(log.counters['net.chat.unconfirmed']).toBe(2);
+    expect(tracker.getStats().pending).toBe(0);
+  });
+
+  it('expires before disconnect counts at-risk chat and before module stats', () => {
+    const clock = { value: 1000 };
+    const { win, calls, hooks, log, module } = setupModule({ queue: [], now: () => clock.value });
+
+    invoke(hooks.ServerSend, win.ServerSend, win, ['ChatRoomChat', chatPayload('Chat', [msgEntry('d-ttl-1')])]);
+    expect(module.getStats().chatPending).toBe(1);
+
+    // Stats observation before the limit keeps the entry.
+    clock.value = 1000 + BCO_LIMITS.NET_PENDING_CHAT_TTL_MS - 1;
+    expect(module.getStats().chatPending).toBe(1);
+
+    // At the limit getStats expires it lazily and updates counters/events/notes.
+    clock.value = 1000 + BCO_LIMITS.NET_PENDING_CHAT_TTL_MS;
+    expect(module.getStats().chatPending).toBe(0);
+    expect(log.counters['net.chat.unconfirmed']).toBe(1);
+    expect(log.events).toHaveLength(1);
+    expect(log.notes['net.chat.pending']).toBe(0);
+
+    // A second emitted message is stale by disconnect time: countAtRisk prunes
+    // it, so no connection warning is raised and no at-risk count is added.
+    clock.value = 1000 + BCO_LIMITS.NET_PENDING_CHAT_TTL_MS * 3;
+    invoke(hooks.ServerSend, win.ServerSend, win, ['ChatRoomChat', chatPayload('Emote', [msgEntry('d-ttl-2')])]);
+    expect(module.getStats().chatPending).toBe(1);
+    clock.value += BCO_LIMITS.NET_PENDING_CHAT_TTL_MS;
+    expect(invoke(hooks.ServerDisconnect, win.ServerDisconnect, win, [])).toBe('disconnect-result');
+    expect(log.warn).toHaveLength(0);
+    expect(log.counters['net.chat.atRisk']).toBeUndefined();
+    expect(log.counters['net.chat.unconfirmed']).toBe(2);
+    expect(module.getStats().chatPending).toBe(0);
+
+    // Observation only: only the base ServerSend fake was called, never BCO.
+    expect(calls.send).toBe(2);
+    expect(calls.disconnect).toBe(1);
+    expect(win.ServerSendRateLimitQueue).toHaveLength(0);
+  });
+
+  it('never expires entries or throws when the clock is invalid', () => {
+    const clock = { value: 1000, valid: true };
+    const log = { counters: {}, notes: {}, events: [] };
+    const tracker = createChatEchoTracker({
+      win: { Player: { MemberNumber: 1000 } },
+      diagnostics: {
+        counter: (name, delta = 1) => {
+          log.counters[name] = (log.counters[name] || 0) + delta;
+        },
+        note: (name, value) => {
+          log.notes[name] = value;
+        },
+        event: (message) => log.events.push(message),
+      },
+      now: () => {
+        if (!clock.valid) throw new Error('clock unavailable');
+        return clock.value;
+      },
+    });
+
+    tracker.trackSend(['ChatRoomChat', chatPayload('Chat', [msgEntry('clock-1')])]);
+    clock.valid = false;
+    expect(() => tracker.getStats()).not.toThrow();
+    expect(tracker.getStats().pending).toBe(1);
+    expect(log.counters['net.chat.unconfirmed']).toBeUndefined();
+
+    // A send while the clock fails stores no timestamp (at = null); it is
+    // never TTL-expired by the time rule (only the 32-entry cap applies). The
+    // earlier entry with a valid timestamp expires once a valid clock is
+    // readable again.
+    tracker.trackSend(['ChatRoomChat', chatPayload('Chat', [msgEntry('clock-2')])]);
+    clock.valid = true;
+    clock.value = 1_000_000_000;
+    expect(tracker.getStats().pending).toBe(1);
+    expect(log.counters['net.chat.unconfirmed']).toBe(1);
+    expect(log.events).toHaveLength(1);
+  });
+
+  it('treats a clock value of 0 as a valid timestamp for lazy expiry', () => {
+    const { tracker, log, clock } = createTrackerHarness();
+    clock.value = 0;
+    tracker.trackSend(['ChatRoomChat', chatPayload('Chat', [msgEntry('zero-1')])]);
+    expect(tracker.getStats().pending).toBe(1);
+
+    clock.value = BCO_LIMITS.NET_PENDING_CHAT_TTL_MS - 1;
+    expect(tracker.getStats().pending).toBe(1);
+    expect(log.counters['net.chat.unconfirmed']).toBeUndefined();
+
+    clock.value = BCO_LIMITS.NET_PENDING_CHAT_TTL_MS;
+    expect(tracker.getStats().pending).toBe(0);
+    expect(log.counters['net.chat.unconfirmed']).toBe(1);
   });
 
   it('never throws from tracker observation when diagnostics fail', () => {

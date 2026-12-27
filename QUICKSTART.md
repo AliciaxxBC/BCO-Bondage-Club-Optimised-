@@ -13,7 +13,7 @@ BCO is a standalone Violentmonkey userscript for Bondage Club R135. It reduces w
 4. Open Bondage Club R135. BCO registers itself once with the game's official Mod SDK v1.2.0 and starts all six modules automatically. The console shows:
 
    ```text
-   [BCO] v1.1.0 active: 6/6 modules.
+   [BCO] v1.2.0 active: 6/6 modules.
    ```
 
 Check status with `BCO.status`, `BCO.getDiagnostics()` and `BCO.searchChat('text')` in the console. `BCO.dispose()` unloads BCO.
@@ -37,12 +37,12 @@ node scripts/verify-dist.mjs --remote   # compare local dist with GitHub raw art
 ## Benchmarks
 
 ```bash
-node --expose-gc scripts/benchmark.mjs   # JSDOM append/lookup/heap -> benchmarks/results.md
 npm run benchmark:browser                # headless Chromium layout proxy -> benchmarks/browser-results.md
-node --expose-gc scripts/benchmark-v11.mjs  # v1.1 chat/collapse/wrap/idle -> benchmarks/v1.1-report.md
+node --expose-gc scripts/benchmark.mjs   # JSDOM append/lookup/heap -> benchmarks/results.md
+node --expose-gc scripts/benchmark-v12.mjs  # v1.2 report -> benchmarks/v1.2-report.md
 ```
 
-Run `benchmark:browser` before `benchmark-v11.mjs`: the v1.1 report embeds the current browser results. Re-run the v1.1 report after the final build so its artifact size/hash matches `dist/bco.user.js`.
+Run them in that order: the v1.2 report embeds the current browser results and, when present, the live R135 startup smoke note in `benchmarks/live-smoke.md`. Re-run `benchmark-v12.mjs` after the final build so its artifact size/hash, integrity checks and numbers match `dist/bco.user.js`. The v1.1 report in `benchmarks/v1.1-report.md` is historical; `scripts/benchmark-v11.mjs` remains for history and needs the v1.1 dist to reproduce v1.1 numbers.
 
 ## Modules
 
@@ -50,12 +50,12 @@ Production startup order (6 modules):
 
 | Module | Area | Main work |
 | --- | --- | --- |
-| `chat-retention` | Chat | 50 active messages, 300 lightweight records, collapsed-section protection, archived reply lookup/restore, `searchChat` |
-| `memory` | Memory | 200-entry sent-history cap, R135 memo-cache cleanup on room leave/dispose, online-character cleanup |
+| `chat-retention` | Chat | 50 active messages, 300-record ring archive, pure-log and collapsed-section fast paths, collapsed-section protection, archived reply lookup/restore, `searchChat` |
+| `memory` | Memory | R135 memo-cache cleanup on room leave/dispose, online-character cleanup. `ChatRoomLastMessage` is game-owned and never trimmed |
 | `rendering` | Rendering | One input-resize update per animation frame |
-| `rendering-text` | Rendering | Bounded 256-entry `fragmentText` cache keyed by font/text/width |
+| `rendering-text` | Rendering | Bounded 256-entry `fragmentText` and `GetWrapTextSize` caches keyed by font/text/width (and maxLine) |
 | `runtime` | Runtime | Skip `ServerSendQueueProcess` base pump when the send queue is empty |
-| `networking` | Networking | Read-only send/connection counters, bounded echo confirmation, disconnect warning |
+| `networking` | Networking | Read-only send/connection counters, bounded echo confirmation with lazy 30 s TTL for emitted entries, disconnect warning |
 
 All modules are registered in `src/entry/userscript.js` and documented in [`ARCHITECTURE-MAP.md`](ARCHITECTURE-MAP.md).
 

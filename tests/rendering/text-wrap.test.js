@@ -1,16 +1,21 @@
 import { describe, it, expect, vi } from 'vitest';
 import {
   createTextWrapCache,
+  createKeyedTextWrapCache,
+  createKeyedWrapSizeCache,
   createTextWrapController,
+  createWrapSizeController,
   createRenderingTextModule,
   renderingTextModules,
   TEXT_WRAP_PRIORITY,
   TEXT_WRAP_TARGET,
+  TEXT_WRAP_SIZE_PRIORITY,
+  TEXT_WRAP_SIZE_TARGET,
 } from '../../src/optimisations/rendering/text-wrap.js';
 import { renderingModules } from '../../src/optimisations/rendering/index.js';
 import { BCO_LIMITS } from '../../src/shared/constants.js';
 
-function createFakeEnv({ hookResult = true, font = '12px Arial' } = {}) {
+function createFakeEnv({ hookResult = true, font = '12px Arial', denyTargets = [] } = {}) {
   const hooks = {};
   const counters = new Map();
   const errors = [];
@@ -34,7 +39,7 @@ function createFakeEnv({ hookResult = true, font = '12px Arial' } = {}) {
   const ctx = {
     win,
     hook: vi.fn((target, priority, callback) => {
-      if (!hookResult) return false;
+      if (!hookResult || denyTargets.includes(target)) return false;
       hooks[target] = { priority, callback };
       return true;
     }),
@@ -63,7 +68,75 @@ function invoke(hook, args, base, thisArg = undefined) {
   return hook.call(thisArg, args, next);
 }
 
-describe('createTextWrapCache', () => {
+/** Canvas whose measureText width scales with the font size (7 px per char at 12px). */
+function createMeasureCanvas(font = '36px Arial') {
+  const stats = { measureCalls: 0 };
+  const canvas = {
+    font,
+    measureText(text) {
+      stats.measureCalls += 1;
+      const size = Number.parseInt(this.font, 10) || 12;
+      return { width: String(text).length * 7 * (size / 12) };
+    },
+  };
+  return { canvas, stats };
+}
+
+/** Exact R135 fragmentText algorithm (Drawing.js:899-931). */
+function r135FragmentText(canvas, text, maxWidth) {
+  let words = text.split(' ');
+  const lines = [];
+  let line = '';
+  if (canvas.measureText(text).width < maxWidth) return [text];
+  while (words.length > 0) {
+    while (canvas.measureText(words[0]).width >= maxWidth) {
+      const temp = words[0];
+      words[0] = temp.slice(0, -1);
+      if (words.length > 1) words[1] = temp.slice(-1) + words[1];
+      else words.push(temp.slice(-1));
+    }
+    if (canvas.measureText(line + words[0]).width < maxWidth) {
+      line += `${words.shift()} `;
+    } else {
+      lines.push(line);
+      line = '';
+    }
+    if (words.length === 0) lines.push(line);
+  }
+  return lines;
+}
+
+const EMPTY_WRAP_SIZE = {
+  hookRegistered: false,
+  cacheSize: 0,
+  cacheLimit: BCO_LIMITS.RENDER_WRAP_SIZE_CACHE_ENTRIES,
+  hits: 0,
+  misses: 0,
+  evictions: 0,
+};
+
+function expectedModuleStats(overrides = {}) {
+  return {
+    hookRegistered: true,
+    cacheSize: 0,
+    cacheLimit: BCO_LIMITS.RENDER_TEXT_CACHE_ENTRIES,
+    hits: 0,
+    misses: 0,
+    evictions: 0,
+    wrapSizeHookRegistered: true,
+    wrapSize: {
+      hookRegistered: true,
+      cacheSize: 0,
+      cacheLimit: BCO_LIMITS.RENDER_WRAP_SIZE_CACHE_ENTRIES,
+      hits: 0,
+      misses: 0,
+      evictions: 0,
+    },
+    ...overrides,
+  };
+}
+
+describe('createTextWrapCache (string-key API)', () => {
   it('stores, counts hits/misses and evicts the oldest entries at the limit', () => {
     const cache = createTextWrapCache({ limit: 2 });
     expect(cache.limit).toBe(2);
@@ -98,6 +171,137 @@ describe('createTextWrapCache', () => {
 
     const fallback = createTextWrapCache({ limit: 0 });
     expect(fallback.limit).toBe(BCO_LIMITS.RENDER_TEXT_CACHE_ENTRIES);
+  });
+});
+
+describe('createKeyedTextWrapCache', () => {
+  it('keys entries by font, text and width without delimiter collisions', () => {
+    const cache = createKeyedTextWrapCache({ limit: 8 });
+    cache.set('12px Arial', 'a|b', 100, ['one']);
+    cache.set('12px Arial', 'a', 'b|100', ['not-a-collision']);
+
+    expect(cache.get('12px Arial', 'a|b', 100)).toEqual(['one']);
+    expect(cache.get('12px Arial', 'a', 'b|100')).toEqual(['not-a-collision']);
+    expect(cache.get('12px Arial', 'a|b', 101)).toBeNull();
+    expect(cache.get('13px Arial', 'a|b', 100)).toBeNull();
+    expect(cache.size).toBe(2);
+    expect(cache.hits).toBe(2);
+    expect(cache.misses).toBe(2);
+  });
+
+  it('counts misses per key part and keeps numeric keys distinct', () => {
+    const cache = createKeyedTextWrapCache({ limit: 4 });
+    cache.set('f', 't', 100, ['a']);
+    expect(cache.get('x', 't', 100)).toBeNull();
+    expect(cache.get('f', 'x', 100)).toBeNull();
+    expect(cache.get('f', 't', 200)).toBeNull();
+    expect(cache.get('f', 't', 100)).toEqual(['a']);
+    expect(cache.get('f', 't', '100')).toBeNull();
+    expect(cache.misses).toBe(4);
+    expect(cache.hits).toBe(1);
+  });
+
+  it('evicts the oldest entry at the limit, updates in place and cleans empty branches', () => {
+    const cache = createKeyedTextWrapCache({ limit: 2 });
+    cache.set('f1', 't1', 10, ['A']);
+    cache.set('f1', 't1', 20, ['B']);
+    expect(cache.evictions).toBe(0);
+
+    // Replacing an existing key does not evict and keeps its FIFO position.
+    cache.set('f1', 't1', 10, ['A2']);
+    expect(cache.size).toBe(2);
+    expect(cache.evictions).toBe(0);
+    expect(cache.get('f1', 't1', 10)).toEqual(['A2']);
+
+    // Third distinct key evicts the oldest ('t1', 10).
+    expect(cache.set('f2', 't2', 30, ['C'])).toBe(1);
+    expect(cache.size).toBe(2);
+    expect(cache.evictions).toBe(1);
+    expect(cache.get('f1', 't1', 10)).toBeNull();
+    expect(cache.get('f1', 't1', 20)).toEqual(['B']);
+    expect(cache.get('f2', 't2', 30)).toEqual(['C']);
+
+    cache.clear();
+    expect(cache.size).toBe(0);
+    expect(cache.get('f2', 't2', 30)).toBeNull();
+  });
+
+  it('handles a limit of one and uses the safe default limit', () => {
+    const cache = createKeyedTextWrapCache({ limit: 1 });
+    cache.set('f', 'a', 1, ['A']);
+    cache.set('f', 'b', 2, ['B']);
+    expect(cache.size).toBe(1);
+    expect(cache.get('f', 'a', 1)).toBeNull();
+    expect(cache.get('f', 'b', 2)).toEqual(['B']);
+
+    const fallback = createKeyedTextWrapCache({ limit: 0 });
+    expect(fallback.limit).toBe(BCO_LIMITS.RENDER_TEXT_CACHE_ENTRIES);
+  });
+
+  it('re-inserts correctly when eviction prunes the same font and text branch at limit one', () => {
+    const cache = createKeyedTextWrapCache({ limit: 1 });
+    cache.set('f', 't', 10, ['A']);
+    expect(cache.get('f', 't', 10)).toEqual(['A']);
+    expect(cache.set('f', 't', 20, ['B'])).toBe(1);
+    expect(cache.size).toBe(1);
+    expect(cache.get('f', 't', 10)).toBeNull();
+    expect(cache.get('f', 't', 20)).toEqual(['B']);
+    expect(cache.set('f', 't', 30, ['C'])).toBe(1);
+    expect(cache.get('f', 't', 20)).toBeNull();
+    expect(cache.get('f', 't', 30)).toEqual(['C']);
+  });
+});
+
+describe('createKeyedWrapSizeCache', () => {
+  it('keys entries by starting font, text, width and maxLine', () => {
+    const cache = createKeyedWrapSizeCache({ limit: 8 });
+    cache.set('36px Arial', 'text', 200, 2, '20px arial');
+    expect(cache.get('36px Arial', 'text', 200, 2)).toBe('20px arial');
+    expect(cache.get('36px Arial', 'text', 200, 3)).toBeNull();
+    expect(cache.get('36px Arial', 'text', 201, 2)).toBeNull();
+    expect(cache.get('36px Arial', 'other', 200, 2)).toBeNull();
+    expect(cache.get('30px Arial', 'text', 200, 2)).toBeNull();
+    expect(cache.hits).toBe(1);
+    expect(cache.misses).toBe(4);
+  });
+
+  it('evicts oldest entries at the limit, updates in place and clears', () => {
+    const cache = createKeyedWrapSizeCache({ limit: 2 });
+    cache.set('36px Arial', 'a', 100, 2, '18px arial');
+    cache.set('36px Arial', 'a', 100, 3, '24px arial');
+    expect(cache.size).toBe(2);
+    expect(cache.evictions).toBe(0);
+
+    cache.set('36px Arial', 'a', 100, 2, '16px arial');
+    expect(cache.evictions).toBe(0);
+    expect(cache.get('36px Arial', 'a', 100, 2)).toBe('16px arial');
+
+    expect(cache.set('36px Arial', 'b', 100, 2, '10px arial')).toBe(1);
+    expect(cache.size).toBe(2);
+    expect(cache.evictions).toBe(1);
+    expect(cache.get('36px Arial', 'a', 100, 2)).toBeNull();
+    expect(cache.get('36px Arial', 'a', 100, 3)).toBe('24px arial');
+    expect(cache.get('36px Arial', 'b', 100, 2)).toBe('10px arial');
+
+    cache.clear();
+    expect(cache.size).toBe(0);
+    expect(cache.get('36px Arial', 'b', 100, 2)).toBeNull();
+
+    const fallback = createKeyedWrapSizeCache({ limit: Number.NaN });
+    expect(fallback.limit).toBe(BCO_LIMITS.RENDER_WRAP_SIZE_CACHE_ENTRIES);
+  });
+
+  it('re-inserts correctly when eviction prunes the same font, text and width branch at limit one', () => {
+    const cache = createKeyedWrapSizeCache({ limit: 1 });
+    cache.set('f', 't', 100, 2, '20px arial');
+    expect(cache.get('f', 't', 100, 2)).toBe('20px arial');
+    expect(cache.set('f', 't', 100, 3, '24px arial')).toBe(1);
+    expect(cache.size).toBe(1);
+    expect(cache.get('f', 't', 100, 2)).toBeNull();
+    expect(cache.get('f', 't', 100, 3)).toBe('24px arial');
+    expect(cache.set('f', 't', 100, 4, '18px arial')).toBe(1);
+    expect(cache.get('f', 't', 100, 3)).toBeNull();
+    expect(cache.get('f', 't', 100, 4)).toBe('18px arial');
   });
 });
 
@@ -266,6 +470,28 @@ describe('fragmentText wrap cache controller', () => {
     }
   });
 
+  it('prefers the global lexical drawing context when both canvases expose a font', () => {
+    const env = createFakeEnv({ font: '10px WindowFont' });
+    const controller = createTextWrapController({ win: env.win, diagnostics: env.diagnostics });
+    const base = vi.fn(function baseFragmentText(text, maxWidth) {
+      return [`${globalThis.MainCanvas.font}|${text}|${maxWidth}`];
+    });
+    const hadGlobal = Object.prototype.hasOwnProperty.call(globalThis, 'MainCanvas');
+    const previousGlobal = globalThis.MainCanvas;
+    globalThis.MainCanvas = { font: '20px LexicalFont' };
+    try {
+      const result = invoke(controller.hook, ['both fonts', 50], base);
+      expect(result[0]).toBe('20px LexicalFont|both fonts|50');
+      globalThis.MainCanvas.font = '22px LexicalFont';
+      const after = invoke(controller.hook, ['both fonts', 50], base);
+      expect(after[0]).toBe('22px LexicalFont|both fonts|50');
+      expect(base).toHaveBeenCalledTimes(2);
+    } finally {
+      if (hadGlobal) globalThis.MainCanvas = previousGlobal;
+      else delete globalThis.MainCanvas;
+    }
+  });
+
   it('preserves this, arguments and return values and calls next once per miss', () => {
     const env = createFakeEnv();
     const controller = createTextWrapController({ win: env.win, diagnostics: env.diagnostics });
@@ -308,6 +534,21 @@ describe('fragmentText wrap cache controller', () => {
     expect(env.errors[0].message).toMatch(/cache/i);
   });
 
+  it('bypasses the cache safely if only cache store fails', () => {
+    const env = createFakeEnv();
+    const controller = createTextWrapController({ win: env.win, diagnostics: env.diagnostics });
+    const base = createBase(env.win);
+    controller.cache.set = () => {
+      throw new Error('cache set failed');
+    };
+
+    expect(invoke(controller.hook, ['text', 20], base)).toEqual(['12px Arial|text', 'w=20']);
+    expect(invoke(controller.hook, ['text', 20], base)).toEqual(['12px Arial|text', 'w=20']);
+    expect(base).toHaveBeenCalledTimes(2);
+    expect(env.errors).toHaveLength(1);
+    expect(env.errors[0].message).toMatch(/store/i);
+  });
+
   it('clears cached entries on dispose and delegates afterwards', () => {
     const env = createFakeEnv();
     const controller = createTextWrapController({ win: env.win, diagnostics: env.diagnostics });
@@ -329,10 +570,302 @@ describe('fragmentText wrap cache controller', () => {
     expect(base).toHaveBeenCalledTimes(2);
     expect(controller.getStats().cacheSize).toBe(0);
   });
+
+  it('clearCache drops entries but keeps statistics', () => {
+    const env = createFakeEnv();
+    const controller = createTextWrapController({ win: env.win, diagnostics: env.diagnostics });
+    const base = createBase(env.win);
+    invoke(controller.hook, ['x', 10], base);
+    invoke(controller.hook, ['x', 10], base);
+    controller.clearCache();
+    expect(controller.getStats()).toMatchObject({ cacheSize: 0, hits: 1, misses: 1 });
+    invoke(controller.hook, ['x', 10], base);
+    expect(base).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('GetWrapTextSize cache controller', () => {
+  it('caches the resulting font and skips the base call on hits', () => {
+    const env = createFakeEnv({ font: '36px Arial' });
+    const controller = createWrapSizeController({ win: env.win, diagnostics: env.diagnostics });
+    const base = vi.fn(function baseGetWrapTextSize() {
+      env.win.MainCanvas.font = '20px arial';
+      return undefined;
+    });
+    const next = vi.fn((nextArgs) => base(...nextArgs));
+
+    const first = controller.hook(['long text', 200, 2], next);
+    expect(first).toBeUndefined();
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(env.win.MainCanvas.font).toBe('20px arial');
+
+    // Reset the font to the starting font; a hit reproduces the final font
+    // without calling the base function.
+    env.win.MainCanvas.font = '36px Arial';
+    const second = controller.hook(['long text', 200, 2], next);
+    expect(second).toBeUndefined();
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(env.win.MainCanvas.font).toBe('20px arial');
+
+    expect(controller.getStats()).toEqual({
+      cacheSize: 1,
+      cacheLimit: BCO_LIMITS.RENDER_WRAP_SIZE_CACHE_ENTRIES,
+      hits: 1,
+      misses: 1,
+      evictions: 0,
+    });
+  });
+
+  it('caches an unchanged font and returns the base return value unchanged', () => {
+    const env = createFakeEnv({ font: '14px Arial' });
+    const controller = createWrapSizeController({ win: env.win, diagnostics: env.diagnostics });
+    const marker = { from: 'base' };
+    const base = vi.fn(() => marker);
+    const next = vi.fn((nextArgs) => base(...nextArgs));
+
+    const first = controller.hook(['short', 800, 2], next);
+    expect(first).toBe(marker);
+    expect(env.win.MainCanvas.font).toBe('14px Arial');
+
+    env.win.MainCanvas.font = '14px Arial';
+    const second = controller.hook(['short', 800, 2], next);
+    expect(second).toBeUndefined();
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(env.win.MainCanvas.font).toBe('14px Arial');
+    expect(controller.getStats()).toMatchObject({ hits: 1, misses: 1, cacheSize: 1 });
+  });
+
+  it('treats starting font, text, width and maxLine changes as misses', () => {
+    const env = createFakeEnv({ font: '36px Arial' });
+    const controller = createWrapSizeController({ win: env.win, diagnostics: env.diagnostics });
+    const base = vi.fn(function baseGetWrapTextSize(text, width, maxLine) {
+      env.win.MainCanvas.font = `${maxLine}-${width}-${text.length}px arial`;
+      return undefined;
+    });
+    const next = vi.fn((args) => base(...args));
+    const call = (text, width, maxLine) => controller.hook([text, width, maxLine], next);
+
+    call('alpha', 200, 2);
+    call('beta', 200, 2);
+    call('alpha', 220, 2);
+    call('alpha', 200, 3);
+    env.win.MainCanvas.font = '30px Arial';
+    call('alpha', 200, 2);
+    expect(base).toHaveBeenCalledTimes(5);
+
+    // Repeating the first key at its starting font is a hit.
+    env.win.MainCanvas.font = '36px Arial';
+    call('alpha', 200, 2);
+    expect(base).toHaveBeenCalledTimes(5);
+    expect(env.win.MainCanvas.font).toBe('2-200-5px arial');
+    expect(controller.getStats()).toMatchObject({ hits: 1, misses: 5, cacheSize: 5 });
+  });
+
+  it('keeps the cache bounded and evicts the oldest entry', () => {
+    const env = createFakeEnv({ font: '36px Arial' });
+    const controller = createWrapSizeController({ win: env.win, diagnostics: env.diagnostics, limit: 2 });
+    const base = vi.fn(function baseGetWrapTextSize(text) {
+      env.win.MainCanvas.font = '20px arial';
+      return text;
+    });
+    const next = vi.fn((args) => base(...args));
+
+    controller.hook(['one', 100, 2], next);
+    controller.hook(['two', 100, 2], next);
+    controller.hook(['three', 100, 2], next);
+    expect(controller.getStats()).toEqual({
+      cacheSize: 2,
+      cacheLimit: 2,
+      hits: 0,
+      misses: 3,
+      evictions: 1,
+    });
+
+    env.win.MainCanvas.font = '36px Arial';
+    controller.hook(['one', 100, 2], next);
+    expect(base).toHaveBeenCalledTimes(4);
+    expect(controller.getStats().evictions).toBe(2);
+  });
+
+  it('bypasses non-finite/missing arguments, missing canvas or font, and non-string text', () => {
+    const env = createFakeEnv({ font: '36px Arial' });
+    const controller = createWrapSizeController({ win: env.win, diagnostics: env.diagnostics });
+    const base = vi.fn(function baseGetWrapTextSize() {
+      if (env.win.MainCanvas) env.win.MainCanvas.font = '20px arial';
+      return 'ok';
+    });
+    const next = vi.fn((args) => base(...args));
+
+    expect(controller.hook([42, 100, 2], next)).toBe('ok');
+    expect(controller.hook(['text', Number.NaN, 2], next)).toBe('ok');
+    expect(controller.hook(['text', 100, Infinity], next)).toBe('ok');
+    expect(controller.hook(['text', 100, '2'], next)).toBe('ok');
+    expect(next).toHaveBeenCalledTimes(4);
+    expect(controller.getStats().cacheSize).toBe(0);
+
+    env.win.MainCanvas = { font: '' };
+    controller.hook(['text', 100, 2], next);
+    delete env.win.MainCanvas;
+    controller.hook(['text', 100, 2], next);
+    expect(next).toHaveBeenCalledTimes(6);
+    expect(controller.getStats().cacheSize).toBe(0);
+    expect(env.errors).toEqual([]);
+  });
+
+  it('propagates base errors unchanged and caches nothing', () => {
+    const env = createFakeEnv({ font: '36px Arial' });
+    const controller = createWrapSizeController({ win: env.win, diagnostics: env.diagnostics });
+    const error = new Error('GetWrapTextSize exploded');
+    const base = vi.fn(() => {
+      throw error;
+    });
+    const next = vi.fn((args) => base(...args));
+
+    expect(() => controller.hook(['boom', 100, 2], next)).toThrow(error);
+    expect(() => controller.hook(['boom', 100, 2], next)).toThrow(error);
+    expect(base).toHaveBeenCalledTimes(2);
+    expect(controller.getStats().cacheSize).toBe(0);
+    expect(env.errors).toEqual([]);
+  });
+
+  it('bypasses the cache safely if its operations fail', () => {
+    const env = createFakeEnv({ font: '36px Arial' });
+    const controller = createWrapSizeController({ win: env.win, diagnostics: env.diagnostics });
+    const base = vi.fn(function baseGetWrapTextSize() {
+      env.win.MainCanvas.font = '20px arial';
+      return undefined;
+    });
+    const next = vi.fn((args) => base(...args));
+    controller.cache.get = () => {
+      throw new Error('size cache get failed');
+    };
+    controller.cache.set = () => {
+      throw new Error('size cache set failed');
+    };
+
+    controller.hook(['text', 100, 2], next);
+    controller.hook(['text', 100, 2], next);
+    expect(base).toHaveBeenCalledTimes(2);
+    expect(env.errors).toHaveLength(1);
+    expect(env.errors[0].message).toMatch(/cache/i);
+  });
+
+  it('clears entries on dispose and delegates afterwards without changing the font', () => {
+    const env = createFakeEnv({ font: '36px Arial' });
+    const controller = createWrapSizeController({ win: env.win, diagnostics: env.diagnostics });
+    const base = vi.fn(function baseGetWrapTextSize() {
+      env.win.MainCanvas.font = '20px arial';
+      return undefined;
+    });
+    const next = vi.fn((args) => base(...args));
+
+    controller.hook(['text', 100, 2], next);
+    controller.clearCache();
+    expect(controller.getStats()).toMatchObject({ cacheSize: 0, hits: 0, misses: 1 });
+
+    controller.hook(['text', 100, 2], next);
+    expect(base).toHaveBeenCalledTimes(2);
+
+    controller.dispose();
+    expect(controller.getStats()).toEqual({
+      cacheSize: 0,
+      cacheLimit: BCO_LIMITS.RENDER_WRAP_SIZE_CACHE_ENTRIES,
+      hits: 0,
+      misses: 0,
+      evictions: 0,
+    });
+    env.win.MainCanvas.font = '36px Arial';
+    controller.hook(['text', 100, 2], next);
+    expect(base).toHaveBeenCalledTimes(3);
+    expect(env.win.MainCanvas.font).toBe('20px arial');
+  });
+
+  it('matches R135 GetWrapTextSize final fonts across recursive shrink steps and reuses results', () => {
+    const canvasEnv = createMeasureCanvas('36px Arial');
+    const canvas = canvasEnv.canvas;
+    const texts = [
+      'A hint that might wrap over two lines in the padlock dialog',
+      'Password hint: the secret word is in the sentence, think',
+      'ClubCard title text that shrinks to fit two lines neatly',
+    ];
+    const widths = [190, 220, 280];
+    const maxLine = 2;
+
+    /** Raw R135 base with recursion going through `callSize`. */
+    function makeBase(callSize) {
+      function baseGetWrapTextSize(text, width, limit) {
+        if (canvas.measureText(text).width <= width) return;
+        const words = r135FragmentText(canvas, text, width);
+        let line = '';
+        let lineCount = 1;
+        for (let n = 0; n < words.length; n++) {
+          const testLine = line + words[n] + ' ';
+          if (canvas.measureText(testLine).width > width && n > 0) {
+            line = words[n] + ' ';
+            lineCount++;
+          } else line = testLine;
+        }
+        if (lineCount > limit) {
+          canvas.font = `${Number.parseInt(canvas.font.substring(0, 2), 10) - 2}px arial`;
+          callSize(text, width, limit);
+        }
+      }
+      return baseGetWrapTextSize;
+    }
+
+    const rawFonts = [];
+    const rawBase = makeBase((text, width, limit) => rawBase(text, width, limit));
+    for (let i = 0; i < texts.length; i++) {
+      canvas.font = '36px Arial';
+      rawBase(texts[i], widths[i], maxLine);
+      rawFonts.push(canvas.font);
+    }
+    expect(rawFonts.every((font) => font !== '36px Arial')).toBe(true);
+
+    const env = createFakeEnv({ font: '36px Arial' });
+    env.win.MainCanvas = canvas;
+    const controller = createWrapSizeController({ win: env.win, diagnostics: env.diagnostics });
+    const hookedBase = makeBase((text, width, limit) =>
+      controller.hook([text, width, limit], (args) => hookedBase(args[0], args[1], args[2])),
+    );
+    const callSize = (text, width, limit) =>
+      controller.hook([text, width, limit], (args) => hookedBase(args[0], args[1], args[2]));
+
+    const cachedFonts = [];
+    for (let i = 0; i < texts.length; i++) {
+      canvas.font = '36px Arial';
+      callSize(texts[i], widths[i], maxLine);
+      cachedFonts.push(canvas.font);
+    }
+    expect(cachedFonts).toEqual(rawFonts);
+
+    // Second pass through the same inputs must not measure or call the base again.
+    const measureBefore = canvasEnv.stats.measureCalls;
+    const statsBefore = controller.getStats();
+    for (let i = 0; i < texts.length; i++) {
+      canvas.font = '36px Arial';
+      callSize(texts[i], widths[i], maxLine);
+      expect(canvas.font).toBe(rawFonts[i]);
+    }
+    expect(canvasEnv.stats.measureCalls).toBe(measureBefore);
+    expect(controller.getStats().misses).toBe(statsBefore.misses);
+    expect(controller.getStats().hits).toBe(statsBefore.hits + texts.length);
+
+    // A different starting font is a miss and produces the raw result for that font.
+    canvas.font = '24px Arial';
+    const raw24 = (() => {
+      const base24 = makeBase((text, width, limit) => base24(text, width, limit));
+      base24(texts[0], widths[0], maxLine);
+      return canvas.font;
+    })();
+    canvas.font = '24px Arial';
+    callSize(texts[0], widths[0], maxLine);
+    expect(canvas.font).toBe(raw24);
+  });
 });
 
 describe('rendering-text module', () => {
-  it('exports one production module and registers fragmentText at priority 0', () => {
+  it('exports one production module and registers fragmentText and GetWrapTextSize at priority 0', () => {
     expect(Array.isArray(renderingTextModules)).toBe(true);
     expect(renderingTextModules).toHaveLength(1);
     const [module] = renderingTextModules;
@@ -348,56 +881,95 @@ describe('rendering-text module', () => {
     expect(() => fresh.init(env.ctx)).not.toThrow();
     expect(TEXT_WRAP_TARGET).toBe('fragmentText');
     expect(TEXT_WRAP_PRIORITY).toBe(0);
-    expect(env.ctx.hook).toHaveBeenCalledTimes(1);
+    expect(TEXT_WRAP_SIZE_TARGET).toBe('GetWrapTextSize');
+    expect(TEXT_WRAP_SIZE_PRIORITY).toBe(0);
+    expect(env.ctx.hook).toHaveBeenCalledTimes(2);
     expect(env.ctx.hook.mock.calls[0][0]).toBe('fragmentText');
     expect(env.ctx.hook.mock.calls[0][1]).toBe(0);
     expect(typeof env.ctx.hook.mock.calls[0][2]).toBe('function');
+    expect(env.ctx.hook.mock.calls[1][0]).toBe('GetWrapTextSize');
+    expect(env.ctx.hook.mock.calls[1][1]).toBe(0);
+    expect(typeof env.ctx.hook.mock.calls[1][2]).toBe('function');
     expect(env.ctx.onDispose).toHaveBeenCalledTimes(1);
-    expect(fresh.getStats()).toEqual({
-      hookRegistered: true,
-      cacheSize: 0,
-      cacheLimit: BCO_LIMITS.RENDER_TEXT_CACHE_ENTRIES,
-      hits: 0,
-      misses: 0,
-      evictions: 0,
-    });
+    expect(fresh.getStats()).toEqual(expectedModuleStats());
   });
 
-  it('caches through the registered hook and exposes stats', () => {
+  it('caches through the registered hooks and exposes stats', () => {
     const env = createFakeEnv();
     const module = createRenderingTextModule();
     module.init(env.ctx);
     const hook = env.hooks.fragmentText.callback;
+    const sizeHook = env.hooks.GetWrapTextSize.callback;
     const base = createBase(env.win);
 
     invoke(hook, ['wrapped label', 120], base);
     invoke(hook, ['wrapped label', 120], base);
     expect(base).toHaveBeenCalledTimes(1);
-    expect(module.getStats()).toEqual({
-      hookRegistered: true,
-      cacheSize: 1,
-      cacheLimit: BCO_LIMITS.RENDER_TEXT_CACHE_ENTRIES,
-      hits: 1,
-      misses: 1,
-      evictions: 0,
+
+    const sizeBase = vi.fn(function baseSize() {
+      env.win.MainCanvas.font = '24px arial';
+      return undefined;
     });
+    const next = (args) => sizeBase(...args);
+    sizeHook(['size label', 200, 2], next);
+    env.win.MainCanvas.font = '12px Arial';
+    sizeHook(['size label', 200, 2], next);
+    expect(sizeBase).toHaveBeenCalledTimes(1);
+    expect(env.win.MainCanvas.font).toBe('24px arial');
+
+    expect(module.getStats()).toEqual(
+      expectedModuleStats({
+        cacheSize: 1,
+        hits: 1,
+        misses: 1,
+        wrapSize: {
+          hookRegistered: true,
+          cacheSize: 1,
+          cacheLimit: BCO_LIMITS.RENDER_WRAP_SIZE_CACHE_ENTRIES,
+          hits: 1,
+          misses: 1,
+          evictions: 0,
+        },
+      }),
+    );
 
     module.clearCache();
     expect(module.getStats().cacheSize).toBe(0);
+    expect(module.getStats().wrapSize.cacheSize).toBe(0);
     invoke(hook, ['wrapped label', 120], base);
     expect(base).toHaveBeenCalledTimes(2);
   });
 
-  it('reports hookRegistered false without errors when the target is missing', () => {
+  it('stays active when GetWrapTextSize is missing while caching fragmentText', () => {
+    const env = createFakeEnv({ denyTargets: ['GetWrapTextSize'] });
+    const module = createRenderingTextModule();
+    expect(() => module.init(env.ctx)).not.toThrow();
+    expect(module.getStats()).toEqual(
+      expectedModuleStats({
+        wrapSizeHookRegistered: false,
+        wrapSize: { ...EMPTY_WRAP_SIZE, hookRegistered: false },
+      }),
+    );
+    expect(env.errors).toEqual([]);
+    expect(env.hooks.fragmentText).toBeTruthy();
+    expect(env.hooks.GetWrapTextSize).toBeUndefined();
+  });
+
+  it('reports hookRegistered false without errors when all targets are missing', () => {
     const env = createFakeEnv({ hookResult: false });
     const module = createRenderingTextModule();
     expect(() => module.init(env.ctx)).not.toThrow();
-    expect(module.getStats().hookRegistered).toBe(false);
-    expect(module.getStats().cacheSize).toBe(0);
+    expect(module.getStats()).toEqual(
+      expectedModuleStats({
+        hookRegistered: false,
+        wrapSizeHookRegistered: false,
+        wrapSize: { ...EMPTY_WRAP_SIZE, hookRegistered: false },
+      }),
+    );
     expect(env.errors).toEqual([]);
   });
 
-  it('clears the cache and resets stats on dispose and can be re-initialised', () => {
+  it('clears caches and resets stats on dispose and can be re-initialised', () => {
     const env = createFakeEnv();
     const module = createRenderingTextModule();
     module.init(env.ctx);
@@ -406,27 +978,20 @@ describe('rendering-text module', () => {
     expect(module.getStats().cacheSize).toBe(1);
 
     for (const fn of env.disposeCallbacks) fn();
-    expect(module.getStats()).toEqual({
-      hookRegistered: true,
-      cacheSize: 0,
-      cacheLimit: BCO_LIMITS.RENDER_TEXT_CACHE_ENTRIES,
-      hits: 0,
-      misses: 0,
-      evictions: 0,
-    });
+    expect(module.getStats()).toEqual(expectedModuleStats());
 
     module.dispose();
-    expect(module.getStats()).toEqual({
-      hookRegistered: false,
-      cacheSize: 0,
-      cacheLimit: BCO_LIMITS.RENDER_TEXT_CACHE_ENTRIES,
-      hits: 0,
-      misses: 0,
-      evictions: 0,
-    });
+    expect(module.getStats()).toEqual(
+      expectedModuleStats({
+        hookRegistered: false,
+        wrapSizeHookRegistered: false,
+        wrapSize: { ...EMPTY_WRAP_SIZE, hookRegistered: false },
+      }),
+    );
 
     expect(() => module.init(env.ctx)).not.toThrow();
     expect(module.getStats().hookRegistered).toBe(true);
+    expect(module.getStats().wrapSizeHookRegistered).toBe(true);
   });
 
   it('does not throw when the hook manager throws during init', () => {
@@ -437,7 +1002,13 @@ describe('rendering-text module', () => {
     const module = createRenderingTextModule();
 
     expect(() => module.init(env.ctx)).not.toThrow();
-    expect(module.getStats().hookRegistered).toBe(false);
+    expect(module.getStats()).toEqual(
+      expectedModuleStats({
+        hookRegistered: false,
+        wrapSizeHookRegistered: false,
+        wrapSize: { ...EMPTY_WRAP_SIZE, hookRegistered: false },
+      }),
+    );
     expect(env.errors).toHaveLength(1);
   });
 

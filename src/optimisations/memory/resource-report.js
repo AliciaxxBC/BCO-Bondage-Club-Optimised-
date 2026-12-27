@@ -1,25 +1,28 @@
 /**
  * On-demand resource statistics.
  *
+ * `sentHistory` reports the live length of the game-owned
+ * `ChatRoomLastMessage` array. BCO does not cap or trim it: R135 uses its
+ * length as a speech counter for auto-punish items as well as PageUp/PageDown
+ * recall, so trimming it breaks gameplay.
+ *
  * BCO intentionally does not clear Bondage Club image caches here:
  * BC already purges `DrawImageCache` and `GLDrawImageCache` from
  * `TimerProcess` (hourly purge with a 30 minute unused threshold), and CRABS
  * already prunes caches on room transitions. This report only observes sizes
  * when `getStats()` is requested, for debugging long-session growth.
  */
-import { BCO_LIMITS } from '../../shared/constants.js';
 
 /**
  * @param {unknown} win
- * @returns {{ length: number | null, limit: number }}
+ * @returns {{ length: number | null }}
  */
 function readSentHistory(win) {
-  const limit = BCO_LIMITS.SENT_MESSAGE_HISTORY;
   try {
     const history = win ? win.ChatRoomLastMessage : null;
-    return { length: Array.isArray(history) ? history.length : null, limit };
+    return { length: Array.isArray(history) ? history.length : null };
   } catch {
-    return { length: null, limit };
+    return { length: null };
   }
 }
 
@@ -97,7 +100,7 @@ function readHeapMB(win) {
  *
  * @param {unknown} win - Game window (or a test double).
  * @returns {{
- *   sentHistory: { length: number | null, limit: number },
+ *   sentHistory: { length: number | null },
  *   onlineCharacters: number | null,
  *   imageCaches: { draw: number | null, glDraw: number | null },
  *   heapMB: number | null,

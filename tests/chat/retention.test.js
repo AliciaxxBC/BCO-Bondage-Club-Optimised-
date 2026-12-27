@@ -3,6 +3,7 @@ import {
   countRenderedMessages,
   createChatRetentionModule,
 } from '../../src/optimisations/chat/index.js';
+import { extractRecord } from '../../src/optimisations/chat/retention.js';
 import { BCO_LIMITS } from '../../src/shared/constants.js';
 
 const CLIENT_HEIGHT = 40;
@@ -623,16 +624,24 @@ describe('chat retention module', () => {
     expect(sim.state.appendArgs[0]).toBe(div);
   });
 
-  it('keeps the archive while the chat wrapper is only hidden, and clears it when removed', () => {
+  it('keeps the archive while the chat wrapper is only hidden, removes the restored node on clear, and clears the archive when removed', () => {
     const sim = createSim({ preserveChat: true });
     const { mod } = installModule({ activeLimit: 3, archiveLimit: 10 });
 
     for (let i = 1; i <= 5; i += 1) sim.displayMessage(data(i));
     expect(mod.getStats().archiveSize).toBe(2);
 
+    // Restore an archived reply target, then clear while PreserveChat hides the wrapper.
+    const archivedTarget = window.ChatRoomMessageGetById('m-1');
+    window.ChatRoomScrollToReplyID(archivedTarget);
+    expect(mod.getStats().restoredVisible).toBe(true);
+    expect(sim.currentLog().querySelectorAll('[data-bco-restored="true"]')).toHaveLength(1);
+
     window.ChatRoomClearAllElements();
     expect(sim.state.wrapper.hasAttribute('hidden')).toBe(true);
     expect(sim.currentLog()).not.toBeNull();
+    expect(sim.currentLog().querySelectorAll('[data-bco-restored="true"]')).toHaveLength(0);
+    expect(mod.getStats().restoredVisible).toBe(false);
     expect(window.ChatRoomMessageGetById('m-1')).not.toBeNull();
     expect(mod.getStats().archiveSize).toBe(2);
 
@@ -1242,5 +1251,167 @@ describe('chat retention v1.1 - archived reply navigation and search', () => {
     expect(mod.getStats().searchCalls).toBe(13);
     disposers[0]();
     expect(mod.publicApi.searchChat('message')).toEqual([]);
+  });
+});
+
+describe('chat retention v1.2 - pure-log shortcut, invalidation and extraction', () => {
+  it('keeps addon wrappers and falls back to scanning when the pure-log shape changes', () => {
+    const sim = createSim();
+    const { mod } = installModule({ activeLimit: 5, archiveLimit: 20 });
+    const log = sim.currentLog();
+
+    for (let i = 1; i <= 5; i += 1) sim.displayMessage(data(i));
+    expect(renderedIds(log)).toEqual(['m-1', 'm-2', 'm-3', 'm-4', 'm-5']);
+
+    // An addon appends a non-message wrapper directly to the chat log.
+    const wrapper = document.createElement('div');
+    wrapper.className = 'crabs-wrapper';
+    log.appendChild(wrapper);
+
+    sim.displayMessage(data(6));
+    expect(wrapper.isConnected).toBe(true);
+    expect(renderedIds(log)).toEqual(['m-2', 'm-3', 'm-4', 'm-5', 'm-6']);
+    expect(log.firstElementChild.querySelector('[msgid]').getAttribute('msgid')).toBe('m-2');
+    expect(log.children).toHaveLength(6);
+
+    for (let i = 7; i <= 10; i += 1) sim.displayMessage(data(i));
+    expect(wrapper.isConnected).toBe(true);
+    expect(renderedIds(log)).toEqual(['m-6', 'm-7', 'm-8', 'm-9', 'm-10']);
+    expect(mod.getStats().activeRendered).toBe(5);
+    expect(mod.getStats().archiveSize).toBe(5);
+  });
+
+  it('falls back cleanly after an external message removal inside a pure log', () => {
+    const sim = createSim();
+    const { mod } = installModule({ activeLimit: 5, archiveLimit: 20 });
+    const log = sim.currentLog();
+
+    for (let i = 1; i <= 5; i += 1) sim.displayMessage(data(i));
+    const middle = log.querySelector('[msgid="m-3"]').parentElement;
+    middle.remove();
+
+    sim.displayMessage(data(6));
+    expect(renderedIds(log)).toEqual(['m-1', 'm-2', 'm-4', 'm-5', 'm-6']);
+    expect(mod.getStats().retired).toBe(0);
+
+    sim.displayMessage(data(7));
+    expect(renderedIds(log)).toEqual(['m-2', 'm-4', 'm-5', 'm-6', 'm-7']);
+    expect(mod.getStats().retired).toBe(1);
+    expect(window.ChatRoomMessageGetById('m-1')).not.toBeNull();
+  });
+
+  it('detects a replaced first child even when the child count is unchanged', () => {
+    const sim = createSim();
+    const { mod } = installModule({ activeLimit: 5, archiveLimit: 20 });
+    const log = sim.currentLog();
+
+    for (let i = 1; i <= 5; i += 1) sim.displayMessage(data(i));
+    const first = log.querySelector('[msgid="m-1"]').parentElement;
+    const wrapper = document.createElement('div');
+    wrapper.className = 'addon-banner';
+    log.replaceChild(wrapper, first);
+
+    sim.displayMessage(data(6));
+    // 4 real messages + wrapper: no message needs to retire yet.
+    expect(wrapper.isConnected).toBe(true);
+    expect(renderedIds(log)).toEqual(['m-2', 'm-3', 'm-4', 'm-5', 'm-6']);
+    expect(mod.getStats().retired).toBe(0);
+
+    sim.displayMessage(data(7));
+    expect(wrapper.isConnected).toBe(true);
+    expect(renderedIds(log)).toEqual(['m-3', 'm-4', 'm-5', 'm-6', 'm-7']);
+    expect(mod.getStats().retired).toBe(1);
+  });
+
+  it('invalidates the pure shortcut when a separator is appended and keeps the separator active', () => {
+    const sim = createSim();
+    const { mod } = installModule({ activeLimit: 3, archiveLimit: 20 });
+    const log = sim.currentLog();
+
+    for (let i = 1; i <= 3; i += 1) sim.displayMessage(data(i));
+    const sep = sim.addSeparator('Next room', true);
+    expect(sep.isConnected).toBe(true);
+
+    for (let i = 4; i <= 7; i += 1) sim.displayMessage(data(i));
+    expect(renderedIds(log)).toEqual(['m-5', 'm-6', 'm-7']);
+    expect(sep.isConnected).toBe(true);
+    expect(window.ChatRoomSep.ActiveElem).toBe(sep);
+    expect(log.children).toHaveLength(4);
+    expect(mod.getStats().activeRendered).toBe(3);
+    expect(mod.getStats().separatorsRetired).toBe(0);
+  });
+
+  it('refreshes the cached separator collapse control when the game replaces the button', () => {
+    const sim = createSim();
+    const { mod } = installModule({ activeLimit: 3, archiveLimit: 20 });
+    const log = sim.currentLog();
+
+    const sep = sim.addSeparator('Room', true);
+    sim.collapseSep(sep);
+    for (let i = 1; i <= 3; i += 1) sim.displayMessage(data(i));
+    expect(renderedIds(log)).toHaveLength(3);
+
+    // Replace the collapse control; the cached button is now detached.
+    const oldButton = sep.querySelector('.chat-room-sep-collapse');
+    const newButton = document.createElement('button');
+    newButton.className = 'chat-room-sep-collapse';
+    newButton.setAttribute('aria-expanded', 'false');
+    oldButton.replaceWith(newButton);
+
+    sim.displayMessage(data(4));
+    const hiddenIds = Array.from(log.children)
+      .filter((el) => el.classList.contains('ChatMessage') && !el.classList.contains('chat-room-sep') && el.hasAttribute('hidden'))
+      .map((el) => el.querySelector('[msgid]').getAttribute('msgid'));
+    expect(hiddenIds).toEqual(['m-1', 'm-2', 'm-3', 'm-4']);
+    expect(sep.querySelector('.chat-room-sep-header').dataset.messages).toBe('4');
+    expect(mod.getStats().retired).toBe(0);
+
+    // Uncollapse through the replacement control and trim on the next append.
+    sim.uncollapseSep(sep);
+    sim.displayMessage(data(5));
+    expect(renderedIds(log)).toEqual(['m-3', 'm-4', 'm-5']);
+    expect(sep.querySelector('.chat-room-sep-header').dataset.messages).toBe('');
+    expect(mod.getStats().archiveSize).toBe(2);
+  });
+
+  it('extracts records from standard and nested addon markup with selector fallbacks', () => {
+    const standard = document.createElement('div');
+    standard.className = 'ChatMessage ChatMessageWhisper CRABS_mention_highlight';
+    standard.dataset.sender = '2';
+    standard.dataset.target = '1';
+    standard.dataset.time = '12:34';
+    standard.innerHTML =
+      '<span class="chat-room-message-content" msgid="first">first</span>' +
+      '<button class="ChatMessageName">Old</button>' +
+      '<button class="ChatMessageName">Alice</button>' +
+      '<span class="chat-room-message-content" msgid="last">last <b>bold</b></span>';
+    expect(extractRecord(standard)).toEqual({
+      msgId: 'last',
+      className: 'ChatMessage ChatMessageWhisper CRABS_mention_highlight',
+      sender: '2',
+      target: '1',
+      time: '12:34',
+      name: 'Alice',
+      content: 'last bold',
+    });
+
+    // LocalMessage-style innerHTML: content/name nested deeper; msgid fallback
+    // finds the first [msgid] descendant when the content element has none.
+    const nested = document.createElement('div');
+    nested.className = 'ChatMessage ChatMessageLocalMessage';
+    nested.innerHTML =
+      '<div><span class="ChatMessageName">Nested</span>' +
+      '<span class="chat-room-message-content">content</span>' +
+      '<i msgid="fallback-id"></i></div>';
+    expect(extractRecord(nested)).toMatchObject({
+      msgId: 'fallback-id',
+      name: 'Nested',
+      content: 'content',
+    });
+
+    const plain = document.createElement('div');
+    plain.className = 'ChatMessage ChatMessageSystem';
+    plain.textContent = 'system text';
+    expect(extractRecord(plain)).toMatchObject({ msgId: null, name: null, content: null });
   });
 });

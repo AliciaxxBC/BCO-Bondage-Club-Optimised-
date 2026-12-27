@@ -422,7 +422,7 @@ This report is generated from the current artifact (${artifact.label}). ${artifa
 - CPU: ${data.cpuModel || 'n/a'}; logical cores: ${data.logicalCores}
 - Total memory: ${data.totalMemGB} GB
 - Heap measurement: ${HAS_GC ? 'enabled (node --expose-gc; forced GC before/after the timed append loop)' : 'not enabled (run with node --expose-gc)'}
-- BCO limits in this build: active chat ${BCO_LIMITS.CHAT_ACTIVE_MESSAGES}, archive records ${BCO_LIMITS.CHAT_ARCHIVE_ENTRIES}, sent history ${BCO_LIMITS.SENT_MESSAGE_HISTORY}, wrap cache ${BCO_LIMITS.RENDER_TEXT_CACHE_ENTRIES}, pending echo entries ${BCO_LIMITS.NET_PENDING_CHAT_MAX}.
+- BCO limits in this build: active chat ${BCO_LIMITS.CHAT_ACTIVE_MESSAGES}, archive records ${BCO_LIMITS.CHAT_ARCHIVE_ENTRIES}, wrap cache ${BCO_LIMITS.RENDER_TEXT_CACHE_ENTRIES}, pending echo entries ${BCO_LIMITS.NET_PENDING_CHAT_MAX}. (This is the historical v1.1 script; the v1.1 sent-history cap was removed in v1.2 because R135 auto-punish items rely on ChatRoomLastMessage growing. Use scripts/benchmark-v12.mjs for current numbers.)
 
 ## 2. Browser and hardware
 

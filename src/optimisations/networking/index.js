@@ -6,8 +6,11 @@
  * concise warning per rate-limit episode or disconnect with queued messages.
  * It also hooks ChatRoomMessage read-only to match the game's own server echo
  * for recent outbound chat messages (bounded pending list) and expose whether
- * an echo was seen. It never changes the game's protocol, rate limits, queue,
- * ordering, or delivery behaviour, and it never sends or resends anything.
+ * an echo was seen. Emitted pending entries lazily expire after
+ * `BCO_LIMITS.NET_PENDING_CHAT_TTL_MS` on the next observation (no timer);
+ * entries still queued without a MsgId are never expired by that rule. It
+ * never changes the game's protocol, rate limits, queue, ordering, or delivery
+ * behaviour, and it never sends or resends anything.
  *
  * "Random voids" are not fixed: BCO only makes rate-limit backpressure,
  * disconnects with unfinished messages and missing echoes visible. Chat has

@@ -1,5 +1,5 @@
 /**
- * Black-box integration tests for the built dist/bco.user.js userscript (v1.1).
+ * Black-box integration tests for the built dist/bco.user.js userscript (v1.2).
  *
  * These tests run the real userscript bundle inside a simulated Bondage Club R135 page
  * (JSDOM) with the official Mod SDK v1.2.0. The simulation is not the live game and does
@@ -108,10 +108,10 @@ describe('BCO built userscript - registration and SDK integration', () => {
       'ChatRoomMessageGetById',
       'ChatRoomScrollToReplyID',
       'ChatRoomClearAllElements',
-      'ChatRoomSendChat',
       'ChatRoomLeave',
       'ChatRoomChatInputChangeHandler',
       'fragmentText',
+      'GetWrapTextSize',
       'ServerSendQueueProcess',
       'ServerSend',
       'ChatRoomMessage',
@@ -127,8 +127,11 @@ describe('BCO built userscript - registration and SDK integration', () => {
     for (const info of patching.values()) {
       expect(info.patchedByMods).toEqual([]);
     }
+    // v1.2 removed the sent-history trim hook: BCO must not hook ChatRoomSendChat.
+    const sendChatInfo = patching.get('ChatRoomSendChat');
+    expect(sendChatInfo ? sendChatInfo.hookedByMods.includes('BCO') : false).toBe(false);
 
-    // Exactly one concise startup info line with the v1.1 module count.
+    // Exactly one concise startup info line with the six-module count.
     const infoLines = sim.capture.info.filter((line) => line.includes('[BCO]'));
     expect(infoLines, `BCO info lines: ${JSON.stringify(infoLines)}`).toHaveLength(1);
     expect(infoLines[0]).toContain(`v${BCO_VERSION} active: 6/6 modules.`);
@@ -868,7 +871,7 @@ describe('BCO built userscript - addon coexistence', () => {
     expect(sim.capture.windowErrors).toEqual([]);
   });
 
-  it('caps sent history even when a BCX-style command hook writes ChatRoomLastMessage at priority 10', async () => {
+  it('keeps the full sent history when a BCX-style command hook writes ChatRoomLastMessage at priority 10', async () => {
     const sim = track(await bootSim());
     const { window: win, document: doc } = sim;
     const sdk = win.bcModSdk;
@@ -910,10 +913,12 @@ describe('BCO built userscript - addon coexistence', () => {
       input.value = `fill-${i}`;
       win.ChatRoomSendChat();
     }
-    expect(win.ChatRoomLastMessage).toHaveLength(BCO_LIMITS.SENT_MESSAGE_HISTORY);
-    expect(win.ChatRoomLastMessage[0]).toBe('fill-5');
-    expect(win.ChatRoomLastMessage[199]).toBe('fill-204');
-    expect(win.ChatRoomLastMessageIndex).toBe(200);
+    // R135 starts with [''] and never trims. BCO v1.2 must not mutate ChatRoomLastMessage.
+    expect(win.ChatRoomLastMessage).toHaveLength(206);
+    expect(win.ChatRoomLastMessage[0]).toBe('');
+    expect(win.ChatRoomLastMessage[1]).toBe('fill-0');
+    expect(win.ChatRoomLastMessage[205]).toBe('fill-204');
+    expect(win.ChatRoomLastMessageIndex).toBe(206);
 
     const sentBefore = sim.state.sentChat.length;
     const emittedBefore = sim.state.emitted.length;
@@ -924,19 +929,35 @@ describe('BCO built userscript - addon coexistence', () => {
     // Base ChatRoomSendChat was skipped by the command hook, so no chat was sent...
     expect(sim.state.sentChat.length).toBe(sentBefore);
     expect(sim.state.emitted.length).toBe(emittedBefore);
-    // ...but BCO's history cap still ran after the inner hook returned, keeping the bound.
-    expect(win.ChatRoomLastMessage).toHaveLength(BCO_LIMITS.SENT_MESSAGE_HISTORY);
-    expect(win.ChatRoomLastMessage[0]).toBe('fill-6');
-    expect(win.ChatRoomLastMessage[199]).toBe('.command-that-skips-base');
-    expect(win.ChatRoomLastMessageIndex).toBe(200);
+    // ...and the addon's own history entry is kept in full, with nothing silently trimmed.
+    expect(win.ChatRoomLastMessage).toHaveLength(207);
+    expect(win.ChatRoomLastMessage[1]).toBe('fill-0');
+    expect(win.ChatRoomLastMessage[206]).toBe('.command-that-skips-base');
+    expect(win.ChatRoomLastMessageIndex).toBe(207);
 
-    // Lower-priority after-next mutation (BCX reverse substitution) is also trimmed/kept in order.
+    // Lower-priority after-next mutation (BCX reverse substitution) is preserved in order.
     input.value = '..hello';
     win.ChatRoomSendChat();
-    expect(win.ChatRoomLastMessage).toHaveLength(BCO_LIMITS.SENT_MESSAGE_HISTORY);
-    expect(win.ChatRoomLastMessage[199]).toBe('..hello');
-    expect(win.ChatRoomLastMessageIndex).toBe(200);
+    expect(win.ChatRoomLastMessage).toHaveLength(208);
+    expect(win.ChatRoomLastMessage[207]).toBe('..hello');
+    expect(win.ChatRoomLastMessageIndex).toBe(208);
     expect(sim.state.sentChat[sim.state.sentChat.length - 1]).toBe('.hello');
+
+    // PageUp/PageDown recall reads every retained entry, including the sentinel at index 0.
+    win.ChatRoomScrollHistory(true);
+    expect(input.value).toBe('..hello');
+    win.ChatRoomScrollHistory(true);
+    expect(input.value).toBe('.command-that-skips-base');
+    for (let i = 0; i < 205; i++) win.ChatRoomScrollHistory(true);
+    expect(input.value).toBe('fill-0');
+    win.ChatRoomScrollHistory(true);
+    expect(win.ChatRoomLastMessageIndex).toBe(0);
+    expect(input.value).toBe('');
+    win.ChatRoomScrollHistory(false);
+    expect(win.ChatRoomLastMessageIndex).toBe(1);
+    expect(input.value).toBe('fill-0');
+    win.ChatRoomScrollHistory(false);
+    expect(input.value).toBe('fill-1');
     expect(bcoErrors(sim)).toEqual([]);
   });
 });
@@ -1058,7 +1079,7 @@ describe('BCO built userscript - rendering, runtime and memory', () => {
     expect(bcoErrors(sim)).toEqual([]);
   });
 
-  it('caps ChatRoomLastMessage at the bounded history limit without breaking PageUp state', async () => {
+  it('does not trim ChatRoomLastMessage and preserves auto-punish length checks and PageUp state', async () => {
     const sim = track(await bootSim());
     const { window: win, document: doc } = sim;
     const input = doc.getElementById('InputChat');
@@ -1066,18 +1087,40 @@ describe('BCO built userscript - rendering, runtime and memory', () => {
     for (let i = 0; i < 300; i++) {
       input.value = `hist-${i}`;
       win.ChatRoomSendChat();
+      if (i === 205) {
+        // R135 auto-punish items rely on the array length changing for new speech.
+        expect(win.ChatRoomLastMessage.length).toBeGreaterThan(200);
+      }
     }
 
     expect(sim.state.sentChat).toHaveLength(300);
     const history = win.ChatRoomLastMessage;
     expect(Array.isArray(history)).toBe(true);
-    expect(history.length).toBe(BCO_LIMITS.SENT_MESSAGE_HISTORY);
-    expect(history[0]).toBe('hist-100');
-    expect(history[history.length - 1]).toBe('hist-299');
+    // R135 initialises the array as [''] and appends one entry per sent input. BCO must not mutate it.
+    expect(history).toHaveLength(301);
+    expect(history[0]).toBe('');
+    expect(history[1]).toBe('hist-0');
+    expect(history[200]).toBe('hist-199');
+    expect(history[300]).toBe('hist-299');
     expect(Number.isInteger(win.ChatRoomLastMessageIndex)).toBe(true);
-    expect(win.ChatRoomLastMessageIndex).toBeGreaterThanOrEqual(0);
-    expect(win.ChatRoomLastMessageIndex).toBeLessThanOrEqual(history.length);
     expect(win.ChatRoomLastMessageIndex).toBe(history.length);
+
+    // PropertyAutoPunishDetectSpeech-style check: a new player message changes length and is readable.
+    const lastMessageLen = history.length;
+    input.value = 'punish me';
+    win.ChatRoomSendChat();
+    expect(history.length).toBe(lastMessageLen + 1);
+    expect(history[history.length - 1]).toBe('punish me');
+    expect(history.length === lastMessageLen).toBe(false);
+
+    // PageUp/PageDown recall works across the full history.
+    win.ChatRoomScrollHistory(true);
+    expect(input.value).toBe('punish me');
+    win.ChatRoomScrollHistory(true);
+    expect(input.value).toBe('hist-299');
+    win.ChatRoomScrollHistory(false);
+    expect(input.value).toBe('punish me');
+    expect(history.length).toBe(302);
     expect(sim.capture.alerts).toEqual([]);
   });
 

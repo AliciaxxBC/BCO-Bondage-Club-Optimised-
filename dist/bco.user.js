@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         BCO - Bondage Club Optimised
 // @namespace    https://github.com/AliciaxxBC/BCO-Bondage-Club-Optimised-
-// @version      1.1.0
+// @version      1.2.0
 // @description  Makes Bondage Club faster and more stable in long sessions. Same game, same look, same features.
 // @author       AliciaxxBC
 // @homepageURL  https://github.com/AliciaxxBC/BCO-Bondage-Club-Optimised-
@@ -26,7 +26,7 @@
 // License: MIT. Source: https://github.com/AliciaxxBC/BCO-Bondage-Club-Optimised-
 (() => {
   // src/shared/constants.js
-  var BCO_VERSION = "1.1.0";
+  var BCO_VERSION = "1.2.0";
   var BCO_NAME = "BCO";
   var BCO_FULL_NAME = "Bondage Club Optimised";
   var BCO_REPOSITORY = "https://github.com/AliciaxxBC/BCO-Bondage-Club-Optimised-";
@@ -51,12 +51,14 @@
     CHAT_SEARCH_RESULTS: 50,
     /** How long a temporarily restored archived message stays in the chat log (ms). */
     CHAT_RESTORE_VISIBLE_MS: 6e3,
-    /** Maximum number of sent chat inputs kept by the game for PageUp/PageDown recall. */
-    SENT_MESSAGE_HISTORY: 200,
     /** Maximum entries in the bounded fragmentText wrap cache. */
     RENDER_TEXT_CACHE_ENTRIES: 256,
+    /** Maximum entries in the bounded GetWrapTextSize result-font cache. */
+    RENDER_WRAP_SIZE_CACHE_ENTRIES: 256,
     /** Maximum outbound chat payloads tracked while waiting for a server echo. */
     NET_PENDING_CHAT_MAX: 32,
+    /** Lazy expiry (ms) for emitted pending chat entries that still have no echo. */
+    NET_PENDING_CHAT_TTL_MS: 3e4,
     /** Maximum diagnostic events kept in the in-memory ring buffer. */
     DIAGNOSTIC_EVENTS: 50,
     /** Maximum distinct counter/state keys tracked by diagnostics. */
@@ -237,11 +239,6 @@
       purpose: "Clear archive state and any temporary restored reply node",
       dependencies: Object.freeze([])
     }),
-    ChatRoomSendChat: Object.freeze({
-      module: "memory",
-      purpose: "Trim sent-message recall history after base and lower-priority addon writers",
-      dependencies: Object.freeze(["ChatRoomLastMessage"])
-    }),
     ChatRoomLeave: Object.freeze({
       module: "memory",
       purpose: "Release online characters and clear R135 memo caches when the room is gone",
@@ -256,6 +253,11 @@
       module: "rendering-text",
       purpose: "Cache wrapped text line arrays keyed by font, text and width",
       dependencies: Object.freeze(["MainCanvas"])
+    }),
+    GetWrapTextSize: Object.freeze({
+      module: "rendering-text",
+      purpose: "Cache the resulting canvas font for wrapped text that fits a maximum line count",
+      dependencies: Object.freeze(["MainCanvas", "fragmentText"])
     }),
     ServerSendQueueProcess: Object.freeze({
       module: "runtime",
@@ -819,8 +821,10 @@
   // src/optimisations/chat/archive.js
   function createMessageArchive({ limit = 300 } = {}) {
     const maxEntries = Number.isFinite(limit) && limit >= 1 ? Math.floor(limit) : 300;
-    const entries = [];
+    const slots = new Array(maxEntries).fill(null);
     const byMsgId = /* @__PURE__ */ new Map();
+    let start = 0;
+    let count = 0;
     let evicted = 0;
     const toNullableString = (value) => {
       if (value === null || value === void 0) return null;
@@ -832,7 +836,7 @@
         return maxEntries;
       },
       get size() {
-        return entries.length;
+        return count;
       },
       get evicted() {
         return evicted;
@@ -855,19 +859,24 @@
           name: toNullableString(record.name),
           content: toNullableString(record.content)
         };
-        entries.push(entry);
+        let removed = 0;
+        if (count === maxEntries) {
+          const old = slots[start];
+          if (old) {
+            if (old.msgId !== null && byMsgId.get(old.msgId) === old) {
+              byMsgId.delete(old.msgId);
+            }
+            evicted += 1;
+            removed = 1;
+          }
+          slots[start] = entry;
+          start = (start + 1) % maxEntries;
+        } else {
+          slots[(start + count) % maxEntries] = entry;
+          count += 1;
+        }
         if (entry.msgId !== null) {
           byMsgId.set(entry.msgId, entry);
-        }
-        let removed = 0;
-        while (entries.length > maxEntries) {
-          const old = entries.shift();
-          if (!old) break;
-          if (old.msgId !== null && byMsgId.get(old.msgId) === old) {
-            byMsgId.delete(old.msgId);
-          }
-          evicted += 1;
-          removed += 1;
         }
         return removed;
       },
@@ -890,20 +899,37 @@
         return this.get(msgId) !== null;
       },
       /**
-       * Visit records newest first without exposing the internal array. The
-       * visitor may return `false` to stop early. Read-only: callers must not
-       * mutate the record they receive.
+       * Visit records newest first without exposing the internal record objects.
+       * The visitor may return `false` to stop early. Each visitor call receives
+       * a shallow copy, so callers cannot mutate stored records.
        *
        * @param {(record: MessageRecord) => boolean | void} visitor
        */
       scanNewest(visitor) {
-        for (let i = entries.length - 1; i >= 0; i -= 1) {
-          if (visitor({ ...entries[i] }) === false) return;
+        for (let offset = count - 1; offset >= 0; offset -= 1) {
+          const entry = slots[(start + offset) % maxEntries];
+          if (!entry) continue;
+          if (visitor({ ...entry }) === false) return;
+        }
+      },
+      /**
+       * Internal zero-copy newest-first scan for BCO-owned read-only callers
+       * (chat search). The visitor must not mutate the record it receives.
+       *
+       * @param {(record: MessageRecord) => boolean | void} visitor
+       */
+      scanNewestReadOnly(visitor) {
+        for (let offset = count - 1; offset >= 0; offset -= 1) {
+          const entry = slots[(start + offset) % maxEntries];
+          if (!entry) continue;
+          if (visitor(entry) === false) return;
         }
       },
       /** Release every held record reference. */
       clear() {
-        entries.length = 0;
+        slots.fill(null);
+        start = 0;
+        count = 0;
         byMsgId.clear();
       }
     };
@@ -921,23 +947,43 @@
   var REPLY_INDICATOR_ID = "chat-room-reply-indicator-text";
   var INPUT_ID = "InputChat";
   var DEFAULT_SEARCH_LIMIT = 20;
+  var MESSAGE_TOKEN_RE = /(?:^|\s)ChatMessage(?:\s|$)/;
+  var SEPARATOR_TOKEN_RE = /(?:^|\s)chat-room-sep(?:\s|$)/;
+  var RESTORED_TOKEN_RE = /(?:^|\s)bco-restored-message(?:\s|$)/;
   function isSeparator(el) {
-    return !!el && !!el.classList && el.classList.contains(SEPARATOR_CLASS);
+    if (!el) return false;
+    const cn = el.className;
+    if (typeof cn === "string" && cn.length > 0) return SEPARATOR_TOKEN_RE.test(cn);
+    return !!(el.classList && el.classList.contains(SEPARATOR_CLASS));
   }
   function isRestoredElement(el) {
     if (!el) return false;
     try {
-      if (typeof el.getAttribute === "function" && el.getAttribute(RESTORED_ATTR) === "true") return true;
-    } catch {
-    }
-    try {
-      return !!(el.classList && el.classList.contains(RESTORED_CLASS));
+      const cn = el.className;
+      if (typeof cn === "string" && cn.length > 0) {
+        if (RESTORED_TOKEN_RE.test(cn)) return true;
+      } else if (el.classList && el.classList.contains(RESTORED_CLASS)) {
+        return true;
+      }
+      return typeof el.getAttribute === "function" && el.getAttribute(RESTORED_ATTR) === "true";
     } catch {
       return false;
     }
   }
   function isMessageElement(el) {
-    if (!el || !el.classList) return false;
+    if (!el) return false;
+    const cn = el.className;
+    if (typeof cn === "string" && cn.length > 0) {
+      if (!MESSAGE_TOKEN_RE.test(cn) || SEPARATOR_TOKEN_RE.test(cn) || RESTORED_TOKEN_RE.test(cn)) {
+        return false;
+      }
+      try {
+        return !(typeof el.getAttribute === "function" && el.getAttribute(RESTORED_ATTR) === "true");
+      } catch {
+        return true;
+      }
+    }
+    if (!el.classList) return false;
     if (!el.classList.contains(MESSAGE_CLASS) || el.classList.contains(SEPARATOR_CLASS)) return false;
     return !isRestoredElement(el);
   }
@@ -973,14 +1019,51 @@
   }
   function extractRecord(el) {
     const className = typeof el.className === "string" ? el.className : "";
+    let contentNode = null;
+    let nameNode = null;
+    try {
+      if (el && typeof el.getElementsByClassName === "function") {
+        const contents = el.getElementsByClassName(CONTENT_CLASS);
+        if (contents && contents.length > 0) contentNode = contents[contents.length - 1];
+        const names = el.getElementsByClassName(NAME_CLASS);
+        if (names && names.length > 0) nameNode = names[names.length - 1];
+      }
+    } catch {
+      contentNode = null;
+      nameNode = null;
+    }
+    let msgId = null;
+    if (contentNode && typeof contentNode.getAttribute === "function") {
+      try {
+        const id = contentNode.getAttribute("msgid");
+        if (id !== null && id !== void 0 && id !== "") msgId = String(id);
+      } catch {
+        msgId = null;
+      }
+    }
+    if (msgId === null) msgId = extractMsgId(el);
+    let content = null;
+    if (contentNode) {
+      const text = contentNode.textContent;
+      content = text == null ? null : String(text);
+    } else {
+      content = readLastText(el, `.${CONTENT_CLASS}`);
+    }
+    let name = null;
+    if (nameNode) {
+      const text = nameNode.textContent;
+      name = text == null ? null : String(text);
+    } else {
+      name = readLastText(el, `.${NAME_CLASS}`);
+    }
     return {
-      msgId: extractMsgId(el),
+      msgId,
       className,
       sender: getAttributeText(el, "data-sender"),
       target: getAttributeText(el, "data-target"),
       time: getAttributeText(el, "data-time"),
-      name: readLastText(el, `.${NAME_CLASS}`),
-      content: readLastText(el, `.${CONTENT_CLASS}`)
+      name,
+      content
     };
   }
   function materialiseRecord(doc, record, restore = false) {
@@ -1075,6 +1158,9 @@
     let disposed = false;
     let pruningDisabled = false;
     let protectedFastPath = null;
+    let pureState = null;
+    const collapseButtons = /* @__PURE__ */ new WeakMap();
+    const NO_SEPARATORS = Object.freeze([]);
     let reported = false;
     let appended = 0;
     let retired = 0;
@@ -1112,6 +1198,14 @@
     function getChatLog() {
       const doc = getDocument();
       if (!doc || typeof doc.getElementById !== "function") return null;
+      if (owner) {
+        try {
+          if (owner.id === CHAT_LOG_ID && owner.ownerDocument === doc && owner.isConnected !== false) {
+            return owner;
+          }
+        } catch {
+        }
+      }
       return doc.getElementById(CHAT_LOG_ID);
     }
     function getActiveSeparator() {
@@ -1122,10 +1216,35 @@
         return null;
       }
     }
+    function readCollapseButton(sep) {
+      if (!sep) return null;
+      try {
+        const cached = collapseButtons.get(sep);
+        if (cached && typeof cached.getAttribute === "function") {
+          if (cached.isConnected !== false || sep.isConnected === false) return cached;
+        }
+      } catch {
+      }
+      let found = null;
+      try {
+        if (typeof sep.querySelector === "function") {
+          found = sep.querySelector(`.${SEPARATOR_COLLAPSE_CLASS}`);
+        }
+      } catch {
+        found = null;
+      }
+      if (found) {
+        try {
+          collapseButtons.set(sep, found);
+        } catch {
+        }
+      }
+      return found;
+    }
     function isSeparatorCollapsed(sep) {
       if (!sep) return false;
       try {
-        const button = typeof sep.querySelector === "function" ? sep.querySelector(`.${SEPARATOR_COLLAPSE_CLASS}`) : null;
+        const button = readCollapseButton(sep);
         if (button && typeof button.getAttribute === "function") {
           const expanded = button.getAttribute("aria-expanded");
           if (expanded === "false") return true;
@@ -1154,6 +1273,8 @@
       if (!restoredNode) return;
       const node = restoredNode;
       restoredNode = null;
+      pureState = null;
+      protectedFastPath = null;
       try {
         if (node.parentNode) node.parentNode.removeChild(node);
       } catch {
@@ -1175,6 +1296,7 @@
       archive.clear();
       owner = null;
       protectedFastPath = null;
+      pureState = null;
       lastNotedEvicted = archive.evicted;
       removeRestoredNode();
       note("chat.archiveSize", 0);
@@ -1183,6 +1305,7 @@
       if (owner !== chatLog) {
         archive.clear();
         protectedFastPath = null;
+        pureState = null;
         removeRestoredNode();
         owner = chatLog;
         lastNotedEvicted = archive.evicted;
@@ -1206,6 +1329,8 @@
       removeRestoredNode();
       const node = materialiseRecord(doc, record, true);
       archivedNodes.add(node);
+      pureState = null;
+      protectedFastPath = null;
       const first = chatLog.firstElementChild;
       if (first) chatLog.insertBefore(node, first);
       else chatLog.appendChild(node);
@@ -1307,90 +1432,28 @@
       } catch {
       }
     }
-    function pruneBeforeAppend(chatLog) {
-      ensureOwner(chatLog);
-      removeRestoredNode();
-      if (pruningDisabled) {
-        protectedFastPath = null;
-        return;
-      }
-      if (protectedFastPath) {
-        const sep = protectedFastPath.separator;
-        const stillValid = sep && chatLog.firstElementChild === sep && sep.parentNode === chatLog && sep.isConnected !== false && chatLog.children.length === protectedFastPath.childCount && isSeparatorCollapsed(sep);
-        if (stillValid) return;
-        protectedFastPath = null;
-      }
-      const children = chatLog.children;
-      let messageCount = 0;
-      let retirableCount = 0;
-      let separatorCount = 0;
-      let collapsed = false;
-      for (let i = 0; i < children.length; i += 1) {
-        const el = children[i];
-        if (isSeparator(el)) {
-          separatorCount += 1;
-          collapsed = isSeparatorCollapsed(el);
-          continue;
-        }
-        if (!isMessageElement(el)) continue;
-        messageCount += 1;
-        if (!collapsed) retirableCount += 1;
-      }
-      const excess = retirableCount + 1 - limit;
-      if (excess <= 0) {
-        const first = chatLog.firstElementChild;
-        if (retirableCount === 0 && separatorCount === 1 && isSeparator(first) && first === children[0] && isSeparatorCollapsed(
-          /** @type {Element} */
-          first
-        )) {
-          protectedFastPath = { separator: (
-            /** @type {Element} */
-            first
-          ), childCount: children.length };
-        }
-        return;
-      }
-      const retiring = [];
-      let inCollapsedSection = false;
-      for (let i = 0; i < children.length && retiring.length < excess; i += 1) {
-        const el = children[i];
-        if (isSeparator(el)) {
-          inCollapsedSection = isSeparatorCollapsed(el);
-          continue;
-        }
-        if (!isMessageElement(el)) continue;
-        if (inCollapsedSection) continue;
-        retiring.push(el);
-      }
-      if (retiring.length === 0) return;
-      const activeSeparator = getActiveSeparator();
-      const planned = new Set(retiring);
-      const plannedSeparators = [];
-      for (const el of retiring) {
-        let prev = el.previousElementSibling;
-        while (prev && planned.has(prev)) prev = prev.previousElementSibling;
-        let next = el.nextElementSibling;
-        while (next && planned.has(next)) next = next.nextElementSibling;
-        if (isSeparator(prev) && prev !== activeSeparator && !isSeparatorCollapsed(prev) && (!next || isSeparator(next))) {
-          planned.add(prev);
-          plannedSeparators.push(prev);
-        }
-      }
+    function retireElements(chatLog, retiring, plannedSeparators) {
       const previousScrollTop = chatLog.scrollTop;
       const wasAtEnd = chatLog.scrollHeight - previousScrollTop - chatLog.clientHeight <= 1;
       let removedHeight = 0;
       if (!wasAtEnd) {
-        for (const el of retiring) removedHeight += measureHeight(el);
-        for (const sep of plannedSeparators) removedHeight += measureHeight(sep);
+        for (let i = 0; i < retiring.length; i += 1) removedHeight += measureHeight(retiring[i]);
+        for (let i = 0; i < plannedSeparators.length; i += 1) {
+          removedHeight += measureHeight(plannedSeparators[i]);
+        }
       }
-      for (const el of retiring) {
+      let removedMessages = 0;
+      for (let i = 0; i < retiring.length; i += 1) {
+        const el = retiring[i];
         if (el.parentNode !== chatLog) continue;
         archive.put(extractRecord(el));
         el.remove();
+        removedMessages += 1;
         retired += 1;
         counter("chat.retired");
       }
-      for (const sep of plannedSeparators) {
+      for (let i = 0; i < plannedSeparators.length; i += 1) {
+        const sep = plannedSeparators[i];
         if (sep.parentNode !== chatLog) continue;
         sep.remove();
         separatorsRetired += 1;
@@ -1405,9 +1468,163 @@
         counter("chat.archiveEvicted", evictedDelta);
       }
       note("chat.archiveSize", archive.size);
+      return removedMessages;
+    }
+    function prunePure(chatLog) {
+      const countBefore = pureState.count;
+      const excess = countBefore + 1 - limit;
+      if (excess <= 0) return;
+      const retiring = [];
+      let el = chatLog.firstElementChild;
+      while (el && retiring.length < excess) {
+        const next = el.nextElementSibling;
+        retiring.push(el);
+        el = next;
+      }
+      if (retiring.length === 0) return;
+      const removed = retireElements(chatLog, retiring, NO_SEPARATORS);
+      const remaining = countBefore - removed;
+      pureState.count = remaining;
+      if (remaining <= 0) {
+        pureState.first = null;
+        pureState.last = null;
+      } else {
+        pureState.first = chatLog.firstElementChild;
+        pureState.last = chatLog.lastElementChild;
+      }
+    }
+    function pruneBeforeAppend(chatLog) {
+      ensureOwner(chatLog);
+      removeRestoredNode();
+      if (pruningDisabled) {
+        protectedFastPath = null;
+        pureState = null;
+        return false;
+      }
+      if (pureState) {
+        let stillValid = false;
+        if (pureState.count === 0) {
+          stillValid = chatLog.children.length === 0;
+        } else {
+          stillValid = chatLog.children.length === pureState.count && chatLog.firstElementChild === pureState.first && chatLog.lastElementChild === pureState.last && pureState.first.parentNode === chatLog && pureState.last.parentNode === chatLog;
+        }
+        if (stillValid) {
+          protectedFastPath = null;
+          prunePure(chatLog);
+          return true;
+        }
+        pureState = null;
+      }
+      if (protectedFastPath) {
+        const sep = protectedFastPath.separator;
+        let stillValid = !!sep && chatLog.firstElementChild === sep && sep.parentNode === chatLog && sep.isConnected !== false && chatLog.children.length === protectedFastPath.childCount;
+        if (stillValid) {
+          const button = protectedFastPath.button;
+          try {
+            if (button && button.isConnected !== false && typeof button.getAttribute === "function") {
+              stillValid = button.getAttribute("aria-expanded") === "false";
+            } else {
+              stillValid = isSeparatorCollapsed(sep);
+              protectedFastPath.button = readCollapseButton(sep);
+            }
+          } catch {
+            stillValid = false;
+          }
+        }
+        if (stillValid) return false;
+        protectedFastPath = null;
+      }
+      const children = chatLog.children;
+      const childCount = children.length;
+      let messageCount = 0;
+      let retirableCount = 0;
+      let separatorCount = 0;
+      let collapsed = false;
+      for (let i = 0; i < childCount; i += 1) {
+        const el = children[i];
+        if (isSeparator(el)) {
+          separatorCount += 1;
+          collapsed = isSeparatorCollapsed(el);
+          continue;
+        }
+        if (!isMessageElement(el)) continue;
+        messageCount += 1;
+        if (!collapsed) retirableCount += 1;
+      }
+      const allMessages = separatorCount === 0 && messageCount === childCount;
+      const excess = retirableCount + 1 - limit;
+      if (excess <= 0) {
+        if (allMessages) {
+          protectedFastPath = null;
+          pureState = {
+            count: childCount,
+            first: chatLog.firstElementChild,
+            last: chatLog.lastElementChild
+          };
+          return true;
+        }
+        const first = chatLog.firstElementChild;
+        if (retirableCount === 0 && separatorCount === 1 && isSeparator(first) && first === children[0] && isSeparatorCollapsed(
+          /** @type {Element} */
+          first
+        )) {
+          protectedFastPath = {
+            separator: (
+              /** @type {Element} */
+              first
+            ),
+            button: readCollapseButton(
+              /** @type {Element} */
+              first
+            ),
+            childCount
+          };
+          pureState = null;
+        }
+        return false;
+      }
+      const retiring = [];
+      let inCollapsedSection = false;
+      for (let i = 0; i < childCount && retiring.length < excess; i += 1) {
+        const el = children[i];
+        if (isSeparator(el)) {
+          inCollapsedSection = isSeparatorCollapsed(el);
+          continue;
+        }
+        if (!isMessageElement(el)) continue;
+        if (inCollapsedSection) continue;
+        retiring.push(el);
+      }
+      if (retiring.length === 0) return false;
+      const activeSeparator = getActiveSeparator();
+      const planned = new Set(retiring);
+      const plannedSeparators = [];
+      for (const el of retiring) {
+        let prev = el.previousElementSibling;
+        while (prev && planned.has(prev)) prev = prev.previousElementSibling;
+        let next = el.nextElementSibling;
+        while (next && planned.has(next)) next = next.nextElementSibling;
+        if (isSeparator(prev) && prev !== activeSeparator && !isSeparatorCollapsed(prev) && (!next || isSeparator(next))) {
+          planned.add(prev);
+          plannedSeparators.push(prev);
+        }
+      }
+      const removedMessages = retireElements(chatLog, retiring, plannedSeparators);
+      if (allMessages) {
+        protectedFastPath = null;
+        pureState = {
+          count: Math.max(0, childCount - removedMessages),
+          first: chatLog.firstElementChild,
+          last: chatLog.lastElementChild
+        };
+        return true;
+      }
+      return false;
     }
     function handlePruneFailure(error) {
       pruningDisabled = true;
+      pureState = null;
+      protectedFastPath = null;
       reportError2(
         "Chat retention pruning failed; pruning is disabled for this session.",
         error
@@ -1420,23 +1637,48 @@
       } catch {
         chatLog = null;
       }
+      let pureExpect = false;
       if (chatLog) {
         try {
-          pruneBeforeAppend(chatLog);
+          pureExpect = pruneBeforeAppend(chatLog) === true;
         } catch (error) {
           handlePruneFailure(error);
+          pureExpect = false;
         }
       }
-      const result = next(args);
+      let result;
+      try {
+        result = next(args);
+      } catch (error) {
+        if (pureExpect) pureState = null;
+        throw error;
+      }
       appended += 1;
       counter("chat.appended");
+      const appendedEl = args && args.length ? args[0] : null;
       if (protectedFastPath) {
-        const appendedEl = args && args.length ? args[0] : null;
         if (isMessageElement(appendedEl)) {
           protectedFastPath.childCount += 1;
         } else {
           protectedFastPath = null;
         }
+      }
+      if (pureExpect && pureState && chatLog) {
+        let ok = false;
+        try {
+          ok = !!appendedEl && appendedEl.nodeType === 1 && appendedEl.parentNode === chatLog && chatLog.lastElementChild === appendedEl && chatLog.children.length === pureState.count + 1 && isMessageElement(appendedEl) && !(typeof appendedEl.hasAttribute === "function" && appendedEl.hasAttribute("hidden"));
+        } catch {
+          ok = false;
+        }
+        if (ok) {
+          if (pureState.count === 0) pureState.first = appendedEl;
+          pureState.last = appendedEl;
+          pureState.count += 1;
+        } else {
+          pureState = null;
+        }
+      } else if (pureExpect) {
+        pureState = null;
       }
       return result;
     }
@@ -1489,6 +1731,7 @@
     function onClearAllElements(args, next) {
       const result = next(args);
       try {
+        removeRestoredNode();
         const chatLog = getChatLog();
         if (!chatLog || chatLog.isConnected === false) {
           resetArchive();
@@ -1537,7 +1780,7 @@
           }
         }
         if (results.length < limit2) {
-          archive.scanNewest((record) => {
+          archive.scanNewestReadOnly((record) => {
             if (matches(record.name, record.content)) {
               results.push({
                 msgId: record.msgId,
@@ -1679,42 +1922,6 @@
   // src/optimisations/chat/index.js
   var chatModules = [createChatRetentionModule()];
 
-  // src/optimisations/memory/history-cap.js
-  var HISTORY_CAP_PRIORITY = 20;
-  function capSentMessageHistory(win, diagnostics = null) {
-    const history = win && win.ChatRoomLastMessage;
-    if (!Array.isArray(history)) return 0;
-    const limit = BCO_LIMITS.SENT_MESSAGE_HISTORY;
-    const excess = history.length - limit;
-    if (excess <= 0) return 0;
-    history.splice(0, excess);
-    const index = win.ChatRoomLastMessageIndex;
-    if (typeof index === "number" && Number.isFinite(index)) {
-      const clamped = Math.min(Math.max(index, 0), history.length);
-      if (clamped !== index) win.ChatRoomLastMessageIndex = clamped;
-    }
-    if (diagnostics && typeof diagnostics.counter === "function") {
-      diagnostics.counter("memory.historyTrimmed", excess);
-    }
-    return excess;
-  }
-  function installHistoryCap(ctx) {
-    let failed = false;
-    return ctx.hook("ChatRoomSendChat", HISTORY_CAP_PRIORITY, function bcoHistoryCapHook(args, next) {
-      const result = next(args);
-      if (failed) return result;
-      try {
-        capSentMessageHistory(ctx.win, ctx.diagnostics);
-      } catch (error) {
-        failed = true;
-        if (ctx.diagnostics && typeof ctx.diagnostics.error === "function") {
-          ctx.diagnostics.error("Sent-message history cap failed and was disabled.", error);
-        }
-      }
-      return result;
-    });
-  }
-
   // src/optimisations/memory/memo-caches.js
   var GAME_MEMO_CACHE_NAMES = Object.freeze([
     "DrawingGetTextSize",
@@ -1819,12 +2026,11 @@
 
   // src/optimisations/memory/resource-report.js
   function readSentHistory(win) {
-    const limit = BCO_LIMITS.SENT_MESSAGE_HISTORY;
     try {
       const history = win ? win.ChatRoomLastMessage : null;
-      return { length: Array.isArray(history) ? history.length : null, limit };
+      return { length: Array.isArray(history) ? history.length : null };
     } catch {
-      return { length: null, limit };
+      return { length: null };
     }
   }
   function readOnlineCharacters(win) {
@@ -1896,7 +2102,7 @@
   }
   function emptyResourceStats() {
     return {
-      sentHistory: { length: null, limit: BCO_LIMITS.SENT_MESSAGE_HISTORY },
+      sentHistory: { length: null },
       onlineCharacters: null,
       imageCaches: { draw: null, glDraw: null },
       heapMB: null
@@ -1911,11 +2117,6 @@
         win = ctx && ctx.win ? ctx.win : null;
         diagnostics = ctx && ctx.diagnostics ? ctx.diagnostics : null;
         try {
-          installHistoryCap(ctx);
-        } catch (error) {
-          reportError(diagnostics, "Memory module could not install the sent-history cap.", error);
-        }
-        try {
           installRoomCleanup(ctx);
         } catch (error) {
           reportError(diagnostics, "Memory module could not install the room cleanup hook.", error);
@@ -1929,15 +2130,14 @@
         }
       },
       getStats() {
-        const limits = { sentMessageHistory: BCO_LIMITS.SENT_MESSAGE_HISTORY };
         if (!win) {
-          return { limits, ...emptyResourceStats() };
+          return emptyResourceStats();
         }
         try {
-          return { limits, ...collectResourceStats(win) };
+          return collectResourceStats(win);
         } catch (error) {
           reportError(diagnostics, "Memory resource report failed.", error);
-          return { limits, ...emptyResourceStats() };
+          return emptyResourceStats();
         }
       }
     };
@@ -1949,7 +2149,8 @@
   var HOOK_PRIORITY = 0;
   var FRAME_FALLBACK_MS = 16;
   function createInputResizeCoalescer({ win, diagnostics, now = Date.now } = {}) {
-    let pending = null;
+    let pendingNext = null;
+    let pendingArgs = null;
     let scheduled = false;
     let cancelScheduled = null;
     let disposed = false;
@@ -1979,15 +2180,17 @@
     function flush() {
       scheduled = false;
       cancelScheduled = null;
-      const work = pending;
-      pending = null;
-      if (disposed || !work) {
+      const workNext = pendingNext;
+      const workArgs = pendingArgs;
+      pendingNext = null;
+      pendingArgs = null;
+      if (disposed || workNext === null) {
         return;
       }
       count("rendering.inputPasses");
       lastPassAt = now();
       try {
-        work.next(work.args);
+        workNext(workArgs);
       } catch (error) {
         count("rendering.inputErrors");
         reportError2("Deferred chat input resize pass failed", error);
@@ -2044,7 +2247,8 @@
         return next(args);
       }
       count("rendering.inputEvents");
-      pending = { next, args };
+      pendingNext = next;
+      pendingArgs = args;
       if (!scheduled) {
         schedule();
       }
@@ -2052,7 +2256,8 @@
     }
     function dispose() {
       disposed = true;
-      pending = null;
+      pendingNext = null;
+      pendingArgs = null;
       if (scheduled) {
         clearScheduled();
       }
@@ -2060,7 +2265,7 @@
     }
     function getStats() {
       return {
-        pending: pending !== null,
+        pending: pendingNext !== null,
         scheduled,
         lastPassAt
       };
@@ -2121,18 +2326,37 @@
   // src/optimisations/rendering/text-wrap.js
   var TEXT_WRAP_TARGET = "fragmentText";
   var TEXT_WRAP_PRIORITY = 0;
-  function createTextWrapCache({ limit = BCO_LIMITS.RENDER_TEXT_CACHE_ENTRIES } = {}) {
-    const maxEntries = Number.isFinite(limit) && limit >= 1 ? Math.floor(limit) : BCO_LIMITS.RENDER_TEXT_CACHE_ENTRIES;
-    const entries = /* @__PURE__ */ new Map();
+  var TEXT_WRAP_SIZE_TARGET = "GetWrapTextSize";
+  var TEXT_WRAP_SIZE_PRIORITY = 0;
+  function resolveLimit(limit, fallback) {
+    return Number.isFinite(limit) && limit >= 1 ? Math.floor(limit) : fallback;
+  }
+  function createKeyedTextWrapCache({ limit = BCO_LIMITS.RENDER_TEXT_CACHE_ENTRIES } = {}) {
+    const maxEntries = resolveLimit(limit, BCO_LIMITS.RENDER_TEXT_CACHE_ENTRIES);
+    const byFont = /* @__PURE__ */ new Map();
+    const order = new Array(maxEntries).fill(null);
+    let head = 0;
+    let count = 0;
     let hits = 0;
     let misses = 0;
     let evictions = 0;
+    function removeOrdered(font, text, width) {
+      const byText = byFont.get(font);
+      if (byText === void 0) return;
+      const byWidth = byText.get(text);
+      if (byWidth === void 0) return;
+      byWidth.delete(width);
+      if (byWidth.size === 0) {
+        byText.delete(text);
+        if (byText.size === 0) byFont.delete(font);
+      }
+    }
     return {
       get limit() {
         return maxEntries;
       },
       get size() {
-        return entries.size;
+        return count;
       },
       get hits() {
         return hits;
@@ -2144,51 +2368,79 @@
         return evictions;
       },
       /**
-       * Return the cached line array, or null on a miss.
-       *
-       * @param {string} key
+       * @param {string} font
+       * @param {string} text
+       * @param {number} width
        * @returns {string[] | null}
        */
-      get(key) {
-        if (!entries.has(key)) {
+      get(font, text, width) {
+        const byText = byFont.get(font);
+        if (byText === void 0) {
+          misses += 1;
+          return null;
+        }
+        const byWidth = byText.get(text);
+        if (byWidth === void 0) {
+          misses += 1;
+          return null;
+        }
+        const lines = byWidth.get(width);
+        if (lines === void 0) {
           misses += 1;
           return null;
         }
         hits += 1;
-        return (
-          /** @type {string[]} */
-          entries.get(key)
-        );
+        return lines;
       },
       /**
-       * Store a line array. Oldest entries are evicted when the bound is
-       * exceeded. Returns the number of evicted entries.
-       *
-       * @param {string} key
+       * @param {string} font
+       * @param {string} text
+       * @param {number} width
        * @param {string[]} value
-       * @returns {number}
+       * @returns {number} Number of evicted entries (0 or 1).
        */
-      set(key, value) {
-        if (entries.has(key)) {
-          entries.set(key, value);
+      set(font, text, width, value) {
+        let byText = byFont.get(font);
+        let byWidth = byText === void 0 ? void 0 : byText.get(text);
+        if (byWidth !== void 0 && byWidth.has(width)) {
+          byWidth.set(width, value);
           return 0;
         }
-        entries.set(key, value);
         let removed = 0;
-        while (entries.size > maxEntries) {
-          const oldest = entries.keys().next().value;
-          if (oldest === void 0) break;
-          entries.delete(oldest);
-          evictions += 1;
-          removed += 1;
+        if (count === maxEntries) {
+          const oldest = order[head];
+          order[head] = null;
+          head = (head + 1) % maxEntries;
+          count -= 1;
+          if (oldest !== null) {
+            removeOrdered(oldest.font, oldest.text, oldest.width);
+            evictions += 1;
+            removed = 1;
+          }
         }
+        byText = byFont.get(font);
+        if (byText === void 0) {
+          byText = /* @__PURE__ */ new Map();
+          byFont.set(font, byText);
+        }
+        byWidth = byText.get(text);
+        if (byWidth === void 0) {
+          byWidth = /* @__PURE__ */ new Map();
+          byText.set(text, byWidth);
+        }
+        byWidth.set(width, value);
+        order[(head + count) % maxEntries] = { font, text, width };
+        count += 1;
         return removed;
       },
-      /** Release all cached line arrays. */
+      /** Release all cached entries. */
       clear() {
-        entries.clear();
+        byFont.clear();
+        order.fill(null);
+        head = 0;
+        count = 0;
       },
-      /** Reset hit/miss/eviction counters (used on module disposal). */
+      /** Reset hit/miss/eviction counters. */
       resetStats() {
         hits = 0;
         misses = 0;
@@ -2196,12 +2448,167 @@
       }
     };
   }
+  function createKeyedWrapSizeCache({
+    limit = BCO_LIMITS.RENDER_WRAP_SIZE_CACHE_ENTRIES
+  } = {}) {
+    const maxEntries = resolveLimit(limit, BCO_LIMITS.RENDER_WRAP_SIZE_CACHE_ENTRIES);
+    const byFont = /* @__PURE__ */ new Map();
+    const order = new Array(maxEntries).fill(null);
+    let head = 0;
+    let count = 0;
+    let hits = 0;
+    let misses = 0;
+    let evictions = 0;
+    function removeOrdered(font, text, width, maxLine) {
+      const byText = byFont.get(font);
+      if (byText === void 0) return;
+      const byWidth = byText.get(text);
+      if (byWidth === void 0) return;
+      const byMaxLine = byWidth.get(width);
+      if (byMaxLine === void 0) return;
+      byMaxLine.delete(maxLine);
+      if (byMaxLine.size === 0) {
+        byWidth.delete(width);
+        if (byWidth.size === 0) {
+          byText.delete(text);
+          if (byText.size === 0) byFont.delete(font);
+        }
+      }
+    }
+    return {
+      get limit() {
+        return maxEntries;
+      },
+      get size() {
+        return count;
+      },
+      get hits() {
+        return hits;
+      },
+      get misses() {
+        return misses;
+      },
+      get evictions() {
+        return evictions;
+      },
+      /**
+       * @param {string} font
+       * @param {string} text
+       * @param {number} width
+       * @param {number} maxLine
+       * @returns {string | null}
+       */
+      get(font, text, width, maxLine) {
+        const byText = byFont.get(font);
+        if (byText === void 0) {
+          misses += 1;
+          return null;
+        }
+        const byWidth = byText.get(text);
+        if (byWidth === void 0) {
+          misses += 1;
+          return null;
+        }
+        const byMaxLine = byWidth.get(width);
+        if (byMaxLine === void 0) {
+          misses += 1;
+          return null;
+        }
+        const finalFont = byMaxLine.get(maxLine);
+        if (finalFont === void 0) {
+          misses += 1;
+          return null;
+        }
+        hits += 1;
+        return finalFont;
+      },
+      /**
+       * @param {string} font
+       * @param {string} text
+       * @param {number} width
+       * @param {number} maxLine
+       * @param {string} finalFont
+       * @returns {number} Number of evicted entries (0 or 1).
+       */
+      set(font, text, width, maxLine, finalFont) {
+        let byText = byFont.get(font);
+        let byWidth = byText === void 0 ? void 0 : byText.get(text);
+        let byMaxLine = byWidth === void 0 ? void 0 : byWidth.get(width);
+        if (byMaxLine !== void 0 && byMaxLine.has(maxLine)) {
+          byMaxLine.set(maxLine, finalFont);
+          return 0;
+        }
+        let removed = 0;
+        if (count === maxEntries) {
+          const oldest = order[head];
+          order[head] = null;
+          head = (head + 1) % maxEntries;
+          count -= 1;
+          if (oldest !== null) {
+            removeOrdered(oldest.font, oldest.text, oldest.width, oldest.maxLine);
+            evictions += 1;
+            removed = 1;
+          }
+        }
+        byText = byFont.get(font);
+        if (byText === void 0) {
+          byText = /* @__PURE__ */ new Map();
+          byFont.set(font, byText);
+        }
+        byWidth = byText.get(text);
+        if (byWidth === void 0) {
+          byWidth = /* @__PURE__ */ new Map();
+          byText.set(text, byWidth);
+        }
+        byMaxLine = byWidth.get(width);
+        if (byMaxLine === void 0) {
+          byMaxLine = /* @__PURE__ */ new Map();
+          byWidth.set(width, byMaxLine);
+        }
+        byMaxLine.set(maxLine, finalFont);
+        order[(head + count) % maxEntries] = { font, text, width, maxLine };
+        count += 1;
+        return removed;
+      },
+      /** Release all cached entries. */
+      clear() {
+        byFont.clear();
+        order.fill(null);
+        head = 0;
+        count = 0;
+      },
+      /** Reset hit/miss/eviction counters. */
+      resetStats() {
+        hits = 0;
+        misses = 0;
+        evictions = 0;
+      }
+    };
+  }
+  function readFontCanvas(win) {
+    try {
+      if (typeof MainCanvas !== "undefined" && MainCanvas) {
+        const font = MainCanvas.font;
+        if (typeof font === "string" && font.length > 0) return MainCanvas;
+      }
+    } catch {
+    }
+    try {
+      const canvas = win ? win.MainCanvas : null;
+      if (canvas) {
+        const font = canvas.font;
+        if (typeof font === "string" && font.length > 0) return canvas;
+      }
+    } catch {
+    }
+    return null;
+  }
   function createTextWrapController({
     win,
     diagnostics,
     limit = BCO_LIMITS.RENDER_TEXT_CACHE_ENTRIES
   } = {}) {
-    const cache = createTextWrapCache({ limit });
+    const cache = createKeyedTextWrapCache({ limit });
     let disposed = false;
     let reported = false;
     const reportError2 = (message, error) => {
@@ -2212,50 +2619,36 @@
       } catch {
       }
     };
-    const readFont = () => {
-      try {
-        const candidates = [];
-        try {
-          if (win && win.MainCanvas) candidates.push(win.MainCanvas);
-        } catch {
-        }
-        try {
-          if (typeof MainCanvas !== "undefined" && MainCanvas) candidates.push(MainCanvas);
-        } catch {
-        }
-        for (const canvas of candidates) {
-          const font = canvas ? canvas.font : null;
-          if (typeof font === "string" && font.length > 0) return font;
-        }
-        return null;
-      } catch {
-        return null;
-      }
-    };
-    const buildKey = (font, text, maxWidth) => `${font.length}:${font}|${text.length}:${text}|${String(maxWidth)}`;
     function hook(args, next) {
       if (disposed) return next(args);
-      let key = null;
+      let font = null;
+      let text;
+      let maxWidth;
+      let cacheable = false;
       try {
-        const text = args ? args[0] : void 0;
-        const maxWidth = args ? args[1] : void 0;
-        const font = readFont();
-        if (typeof text === "string" && typeof maxWidth === "number" && Number.isFinite(maxWidth) && font !== null) {
-          key = buildKey(font, text, maxWidth);
-          const cached = cache.get(key);
-          if (cached !== null) {
-            return cached.slice();
+        text = args ? args[0] : void 0;
+        maxWidth = args ? args[1] : void 0;
+        if (typeof text === "string" && typeof maxWidth === "number" && Number.isFinite(maxWidth)) {
+          const canvas = readFontCanvas(win);
+          if (canvas !== null) {
+            font = canvas.font;
+            const cached = cache.get(font, text, maxWidth);
+            if (cached !== null) {
+              return cached.slice();
+            }
+            cacheable = true;
           }
         }
       } catch (error) {
-        key = null;
+        cacheable = false;
+        font = null;
         reportError2("Text wrap cache lookup failed and was bypassed.", error);
       }
       const result = next(args);
-      if (key !== null) {
+      if (cacheable && font !== null) {
         try {
           if (Array.isArray(result)) {
-            cache.set(key, result.slice());
+            cache.set(font, text, maxWidth, result.slice());
           }
         } catch (error) {
           reportError2("Text wrap cache store failed and was bypassed.", error);
@@ -2282,12 +2675,100 @@
     }
     return { hook, clearCache, dispose, getStats, cache };
   }
+  function createWrapSizeController({
+    win,
+    diagnostics,
+    limit = BCO_LIMITS.RENDER_WRAP_SIZE_CACHE_ENTRIES
+  } = {}) {
+    const cache = createKeyedWrapSizeCache({ limit });
+    let disposed = false;
+    let reported = false;
+    const reportError2 = (message, error) => {
+      if (reported) return;
+      reported = true;
+      try {
+        diagnostics?.error?.(message, error);
+      } catch {
+      }
+    };
+    function hook(args, next) {
+      if (disposed) return next(args);
+      let canvas = null;
+      let startFont = null;
+      let text;
+      let width;
+      let maxLine;
+      let cacheable = false;
+      try {
+        text = args ? args[0] : void 0;
+        width = args ? args[1] : void 0;
+        maxLine = args ? args[2] : void 0;
+        if (typeof text === "string" && typeof width === "number" && Number.isFinite(width) && typeof maxLine === "number" && Number.isFinite(maxLine)) {
+          canvas = readFontCanvas(win);
+          if (canvas !== null) {
+            startFont = canvas.font;
+            const finalFont = cache.get(startFont, text, width, maxLine);
+            if (finalFont !== null) {
+              if (finalFont !== canvas.font) canvas.font = finalFont;
+              return void 0;
+            }
+            cacheable = true;
+          }
+        }
+      } catch (error) {
+        cacheable = false;
+        canvas = null;
+        startFont = null;
+        reportError2("Text wrap size cache lookup failed and was bypassed.", error);
+      }
+      const result = next(args);
+      if (cacheable && canvas !== null && startFont !== null) {
+        try {
+          const finalFont = canvas.font;
+          if (typeof finalFont === "string" && finalFont.length > 0) {
+            cache.set(startFont, text, width, maxLine, finalFont);
+          }
+        } catch (error) {
+          reportError2("Text wrap size cache store failed and was bypassed.", error);
+        }
+      }
+      return result;
+    }
+    function clearCache() {
+      cache.clear();
+    }
+    function dispose() {
+      disposed = true;
+      cache.clear();
+      cache.resetStats();
+    }
+    function getStats() {
+      return {
+        cacheSize: cache.size,
+        cacheLimit: cache.limit,
+        hits: cache.hits,
+        misses: cache.misses,
+        evictions: cache.evictions
+      };
+    }
+    return { hook, clearCache, dispose, getStats, cache };
+  }
   function createRenderingTextModule() {
     let controller = null;
+    let sizeController = null;
     let hookRegistered = false;
-    const emptyStats = () => ({
+    let wrapSizeHookRegistered = false;
+    const emptyWrapStats = () => ({
       cacheSize: 0,
       cacheLimit: BCO_LIMITS.RENDER_TEXT_CACHE_ENTRIES,
+      hits: 0,
+      misses: 0,
+      evictions: 0
+    });
+    const emptyWrapSizeStats = () => ({
+      hookRegistered: false,
+      cacheSize: 0,
+      cacheLimit: BCO_LIMITS.RENDER_WRAP_SIZE_CACHE_ENTRIES,
       hits: 0,
       misses: 0,
       evictions: 0
@@ -2300,21 +2781,41 @@
             controller.dispose();
             controller = null;
           }
+          if (sizeController) {
+            sizeController.dispose();
+            sizeController = null;
+          }
           controller = createTextWrapController({
             win: ctx.win,
             diagnostics: ctx.diagnostics,
             limit: BCO_LIMITS.RENDER_TEXT_CACHE_ENTRIES
           });
+          sizeController = createWrapSizeController({
+            win: ctx.win,
+            diagnostics: ctx.diagnostics,
+            limit: BCO_LIMITS.RENDER_WRAP_SIZE_CACHE_ENTRIES
+          });
           const instance = controller;
+          const sizeInstance = sizeController;
           hookRegistered = ctx.hook(TEXT_WRAP_TARGET, TEXT_WRAP_PRIORITY, instance.hook) === true;
+          wrapSizeHookRegistered = ctx.hook(TEXT_WRAP_SIZE_TARGET, TEXT_WRAP_SIZE_PRIORITY, sizeInstance.hook) === true;
           if (typeof ctx.onDispose === "function") {
             ctx.onDispose(() => {
               instance.dispose();
+              sizeInstance.dispose();
             });
           }
         } catch (error) {
           hookRegistered = false;
-          controller = null;
+          wrapSizeHookRegistered = false;
+          if (controller) {
+            controller.dispose();
+            controller = null;
+          }
+          if (sizeController) {
+            sizeController.dispose();
+            sizeController = null;
+          }
           try {
             ctx.diagnostics?.error?.("Rendering text module failed to initialise", error);
           } catch {
@@ -2323,23 +2824,32 @@
       },
       dispose() {
         hookRegistered = false;
+        wrapSizeHookRegistered = false;
         if (controller) {
           controller.dispose();
           controller = null;
         }
+        if (sizeController) {
+          sizeController.dispose();
+          sizeController = null;
+        }
       },
       clearCache() {
         if (controller) controller.clearCache();
+        if (sizeController) sizeController.clearCache();
       },
       getStats() {
-        const stats = controller ? controller.getStats() : emptyStats();
+        const stats = controller ? controller.getStats() : emptyWrapStats();
+        const wrapSize = sizeController ? { hookRegistered: wrapSizeHookRegistered, ...sizeController.getStats() } : emptyWrapSizeStats();
         return {
           hookRegistered,
           cacheSize: stats.cacheSize,
           cacheLimit: stats.cacheLimit,
           hits: stats.hits,
           misses: stats.misses,
-          evictions: stats.evictions
+          evictions: stats.evictions,
+          wrapSizeHookRegistered,
+          wrapSize
         };
       }
     };
@@ -2369,21 +2879,48 @@
   // src/optimisations/runtime/server-queue.js
   var SERVER_QUEUE_PROCESS_TARGET = "ServerSendQueueProcess";
   var RUNTIME_QUEUE_PRIORITY = -1e4;
-  function readSendQueue(win) {
-    return readServerSendQueue(win);
-  }
   function createQueuePumpSkipper({ win, diagnostics }) {
     let skipped = 0;
     let basePumps = 0;
     let disposed = false;
-    const count = (name) => {
+    let counter = null;
+    try {
+      if (diagnostics && typeof diagnostics.counter === "function") {
+        counter = diagnostics.counter.bind(diagnostics);
+      }
+    } catch {
+      counter = null;
+    }
+    function readLexicalQueue() {
       try {
-        if (diagnostics && typeof diagnostics.counter === "function") {
-          diagnostics.counter(name, 1);
+        if (typeof ServerSendRateLimitQueue !== "undefined" && Array.isArray(ServerSendRateLimitQueue)) {
+          return ServerSendRateLimitQueue;
         }
       } catch {
       }
-    };
+      return null;
+    }
+    let lexicalQueue = readLexicalQueue();
+    function readQueue() {
+      if (win) {
+        try {
+          const windowQueue = win.ServerSendRateLimitQueue;
+          if (Array.isArray(windowQueue)) return windowQueue;
+        } catch {
+        }
+      }
+      if (lexicalQueue === null) {
+        lexicalQueue = readLexicalQueue();
+      }
+      return lexicalQueue;
+    }
+    function count(name) {
+      if (counter === null) return;
+      try {
+        counter(name, 1);
+      } catch {
+      }
+    }
     return {
       /**
        * Mod SDK hook callback for `ServerSendQueueProcess`.
@@ -2398,14 +2935,8 @@
        */
       hook(args, next) {
         if (!disposed) {
-          let idle = false;
-          try {
-            const queue = readSendQueue(win);
-            idle = Array.isArray(queue) && queue.length === 0;
-          } catch {
-            idle = false;
-          }
-          if (idle) {
+          const queue = readQueue();
+          if (queue !== null && queue.length === 0) {
             skipped += 1;
             count("runtime.idlePumpsSkipped");
             return void 0;
@@ -2514,8 +3045,12 @@
         diagnostics.counter("net.outbound.chat");
         const payload = args[1];
         const kind = payload && typeof payload === "object" ? payload.Type : void 0;
-        if (typeof kind === "string" && Object.prototype.hasOwnProperty.call(CHAT_KIND_COUNTERS, kind)) {
-          diagnostics.counter(CHAT_KIND_COUNTERS[kind]);
+        if (kind === "Chat") {
+          diagnostics.counter(CHAT_KIND_COUNTERS.Chat);
+        } else if (kind === "Whisper") {
+          diagnostics.counter(CHAT_KIND_COUNTERS.Whisper);
+        } else if (kind === "Emote") {
+          diagnostics.counter(CHAT_KIND_COUNTERS.Emote);
         }
         lastChatQueuedAt = clock();
         diagnostics.note("net.lastChatQueuedAt", lastChatQueuedAt);
@@ -2531,9 +3066,9 @@
         queueMax = length;
         diagnostics.note("net.queueMax", queueMax);
       }
-      const limit = readRateLimit(win);
-      if (limit === null) return;
       if (length > 0) {
+        const limit = readRateLimit(win);
+        if (limit === null) return;
         if (!saturated) {
           saturated = true;
           diagnostics.counter("net.rateLimitEpisodes");
@@ -2556,10 +3091,12 @@
        * @param {(args: any[]) => any} next
        */
       hook(args, next) {
-        try {
-          const before = readRateLimitQueue(win);
-          if (saturated && (!before || before.length === 0)) saturated = false;
-        } catch {
+        if (saturated) {
+          try {
+            const before = readRateLimitQueue(win);
+            if (!before || before.length === 0) saturated = false;
+          } catch {
+          }
         }
         const result = next(args);
         try {
@@ -2705,9 +3242,11 @@
       return null;
     }
   }
-  function createChatEchoTracker({ win, diagnostics, now } = {}) {
+  function createChatEchoTracker({ win, diagnostics, now, ttlMs } = {}) {
     const clock = typeof now === "function" ? now : () => Date.now();
     const cap = Number.isFinite(BCO_LIMITS.NET_PENDING_CHAT_MAX) && BCO_LIMITS.NET_PENDING_CHAT_MAX >= 1 ? Math.floor(BCO_LIMITS.NET_PENDING_CHAT_MAX) : 32;
+    const defaultTtl = Number.isFinite(BCO_LIMITS.NET_PENDING_CHAT_TTL_MS) && BCO_LIMITS.NET_PENDING_CHAT_TTL_MS > 0 ? Math.floor(BCO_LIMITS.NET_PENDING_CHAT_TTL_MS) : 3e4;
+    const ttl = Number.isFinite(ttlMs) && ttlMs > 0 ? Math.floor(ttlMs) : defaultTtl;
     const pending = [];
     let tracking = true;
     let disposed = false;
@@ -2731,6 +3270,40 @@
       } catch {
       }
     };
+    const readClock = () => {
+      try {
+        const value = Number(clock());
+        return Number.isFinite(value) ? value : null;
+      } catch {
+        return null;
+      }
+    };
+    function pruneExpired(nowMs) {
+      if (disposed || !tracking || pending.length === 0) return 0;
+      if (nowMs === void 0) nowMs = readClock();
+      if (typeof nowMs !== "number" || !Number.isFinite(nowMs)) return 0;
+      const oldest = pending[0];
+      if (oldest.at !== null && nowMs - oldest.at < ttl) return 0;
+      let expired = 0;
+      let write = 0;
+      for (let i = 0; i < pending.length; i += 1) {
+        const entry = pending[i];
+        if (entry.at !== null && nowMs - entry.at >= ttl && readMsgId(entry.data) !== null) {
+          expired += 1;
+          continue;
+        }
+        if (write !== i) pending[write] = entry;
+        write += 1;
+      }
+      if (expired === 0) return 0;
+      pending.length = write;
+      counter("net.chat.unconfirmed", expired);
+      event(
+        `${expired} outbound chat message(s) left the ${ttl} ms confirmation window without a server echo.`
+      );
+      notePending();
+      return expired;
+    }
     function confirmEcho(echoId, sourceData) {
       for (let i = 0; i < pending.length; i += 1) {
         if (pending[i].data === sourceData) continue;
@@ -2789,12 +3362,17 @@
         } else if (!TRACKED_CHAT_TYPES.has(type)) {
           return;
         }
-        let at = 0;
+        let nowMs = null;
         try {
           const value = Number(clock());
-          at = Number.isFinite(value) ? value : 0;
+          if (Number.isFinite(value)) nowMs = value;
         } catch {
-          at = 0;
+          nowMs = null;
+        }
+        const at = nowMs;
+        if (nowMs !== null && pending.length > 0) {
+          const oldest = pending[0];
+          if (oldest.at === null || nowMs - oldest.at >= ttl) pruneExpired(nowMs);
         }
         pending.push({ data, type, at });
         if (readMsgId(data) === null) {
@@ -2840,6 +3418,22 @@
           } catch {
           }
         }
+        try {
+          if (pending.length > 0) {
+            let nowMs = null;
+            try {
+              const value = Number(clock());
+              if (Number.isFinite(value)) nowMs = value;
+            } catch {
+              nowMs = null;
+            }
+            if (nowMs !== null) {
+              const oldest = pending[0];
+              if (oldest.at === null || nowMs - oldest.at >= ttl) pruneExpired(nowMs);
+            }
+          }
+        } catch {
+        }
         return result;
       },
       /**
@@ -2852,6 +3446,10 @@
        */
       countAtRisk() {
         if (!tracking || disposed) return 0;
+        try {
+          pruneExpired();
+        } catch {
+        }
         const count = pending.length;
         if (count > 0) counter("net.chat.atRisk", count);
         return count;
@@ -2863,6 +3461,10 @@
         notePending();
       },
       getStats() {
+        try {
+          pruneExpired();
+        } catch {
+        }
         return {
           pending: pending.length,
           tracking: tracking && !disposed

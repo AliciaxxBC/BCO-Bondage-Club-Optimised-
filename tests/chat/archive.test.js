@@ -179,4 +179,43 @@ describe('createMessageArchive', () => {
     expect(createMessageArchive({ limit: Number.NaN }).limit).toBe(300);
     expect(createMessageArchive().limit).toBe(300);
   });
+
+  it('wraps around its bounded ring many times while keeping oldest/newest order and eviction counts', () => {
+    const archive = createMessageArchive({ limit: 4 });
+    for (let i = 1; i <= 10; i += 1) archive.put(record(`m-${i}`));
+
+    expect(archive.size).toBe(4);
+    expect(archive.evicted).toBe(6);
+    expect(archive.get('m-6')).toBeNull();
+    expect(archive.get('m-7')).toEqual(record('m-7'));
+    expect(archive.get('m-10')).toEqual(record('m-10'));
+
+    const newest = [];
+    archive.scanNewest((entry) => {
+      newest.push(entry.msgId);
+    });
+    expect(newest).toEqual(['m-10', 'm-9', 'm-8', 'm-7']);
+
+    const raw = [];
+    archive.scanNewestReadOnly((entry) => {
+      raw.push(entry);
+      return raw.length < 2;
+    });
+    expect(raw.map((entry) => entry.msgId)).toEqual(['m-10', 'm-9']);
+
+    // A duplicate id still maps to the newest copy across wraparound evictions.
+    archive.put(record('m-8', { content: 'newer copy' }));
+    expect(archive.get('m-8').content).toBe('newer copy');
+    expect(archive.size).toBe(4);
+    expect(archive.evicted).toBe(7);
+    expect(archive.get('m-7')).toBeNull();
+    expect(archive.get('m-9')).not.toBeNull();
+
+    archive.clear();
+    expect(archive.size).toBe(0);
+    expect(archive.get('m-10')).toBeNull();
+    archive.put(record('m-11'));
+    expect(archive.size).toBe(1);
+    expect(archive.get('m-11')).toEqual(record('m-11'));
+  });
 });

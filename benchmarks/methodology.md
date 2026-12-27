@@ -122,6 +122,75 @@ Limits of the v1.1 benchmark:
   smoke test only shows that BCO starts and hooks correctly on the live R135 page.
 - Real installed CRABS/BCX/BCTweaks are not executed.
 
+## v1.2 benchmark (`scripts/benchmark-v12.mjs`)
+
+`scripts/benchmark-v12.mjs` generates `benchmarks/v1.2-report.md` with all 17 requested v1.2
+report items: version/commit, game version, browser, hardware/environment, baseline results,
+updated results, methodology, sample sizes, median/percentile values, memory results,
+frame-time results (explicitly "no live frame-time/FPS measurement", with proxy data separated),
+chat results, simulated room-entry results, BCO overhead, regression findings, compatibility
+results and remaining limitations. It also appends a source-analysis summary and reproduce
+commands. `benchmarks/v1.1-report.md` remains as the historical v1.1 report.
+
+Workloads (all JSDOM simulation unless marked; same-run comparisons):
+
+- **Chat append at 50/500/1,000/5,000 messages** with rendered/DOM/archive counts, active and
+  archived `ChatRoomMessageGetById` lookup median/p95, and optional heap delta.
+- **SDK pass-through hook overhead** on `ChatRoomAppendChat` (a non-BCO mod hook that only calls
+  `next`) at the largest message count, plus a pass-through hook on `ServerSendQueueProcess`,
+  to separate Mod SDK router cost from BCO's own hook logic.
+- **Collapsed separator workload** (500 hidden messages): correctness keeps the DOM, so time and
+  exact rendered/hidden/header/restored counts are reported.
+- **`fragmentText` wrap cache** (base calls, `measureText` calls and timing, cold and steady) and
+  **`GetWrapTextSize`** (R135-faithful simulation function; reports only when available, whether
+  BCO hooks it, and whether output font signatures match baseline).
+- **Idle `ServerSendQueueProcess`**: baseline, pass-through SDK hook and BCO, with base pump
+  invocation counts and per-frame JSDOM cost.
+- **Simulated room transitions**: repeated separator + 60 messages + collapse/10 hidden + player
+  uncollapse + `ChatRoomLeave()` + simulated re-entry cycles; reports time, final counts and
+  room-leave cleanup counters. It is not a live room-load/network/layout measurement.
+- **Accelerated long-session simulation**: repeated cycles of incoming messages (chat/emote/
+  whisper), outbound chats with echoes, wrap calls, separator collapse/uncollapse and periodic
+  simulated room leaves, with per-cycle snapshots of heap after forced GC (with `--expose-gc`),
+  DOM nodes, rendered messages, archive size, wrap-cache size, pending echo count, hook count and
+  diagnostics budgets. It is an accelerated JSDOM simulation, **not** a real-time 15 min / 30 min
+  / 1 h / 3 h / 6 h session.
+- **Integrity/compatibility checks** in the built userscript: one SDK registration, no direct
+  patching, required v1.2 hook set, no `ChatRoomSendChat` hook, `ChatRoomLastMessage` not trimmed
+  past 200 entries (auto-punish length check and PageUp recall), archive bounds/duplicate lookups,
+  outbound traffic parity with baseline, no resend on reconnect, and dispose cleanup.
+- **DOM micro-profile**: direct-child `classList` scan vs `className` scan, collapse-state
+  `querySelector` vs cached button attribute, and selector-query vs `getElementsByClassName`
+  record extraction, to show which DOM adapter costs dominated v1.1 retention overhead.
+
+The `tests/helpers/bc-chat-sim.js` simulator now also models R135 `ChatRoomScrollHistory` and
+`GetWrapTextSize` (with base-call counters) for these workloads; existing simulation fidelity is
+unchanged. The report clearly separates static source facts, JSDOM simulation, headless browser
+layout proxy results (quoted from `benchmarks/browser-results.md`), the optional live startup
+smoke note (`benchmarks/live-smoke.md`, if present) and unverified live gameplay / real addons.
+
+Reproduce:
+
+```bash
+npm run build
+npm run benchmark:browser
+node --expose-gc scripts/benchmark.mjs
+node --expose-gc scripts/benchmark-v12.mjs
+# optional environment overrides: see the header of scripts/benchmark-v12.mjs
+```
+
+Limits of the v1.2 benchmark:
+
+- JSDOM still has no layout engine or GPU; absolute timings and ratios are machine/run specific.
+- The long-session workload is accelerated simulation, not real-time gameplay; no live 6-hour
+  heap, frame-time, FPS or idle-CPU profile exists.
+- No real installed CRABS/BCX/BCTweaks or Violentmonkey installation is executed.
+- The `GetWrapTextSize` workload uses a synthetic 7 px/character canvas with a high max-line
+  value, so it measures cache lookups rather than the font-shrink recursion path; output fonts
+  are compared with baseline as a correctness check.
+- Negative results are kept in the report (for example, JSDOM append script time may remain above
+  the unbounded baseline because its layout savings are excluded from that simulation).
+
 ## Limitations
 
 - **No layout engine in JSDOM.** JSDOM does not compute CSS layout, paint, scrolling, or

@@ -2,18 +2,24 @@
  * BCO memory and resource module.
  *
  * Implemented optimisations:
- * 1. Bound the game's sent-input recall history (`ChatRoomLastMessage`).
- * 2. Release room-only `Online-*` character cache entries on normal room leave
+ * 1. Release room-only `Online-*` character cache entries on normal room leave
  *    using the game's own `CharacterDeleteAllOnline()`.
- * 3. Clear the game's unbounded pure-computation memo caches when a room is
+ * 2. Clear the game's unbounded pure-computation memo caches when a room is
  *    left (and on module dispose).
- * 4. Provide on-demand resource statistics for diagnostics.
+ * 3. Provide on-demand resource statistics for diagnostics.
  *
- * Intentionally not done here: clearing BC image caches. BC already purges them
- * from `TimerProcess`, and CRABS already prunes caches on room transitions.
+ * Intentionally not done here:
+ * - `ChatRoomLastMessage` is game-owned and is NOT trimmed. v1.1 capped it at
+ *   200 entries, but R135 uses the growing array length as a "player spoke"
+ *   counter (`PropertyAutoPunishDetectSpeech` and several auto-punish item
+ *   scripts compare it with a saved `LastMessageLen`), so trimming stops those
+ *   items from reacting to speech after 200 sends. v1.2 restores the game's
+ *   unbounded recall history. It stores one string per sent input, so its
+ *   memory cost is small.
+ * - BC image caches (`DrawImageCache`, `GLDrawImageCache`) are not cleared:
+ *   the game purges them from `TimerProcess` (hourly, 30 minute unused
+ *   threshold) and CRABS prunes them on room transitions.
  */
-import { BCO_LIMITS } from '../../shared/constants.js';
-import { installHistoryCap } from './history-cap.js';
 import { installRoomCleanup } from './room-cleanup.js';
 import { collectResourceStats } from './resource-report.js';
 import { clearGameMemoCaches } from './memo-caches.js';
@@ -34,11 +40,11 @@ function reportError(diagnostics, message, error) {
 }
 
 /**
- * @returns {{ sentHistory: { length: null, limit: number }, onlineCharacters: null, imageCaches: { draw: null, glDraw: null }, heapMB: null }}
+ * @returns {{ sentHistory: { length: null }, onlineCharacters: null, imageCaches: { draw: null, glDraw: null }, heapMB: null }}
  */
 function emptyResourceStats() {
   return {
-    sentHistory: { length: null, limit: BCO_LIMITS.SENT_MESSAGE_HISTORY },
+    sentHistory: { length: null },
     onlineCharacters: null,
     imageCaches: { draw: null, glDraw: null },
     heapMB: null,
@@ -61,12 +67,8 @@ export function createMemoryModule() {
       win = ctx && ctx.win ? ctx.win : null;
       diagnostics = ctx && ctx.diagnostics ? ctx.diagnostics : null;
 
-      try {
-        installHistoryCap(ctx);
-      } catch (error) {
-        reportError(diagnostics, 'Memory module could not install the sent-history cap.', error);
-      }
-
+      // One hook only: room-leave cleanup. ChatRoomLastMessage is game-owned
+      // and is never modified by BCO (see the module comment above).
       try {
         installRoomCleanup(ctx);
       } catch (error) {
@@ -86,15 +88,14 @@ export function createMemoryModule() {
     },
 
     getStats() {
-      const limits = { sentMessageHistory: BCO_LIMITS.SENT_MESSAGE_HISTORY };
       if (!win) {
-        return { limits, ...emptyResourceStats() };
+        return emptyResourceStats();
       }
       try {
-        return { limits, ...collectResourceStats(win) };
+        return collectResourceStats(win);
       } catch (error) {
         reportError(diagnostics, 'Memory resource report failed.', error);
-        return { limits, ...emptyResourceStats() };
+        return emptyResourceStats();
       }
     },
   };

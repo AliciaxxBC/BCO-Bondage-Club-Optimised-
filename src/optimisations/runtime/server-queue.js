@@ -42,6 +42,18 @@ export function readSendQueue(win) {
 /**
  * Create the `ServerSendQueueProcess` hook callback and its bounded counters.
  *
+ * Fast path notes (v1.2):
+ * - The diagnostics counter function is looked up and bound once at creation,
+ *   so the per-frame skip does not repeat property/type checks.
+ * - In R135/R136Alpha1 the game queue is a top-level `const` array in
+ *   Scripts/Server.js. Its binding and identity never change, so the lexical
+ *   array reference is resolved once and reused. If a window property is
+ *   present (tests, wrapped pages) it is still checked on every call so a
+ *   replaced/removed window queue is always seen. Hostile getters fall back to
+ *   the cached lexical queue, then to delegating to the base function.
+ * - The skip rule is unchanged: skip only when the queue is readable and has
+ *   length 0; otherwise call `next(args)` exactly once.
+ *
  * @param {{ win: any, diagnostics?: any }} deps
  */
 export function createQueuePumpSkipper({ win, diagnostics }) {
@@ -49,15 +61,69 @@ export function createQueuePumpSkipper({ win, diagnostics }) {
   let basePumps = 0;
   let disposed = false;
 
-  const count = (name) => {
+  /** Bound once; null when diagnostics has no counter. */
+  let counter = null;
+  try {
+    if (diagnostics && typeof diagnostics.counter === 'function') {
+      counter = diagnostics.counter.bind(diagnostics);
+    }
+  } catch {
+    counter = null;
+  }
+
+  /**
+   * Resolve the R135 top-level `const ServerSendRateLimitQueue` binding.
+   * `typeof` on an undeclared identifier is safe; never throws.
+   *
+   * @returns {any[] | null}
+   */
+  function readLexicalQueue() {
     try {
-      if (diagnostics && typeof diagnostics.counter === 'function') {
-        diagnostics.counter(name, 1);
+      if (typeof ServerSendRateLimitQueue !== 'undefined' && Array.isArray(ServerSendRateLimitQueue)) {
+        return ServerSendRateLimitQueue;
       }
+    } catch {
+      // Ignore lookup errors.
+    }
+    return null;
+  }
+
+  /** @type {any[] | null} */
+  let lexicalQueue = readLexicalQueue();
+
+  /**
+   * Read the queue without allocating. The window property stays authoritative
+   * when it holds an array; the stable lexical binding is the fallback.
+   *
+   * @returns {any[] | null}
+   */
+  function readQueue() {
+    if (win) {
+      try {
+        const windowQueue = win.ServerSendRateLimitQueue;
+        if (Array.isArray(windowQueue)) return windowQueue;
+      } catch {
+        // Fall back to the cached lexical queue below.
+      }
+    }
+    if (lexicalQueue === null) {
+      // The binding may not have existed at creation; try once more.
+      lexicalQueue = readLexicalQueue();
+    }
+    return lexicalQueue;
+  }
+
+  /**
+   * @param {string} name
+   */
+  function count(name) {
+    if (counter === null) return;
+    try {
+      counter(name, 1);
     } catch {
       // Diagnostics must never affect the send pump.
     }
-  };
+  }
 
   return {
     /**
@@ -73,14 +139,8 @@ export function createQueuePumpSkipper({ win, diagnostics }) {
      */
     hook(args, next) {
       if (!disposed) {
-        let idle = false;
-        try {
-          const queue = readSendQueue(win);
-          idle = Array.isArray(queue) && queue.length === 0;
-        } catch {
-          idle = false;
-        }
-        if (idle) {
+        const queue = readQueue();
+        if (queue !== null && queue.length === 0) {
           skipped += 1;
           count('runtime.idlePumpsSkipped');
           return undefined;

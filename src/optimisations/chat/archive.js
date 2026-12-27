@@ -7,9 +7,14 @@
  * garbage collected. Reply lookups materialise a small detached element on
  * demand from the record (see retention.js).
  *
+ * v1.2 uses a fixed-size ring buffer instead of shifting a bounded array on
+ * every append. Appending a record after the archive is full overwrites the
+ * oldest slot in O(1), so archive maintenance never becomes O(n) per message.
+ * The public API and FIFO/duplicate-id semantics are unchanged.
+ *
  * When the limit is exceeded, the oldest record and its message-id mapping are
  * removed. Reusing a message id keeps the newest mapping while both records
- * stay in the FIFO until they age out.
+ * stay in the ring until they age out.
  */
 
 /**
@@ -35,16 +40,21 @@
  *   get(msgId: string | number | null | undefined): MessageRecord | null,
  *   hasRecord(msgId: string | number | null | undefined): boolean,
  *   scanNewest(visitor: (record: MessageRecord) => boolean | void): void,
+ *   scanNewestReadOnly(visitor: (record: MessageRecord) => boolean | void): void,
  *   clear(): void,
  * }}
  */
 export function createMessageArchive({ limit = 300 } = {}) {
   const maxEntries = Number.isFinite(limit) && limit >= 1 ? Math.floor(limit) : 300;
 
-  /** @type {MessageRecord[]} */
-  const entries = [];
+  /** @type {(MessageRecord | null)[]} */
+  const slots = new Array(maxEntries).fill(null);
   /** @type {Map<string, MessageRecord>} */
   const byMsgId = new Map();
+  /** Index in `slots` of the oldest record while count > 0. */
+  let start = 0;
+  /** Number of records currently stored (0..maxEntries). */
+  let count = 0;
   let evicted = 0;
 
   const toNullableString = (value) => {
@@ -58,7 +68,7 @@ export function createMessageArchive({ limit = 300 } = {}) {
       return maxEntries;
     },
     get size() {
-      return entries.length;
+      return count;
     },
     get evicted() {
       return evicted;
@@ -83,20 +93,25 @@ export function createMessageArchive({ limit = 300 } = {}) {
         name: toNullableString(record.name),
         content: toNullableString(record.content),
       };
-      entries.push(entry);
-      if (entry.msgId !== null) {
-        byMsgId.set(entry.msgId, entry);
-      }
 
       let removed = 0;
-      while (entries.length > maxEntries) {
-        const old = entries.shift();
-        if (!old) break;
-        if (old.msgId !== null && byMsgId.get(old.msgId) === old) {
-          byMsgId.delete(old.msgId);
+      if (count === maxEntries) {
+        const old = slots[start];
+        if (old) {
+          if (old.msgId !== null && byMsgId.get(old.msgId) === old) {
+            byMsgId.delete(old.msgId);
+          }
+          evicted += 1;
+          removed = 1;
         }
-        evicted += 1;
-        removed += 1;
+        slots[start] = entry;
+        start = (start + 1) % maxEntries;
+      } else {
+        slots[(start + count) % maxEntries] = entry;
+        count += 1;
+      }
+      if (entry.msgId !== null) {
+        byMsgId.set(entry.msgId, entry);
       }
       return removed;
     },
@@ -122,22 +137,39 @@ export function createMessageArchive({ limit = 300 } = {}) {
     },
 
     /**
-     * Visit records newest first without exposing the internal array. The
-     * visitor may return `false` to stop early. Read-only: callers must not
-     * mutate the record they receive.
+     * Visit records newest first without exposing the internal record objects.
+     * The visitor may return `false` to stop early. Each visitor call receives
+     * a shallow copy, so callers cannot mutate stored records.
      *
      * @param {(record: MessageRecord) => boolean | void} visitor
      */
     scanNewest(visitor) {
-      for (let i = entries.length - 1; i >= 0; i -= 1) {
-        // Hand out a shallow copy so a visitor cannot mutate stored records.
-        if (visitor({ ...entries[i] }) === false) return;
+      for (let offset = count - 1; offset >= 0; offset -= 1) {
+        const entry = slots[(start + offset) % maxEntries];
+        if (!entry) continue;
+        if (visitor({ ...entry }) === false) return;
+      }
+    },
+
+    /**
+     * Internal zero-copy newest-first scan for BCO-owned read-only callers
+     * (chat search). The visitor must not mutate the record it receives.
+     *
+     * @param {(record: MessageRecord) => boolean | void} visitor
+     */
+    scanNewestReadOnly(visitor) {
+      for (let offset = count - 1; offset >= 0; offset -= 1) {
+        const entry = slots[(start + offset) % maxEntries];
+        if (!entry) continue;
+        if (visitor(entry) === false) return;
       }
     },
 
     /** Release every held record reference. */
     clear() {
-      entries.length = 0;
+      slots.fill(null);
+      start = 0;
+      count = 0;
       byMsgId.clear();
     },
   };
