@@ -2,7 +2,7 @@
 
 BCO is a standalone Violentmonkey userscript for **Bondage Club**. It makes the game do less unnecessary work without changing gameplay, visuals, animations, chat behaviour, message order, autoscroll, replies, menus or normal network behaviour. It starts automatically, has no settings interface and has no runtime dependencies.
 
-- **Current version:** 1.5.0
+- **Current version:** 1.5.1
 - **Game target:** Bondage Club R135 (uses the game's official Mod SDK v1.2.0)
 - **Production userscript:** https://raw.githubusercontent.com/AliciaxxBC/BCO-Bondage-Club-Optimised-/main/dist/bco.user.js
 
@@ -13,27 +13,20 @@ BCO is a standalone Violentmonkey userscript for **Bondage Club**. It makes the 
 3. Open Bondage Club R135. BCO starts automatically at page load. When active, the browser console shows one line:
 
    ```text
-   [BCO] v1.5.0 active: 9/9 modules.
+   [BCO] v1.5.1 active: 8/8 modules.
    ```
 
 Violentmonkey checks the userscript update URL on its normal update schedule.
 
-## What BCO v1.5 optimises
+## What BCO v1.5.1 optimises
 
-### Item equipping and tying responsiveness (v1.5 fix)
+### Item equipping and tying responsiveness (v1.5.1 fix)
 
-- **No synchronous warm-up work during item application.** v1.4's `DialogInventoryBuild` hook selected up to 27 preview URLs, checked hidden items and queued them synchronously on every Appearance equip and dialog reload. The v1.5 hook records a cheap selection request only and returns the base result unchanged.
-- **Interaction-aware bounded warm-up scheduler (`src/shared/warmup-scheduler.js`):**
-  - one pending idle callback or retry timer at a time; no permanent timers, polling or rAF loops;
-  - pauses while the user is interacting (passive `pointerdown`/`keydown`/`wheel`/`touchstart` listeners and `WARMUP_INTERACTION_QUIET_MS`), while `ScreenIsLoading` is true or the document is hidden, and when the browser offers no genuine idle time;
-  - targets 2–4 ms of main-thread work per slice (`WARMUP_TASK_BUDGET_MS`), measures each slice and adapts the selection batch size (`WARMUP_SELECT_BATCH_ITEMS`, 1–8);
-  - incremental selection (up to 27 preview candidates per build) and one preview URL per warming slice; completion is driven by the game entry's `loaded()` Promise when available (one bounded fallback timeout otherwise), replacing the 100 ms polling loop;
-  - cancels stale selection/queue work on a new build, focus-group change, screen/inventory context change, room leave and dispose;
-  - no preview URL is requested if it is already in the game cache, queued or tracked; bounds remain 64 pending / 256 tracked / 110 MiB estimated decoded bytes.
-- **Preview warming still uses the game's own loader only** (`DrawGetImage` / `DrawImageCache.get`). BCO never creates `Image` objects, calls `.decode()`, deletes/clears/unloads game images or forces GPU uploads. Useful later-page preview readiness is kept, without competing with active clicks.
+- **Preview warm-up is removed from production.** v1.4's `DialogInventoryBuild` hook selected up to 27 preview URLs synchronously on every equip/dialog reload. v1.5.0 moved that into a request-only hook and idle scheduler, but R135 `ImageCache` marks characters wearing a newly loaded asset `MustDraw = true` when a background preview finishes loading (`ImageCache._refreshCharactersForImage`), causing extra redraw work during play. An earlier headless instrumentation probe of v1.5.0 (2,279-byte prefix with a stubbed 8 ms genuine-idle callback and a `_refreshCharactersForImage` wrapper) observed 53 task slices at the warm-wait checkpoint (81 by run end), 18 previews loaded, 63 character-refresh calls (41 for previews) and 18 `MustDraw` flags. v1.5.1 does not import or register the `warmup` module: production has 8 modules / 17 hooks, no `DialogInventoryBuild` hook, no scheduler/listeners, no idle callbacks and no `image-warm.images` provider. The warm-up source and unit tests stay in the repository as an optional disabled experiment.
+- **What BCO still does on the equip path:** the narrow `InventoryAllow` helper snapshot and the gated `DialogInventorySort` fast path. It never skips `CharacterRefresh`, `CharacterLoadEffect`, `PoseRefresh` or other required game work.
 - **Addon compatibility gate:** all six hooks that can skip `next(args)` (`fragmentText`, `GetWrapTextSize`, `ServerSendQueueProcess`, `AssetGetAllAppearanceForCharacter`, `DialogInventorySort`, `InventoryReplaceAppearance`) first check the official SDK metadata. If another mod hooks or patches the target, BCO delegates to the normal hook chain. Metadata is cached lazily (at most once per 2 s), never scanned per interaction. Missing/unreadable metadata means delegate.
-- **Cheaper menu fast paths:** `InventoryReplaceAppearance` validation is one pass per side with the same reference/order/asset/normalization checks (about 11% lower validation cost in the Node microbenchmark); `DialogInventorySort` reuses one bound collator comparator.
-- **Smaller monitor overhead:** `send-monitor` returns before re-reading rate-limit values during sustained backpressure; `echo-monitor` checks numeric sender type before reading `Player`.
+- **Cheaper menu fast paths:** `InventoryReplaceAppearance` validation is one pass per side with the same reference/order/asset/normalization checks (about 11% lower validation cost in the Node microbenchmark); `DialogInventorySort` reuses one bound collator comparator; v1.5.1 appearance-map cache hits compare stored inputs directly (no inventory signature string) and include `Asset` table length in the match.
+- **Smaller monitor overhead:** `send-monitor` returns before re-reading rate-limit values during sustained backpressure; `echo-monitor` skips sender/`Player`/`Dictionary` reads when the pending list is empty (v1.5.1) and otherwise checks numeric sender type before reading `Player`.
 - **Runtime queue skip is gated too.** Queue ordering, rate limits and message delivery are unchanged; no wake-up timer, retry, resend or protocol change was added.
 
 ### Chat
@@ -60,12 +53,12 @@ Violentmonkey checks the userscript update URL on its normal update schedule.
 ### Memory and caches
 
 - Memo-cache cleanup after a real room leave (`ChatRoomData == null`): clears R135 pure computation caches (`DrawingGetTextSize`, `RectFitIntoRect`, `ExtendedItemRequirementCheckMessageMemo`) when safe, plus BCO room-scoped caches. Game image/audio/character caches are never touched.
-- **Central cache-budget manager (`src/shared/cache-manager.js`):** approximate byte accounting and optional read-only browser memory snapshot exposed at `BCO.getDiagnostics().caches`. Soft headroom is 300 MiB total (menu 60 / appearance 60 / text 35 / images 110 / warmup 35 MiB). It is an upper guardrail and headroom, never dummy allocation; shipped caches cap far below it. Estimates are not measured browser RAM or GPU memory.
+- **Central cache-budget manager (`src/shared/cache-manager.js`):** approximate byte accounting and optional read-only browser memory snapshot exposed at `BCO.getDiagnostics().caches`. Soft headroom is 300 MiB total (menu 60 / appearance 60 / text 35 / images 110 / warmup 35 MiB). It is an upper guardrail and headroom, never dummy allocation; shipped production providers are the text caches and appearance/helper caches, far below the limits. Estimates are not measured browser RAM or GPU memory.
 
 ### Menus and preload
 
 - `menu-preload` prefetches 11 verified menu/asset text CSVs after game startup, one per idle callback, through the game's own `TextPrefetch`/`TextPrefetchFile` helpers; pauses while a screen loads, stops if a function is missing, cancelled on dispose.
-- `AssetGetAllAppearanceForCharacter` results cached in a bounded 16-entry LRU keyed by family, inventory signature, module/screen, chat space, in-chat-room flag and asset table length/reference; hits return a fresh Map of fresh arrays.
+- `AssetGetAllAppearanceForCharacter` results cached in a bounded 16-entry LRU keyed by family, inventory contents, module/screen, chat space, in-chat-room flag and asset table reference/length (v1.5.1 compares stored inputs directly without building a signature string); hits return a fresh Map of fresh arrays.
 - `DialogInventorySort` sorts in place with one reused `Intl.Collator` when all `SortOrder` values are strings; order equals the base function.
 - `InventoryReplaceAppearance` fast path skips identical `InventoryAllow` helper rebuilds only when input/output references and base-normalized fields match the last successful base result. Other characters, changed inputs or any error path call the base function.
 
@@ -79,24 +72,24 @@ BCO.getDiagnostics()
 
 It returns version, live status, module stats, hook metadata, `caches` (budget, estimated bytes by category/cache, hits/misses/evictions, optional read-only browser memory) and `compat` (`available`, `checkedAt`, `externalTargets`), plus bounded counters/state and a small event list. `BCO.searchChat('text')` searches retained chat history. `BCO.dispose()` unloads BCO's Mod SDK mod and clears its hooks/state.
 
-Warm-up stats (under `warmup.stats`) include the v1.4 keys plus `selectionPending`, `selectionCancelled`, `taskSlices`, `maxTaskMs`, `avgTaskMs`, `budgetExceeded`, `deferredInteraction`, `deferredBusy` and `deferredNoIdle`.
+The shipped build has no `warmup` module, so `caches.categories` keeps the five configured category budgets but the `images` and `warmup` categories have no providers. Warm-up stats only exist if the optional disabled `warmup` module is explicitly imported.
 
 ## Known limitations
 
 - **Live verification limits:** automated tests use JSDOM and a source-faithful simulator; live R135 numbers use headless Chrome on the real page, **not logged in**, with a seeded synthetic player. Live logged-in gameplay, real CRABS/BCX/BCTweaks installs and automatic Violentmonkey installation are **NOT TESTED**.
 - **Addon compatibility:** unknown addons that hook a fast-path target cause BCO to delegate, losing that fast-path gain while the addon is active. A hook added by another mod is detected on the next lazy metadata refresh (up to 2 s later). CRABS/BCX source was inspected in earlier cycles, BCTweaks was not; see [`AI/HOOK-COMPATIBILITY.md`](AI/HOOK-COMPATIBILITY.md).
-- **Warm-up is best-effort and bounded:** it selects at most 27 items per `DialogInventoryBuild` on `Character/Appearance`, skips hidden/malformed items, runs only in genuine browser idle slices (`requestIdleCallback` without `didTimeout` and enough remaining time), and keeps the game's image cache ownership. Timeout-only callbacks are deferred with no work and no retry timer until the next request or input event; if `requestIdleCallback` is unavailable, warm-up stays off. In headless Chrome, idle callbacks fire only on timeout, so warm-up stays deferred there; desktop browser warming is not measured live.
-- **300 MiB is headroom, not usage:** cache bytes are rough estimates (image estimate = `width * height * 4`), not measured heap/GPU memory. The live v1.5 results and cache totals are in [`AI/CURRENT-STATE.md`](AI/CURRENT-STATE.md) and [`benchmarks/v1.5-live-results.md`](benchmarks/v1.5-live-results.md).
+- **No preview warm-up in production:** v1.5.1 removes the `warmup` module from the shipped build because background preview loads through the game's `ImageCache` can mark characters `MustDraw = true` and cause extra redraws. The warm-up sources and unit tests remain optional and disabled. No real desktop interaction or logged-in gameplay test was run; headless R135 measurements use a synthetic player, not logged in.
+- **300 MiB is headroom, not usage:** cache bytes are rough estimates, not measured heap/GPU memory. The v1.2.0-vs-v1.5.1 live results and cache totals are in [`AI/CURRENT-STATE.md`](AI/CURRENT-STATE.md) and [`benchmarks/v1.5.1-live-results.md`](benchmarks/v1.5.1-live-results.md).
 - **Queue and chat are observation/retention only:** random voids are not fixed; BCO does not resend, retry or change protocol behaviour. `ChatRoomLastMessage` stays unbounded for the session because the game relies on its growing length. Browser Ctrl+F only searches active DOM; use `BCO.searchChat` for the retained archive (50 active + 300 archived records).
 - **Archived messages are lightweight:** no original buttons/listeners/nested markup; restored reply targets are temporary plain text.
 - **Item application:** BCO does not cache or skip `CharacterRefresh`, `CharacterLoadCanvas`, `CharacterLoadEffect` or `PoseRefresh`; those are required game work. The `InventoryReplaceAppearance` fast path is narrow (helper only, unchanged input/output) and gated by addon compatibility.
-- **Benchmarks are proxies/limited samples:** see [`benchmarks/methodology.md`](benchmarks/methodology.md) and the v1.5 results for exact scope, sample counts and environment. JSDOM append script time remains above unbounded append at small/medium message counts; long-session evidence is accelerated simulation, not a real-time multi-hour session.
+- **Benchmarks are proxies/limited samples:** see [`benchmarks/methodology.md`](benchmarks/methodology.md) and the v1.5.1 results for exact scope, sample counts and environment. JSDOM append script time remains above unbounded append at small/medium message counts; long-session evidence is accelerated simulation, not a real-time multi-hour session.
 - Exact current version, commit, artifact hash, test counts and benchmark summary: [`AI/CURRENT-STATE.md`](AI/CURRENT-STATE.md).
 
 ## Verification snapshot
 
 - Run `npm run check` (build + full Vitest suite + distribution verification) and `node scripts/check-ai-infra.js` (AI knowledge-base validator). Current test counts, artifact size/hash and check results are recorded in [`AI/CURRENT-STATE.md`](AI/CURRENT-STATE.md) and [`PROGRESS.md`](PROGRESS.md).
-- v1.5 evidence: [`benchmarks/v1.5-live-results.md`](benchmarks/v1.5-live-results.md) with raw data in `benchmarks/v1.5-live-raw.json` (headless R135, not logged in, synthetic player), [`benchmarks/v1.5-synthetic-results.md`](benchmarks/v1.5-synthetic-results.md) (Node synthetic), plus regenerated [`benchmarks/browser-results.md`](benchmarks/browser-results.md) and [`benchmarks/results.md`](benchmarks/results.md). Historical reports remain in `benchmarks/v1.1-report.md` … `benchmarks/v1.4-report.md`.
+- v1.5.1 evidence: [`benchmarks/v1.5.1-live-results.md`](benchmarks/v1.5.1-live-results.md) with raw data in `benchmarks/v1.5.1-live-raw.json` (v1.2.0 vs v1.5.1, headless R135, not logged in, synthetic player), [`benchmarks/v1.5-synthetic-results.md`](benchmarks/v1.5-synthetic-results.md) (Node synthetic for retained helpers), plus [`benchmarks/browser-results.md`](benchmarks/browser-results.md) and [`benchmarks/results.md`](benchmarks/results.md). Historical reports remain in `benchmarks/v1.1-report.md` … `benchmarks/v1.5-live-results.md`.
 
 ## Development
 
@@ -115,11 +108,12 @@ node scripts/check-ai-infra.js
 npm run benchmark:browser
 node --expose-gc scripts/benchmark.mjs
 node scripts/benchmark-v15.mjs               # synthetic v1.5 microbenchmarks
-node scripts/benchmark-live-v15.mjs          # live R135 v1.4-vs-v1.5 comparison (needs network + Chrome; not logged in)
+BCO_V14_GIT_REF=cf895db BCO_V15_LIVE_OUT=benchmarks/v1.5.1-live-raw.json node scripts/benchmark-live-v15.mjs  # live R135 v1.2-vs-v1.5.1 comparison (needs network + Chrome; not logged in)
 ```
 
 ## Version history
 
+- **1.5.1** — removed predictive preview warm-up from production (no `warmup` module, no `DialogInventoryBuild` hook; 8 modules / 17 hooks) because genuine-idle game image loads still triggered `MustDraw` character redraws; warm-up source/tests kept optional and disabled; appearance-map cache compares stored inputs directly and invalidates on asset-table length changes; echo monitor skips reads when no echoes are pending; scheduler timeout/no-idle tests updated; direct live R135 v1.2.0-vs-v1.5.1 comparison report.
 - **1.5.0** — equip-path recovery: request-only warm-up hook, bounded interaction-aware idle scheduler, incremental selection, event-driven image completion, stale-work cancellation; addon compatibility gate for all fast paths; single-pass helper validation; monitor trims; permanent AI engineering system (AGENTS.md, AI/, workflows, skills, validator); v1.5 synthetic + live R135 comparison reports.
 - **1.4.0** — central 300 MiB soft cache-budget manager, larger bounded caches (text 2,048 entries each, appearance maps 16 entries) with estimated-byte accounting, idle preview image warming through the game's own loader with observational `DialogInventoryBuild` hook, room-leave cache cleanup, 9 modules / 18 hooks.
 - **1.3.0** — faster menus: bounded `AssetGetAllAppearanceForCharacter` cache, reused `Intl.Collator` for `DialogInventorySort`, narrow `InventoryAllow` helper fast path for `InventoryReplaceAppearance`, idle prefetch of 11 verified menu/asset text CSVs after startup, 8 modules / 17 hooks.

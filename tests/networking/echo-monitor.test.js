@@ -748,6 +748,48 @@ describe('chat echo confirmation tracker', () => {
     expect(tracker.getStats().pending).toBe(0);
   });
 
+  it('skips Player and Dictionary reads when no outbound message is pending', () => {
+    let playerReads = 0;
+    let dictionaryReads = 0;
+    const win = {};
+    Object.defineProperty(win, 'Player', {
+      configurable: true,
+      get() {
+        playerReads += 1;
+        return { MemberNumber: 1000 };
+      },
+    });
+    const tracker = createChatEchoTracker({ win, now: () => 1000 });
+    let nextCalls = 0;
+    const next = () => {
+      nextCalls += 1;
+      return 'ok';
+    };
+    const message = { Sender: 1000, Type: 'Chat' };
+    Object.defineProperty(message, 'Dictionary', {
+      configurable: true,
+      get() {
+        dictionaryReads += 1;
+        return [msgEntry('none-1')];
+      },
+    });
+
+    // Nothing is waiting for an echo, so there is nothing to confirm or expire.
+    // The hook must not touch Player or the message Dictionary.
+    expect(tracker.onChatRoomMessageHook([message], next)).toBe('ok');
+    expect(nextCalls).toBe(1);
+    expect(playerReads).toBe(0);
+    expect(dictionaryReads).toBe(0);
+
+    // Once an outbound chat is pending, the same message shape is inspected.
+    tracker.trackSend(['ChatRoomChat', chatPayload('Chat', [msgEntry('none-1')])]);
+    expect(tracker.getStats().pending).toBe(1);
+    tracker.onChatRoomMessageHook([echoData('none-1', 1000)], next);
+    expect(nextCalls).toBe(2);
+    expect(playerReads).toBe(1);
+    expect(tracker.getStats().pending).toBe(0);
+  });
+
   it('never throws from tracker observation when diagnostics fail', () => {
     const throwingDiagnostics = {
       warn() {

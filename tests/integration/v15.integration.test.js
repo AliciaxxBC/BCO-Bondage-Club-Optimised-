@@ -1,16 +1,12 @@
 /**
- * Black-box v1.5 integration tests for the built dist/bco.user.js userscript.
+ * Black-box v1.5.1 integration tests for the built dist/bco.user.js userscript.
  *
  * Runs the real userscript bundle inside the simulated Bondage Club R135 page
  * (JSDOM + official Mod SDK v1.2.0). This is a simulation, not the live game.
  *
- * v1.5 coverage:
- * - 9 modules / 18 hooks and the warmup v1.5 stats shape.
- * - DialogInventoryBuild hook performs no synchronous selection/URL work;
- *   preview selection and image warming happen later in idle slices.
- * - Warm-up pauses while a real user input happened recently and resumes
- *   after the quiet window; stale work is cancelled on screen change, room
- *   leave and dispose.
+ * Coverage:
+ * - 8 modules / 17 hooks, no production `warmup` module or DialogInventoryBuild hook.
+ * - DialogInventoryBuild does no preview-path, hidden-check, image or idle work.
  * - Appearance equip call order through the real R135 sequence
  *   (InventoryAllow -> InventoryReplaceAppearance/CharacterLoadEffect/
  *   PoseRefresh, CharacterAppearanceSetItem -> CharacterRefresh ->
@@ -22,7 +18,7 @@
  */
 import { describe, it, expect, afterEach } from 'vitest';
 import { bootSim, createSim } from '../helpers/bc-chat-sim.js';
-import { BCO_LIMITS } from '../../src/shared/constants.js';
+import { BCO_LIMITS, BCO_VERSION } from '../../src/shared/constants.js';
 
 let activeSims = [];
 
@@ -71,16 +67,6 @@ function asset(win, group, name) {
   return win.AssetGet(win.Player.AssetFamily, group, name);
 }
 
-/** Flush simulated idle callbacks until no idle work stays queued. */
-function drainIdle(sim, maxSteps = 120) {
-  let steps = 0;
-  while (sim.idlePending() > 0 && steps < maxSteps) {
-    sim.flushIdle();
-    steps += 1;
-  }
-  return steps;
-}
-
 /** Install a controllable timer queue on the simulation window. */
 function captureTimeouts(win) {
   const realSetTimeout = win.setTimeout.bind(win);
@@ -102,21 +88,6 @@ function captureTimeouts(win) {
       win.setTimeout = realSetTimeout;
       win.clearTimeout = realClearTimeout;
     },
-  };
-}
-
-/** Override JSDOM performance.now with a controllable clock (restored by close()). */
-function setFakePerformanceNow(win, getNow) {
-  const original = win.performance.now.bind(win.performance);
-  Object.defineProperty(win.performance, 'now', {
-    value: () => getNow(),
-    configurable: true,
-  });
-  return () => {
-    Object.defineProperty(win.performance, 'now', {
-      value: original,
-      configurable: true,
-    });
   };
 }
 
@@ -203,11 +174,12 @@ function exerciseFastPathTargets(sim) {
   return { appearanceEqual, sortEqual, helperBuilt, wrapEqual };
 }
 
-describe('BCO v1.5 - startup, hooks and warmup stats', () => {
-  it('starts 9/9 modules with 18 hooks, one registration, no patches and v1.5 warmup counters', async () => {
+describe('BCO v1.5.1 - startup, hooks and production warm-up removal', () => {
+  it('starts 8/8 modules with 17 hooks, one registration, no patches and no warmup module', async () => {
     const sim = track(await bootSim());
     const { window: win } = sim;
-    expect(win.BCO.version).toBe('1.5.0');
+    expect(win.BCO.version).toBe('1.5.1');
+    expect(BCO_VERSION).toBe('1.5.1');
     const diag = win.BCO.getDiagnostics();
     expect(diag.modules.map((m) => m.id)).toEqual([
       'chat-retention',
@@ -218,26 +190,23 @@ describe('BCO v1.5 - startup, hooks and warmup stats', () => {
       'networking',
       'menu-cache',
       'menu-preload',
-      'warmup',
     ]);
     expect(diag.modules.filter((m) => m.status !== 'active')).toEqual([]);
-    expect(diag.hooks).toHaveLength(18);
-    expect(diag.hooks.find((hook) => hook.target === 'DialogInventoryBuild')).toMatchObject({
-      owner: 'BCO',
-      module: 'warmup',
-      priority: 0,
-      lifecycle: 'active',
-    });
+    expect(diag.modules.find((m) => m.id === 'warmup')).toBeUndefined();
+    expect(diag.hooks).toHaveLength(17);
+    expect(diag.hooks.find((hook) => hook.target === 'DialogInventoryBuild')).toBeUndefined();
 
     expect(win.bcModSdk.getModsInfo().filter((mod) => mod.name === 'BCO')).toHaveLength(1);
     for (const info of win.bcModSdk.getPatchingInfo().values()) {
       expect(info.patchedByMods).toEqual([]);
     }
+    const buildInfo = win.bcModSdk.getPatchingInfo().get('DialogInventoryBuild');
+    expect(buildInfo ? buildInfo.hookedByMods.includes('BCO') : false).toBe(false);
     expect(diag.compat).toMatchObject({ available: true, externalTargets: [] });
     expect(typeof diag.compat.checkedAt).toBe('number');
     const infoLines = sim.capture.info.filter((line) => line.includes('[BCO]'));
     expect(infoLines).toHaveLength(1);
-    expect(infoLines[0]).toContain('active: 9/9 modules.');
+    expect(infoLines[0]).toContain('active: 8/8 modules.');
 
     expect(diag.caches.categories.map((category) => category.id)).toEqual([
       'menu',
@@ -246,25 +215,15 @@ describe('BCO v1.5 - startup, hooks and warmup stats', () => {
       'images',
       'warmup',
     ]);
-    const warmupStats = sim.moduleStats('warmup');
-    expect(warmupStats).toMatchObject({
-      hookRegistered: true,
-      selectionPending: 0,
-      selectionCancelled: 0,
-      taskSlices: 0,
-      deferredInteraction: 0,
-      deferredBusy: 0,
-      deferredNoIdle: 0,
-    });
-    expect(typeof warmupStats.maxTaskMs).toBe('number');
-    expect(typeof warmupStats.avgTaskMs).toBe('number');
+    expect(cacheSnapshot(diag, 'rendering-text.wrap')).toBeTruthy();
+    expect(cacheSnapshot(diag, 'menu-cache.appearance')).toBeTruthy();
+    expect(cacheSnapshot(diag, 'image-warm.images')).toBeNull();
+    expect(sim.moduleStats('warmup')).toBeNull();
     expect(bcoErrors(sim)).toEqual([]);
     expect(sim.capture.windowErrors).toEqual([]);
   });
-});
 
-describe('BCO v1.5 - deferred, budgeted warm-up selection', () => {
-  it('does no preview-path, hidden-check or image work in the synchronous DialogInventoryBuild hook', async () => {
+  it('does no preview-path, hidden-check, image, idle or timer work from DialogInventoryBuild or input', async () => {
     const sim = track(await bootSim());
     const { window: win } = sim;
     setupAppearance(sim);
@@ -280,152 +239,31 @@ describe('BCO v1.5 - deferred, budgeted warm-up selection', () => {
       calls.hidden += 1;
       return originalHidden(...args);
     };
-
-    win.DialogInventoryBuild(win.Player, clothGroup(win));
-    expect(win.DialogInventory).toHaveLength(12);
-    expect(calls.previewPath).toBe(0);
-    expect(calls.hidden).toBe(0);
-    expect(sim.state.imageGets).toEqual([]);
-    expect(sim.state.imageLoads).toEqual([]);
-
-    const afterBuild = sim.moduleStats('warmup');
-    expect(afterBuild.selectionPending).toBe(12);
-    expect(afterBuild.pending).toBe(0);
-    expect(afterBuild.warmed).toBe(0);
-    expect(sim.idlePending()).toBe(1);
-
-    // First idle slice inspects one bounded batch (<= WARMUP_SELECT_BATCH_ITEMS)
-    // and does not start any image in the same slice.
-    expect(sim.flushIdle()).toBe(1);
-    expect(calls.previewPath).toBeGreaterThan(0);
-    expect(calls.previewPath).toBeLessThanOrEqual(BCO_LIMITS.WARMUP_SELECT_BATCH_ITEMS);
-    expect(sim.state.imageLoads).toEqual([]);
-    const afterSlice = sim.moduleStats('warmup');
-    expect(afterSlice.selectionPending).toBe(12 - calls.previewPath);
-    expect(afterSlice.pending).toBe(calls.previewPath);
-
-    drainIdle(sim);
-    expect(sim.state.imageLoads).toHaveLength(12);
-    expect(new Set(sim.state.imageLoads).size).toBe(12);
-    expect(sim.state.imageDeletes).toEqual([]);
-    expect(sim.state.imageClears).toBe(0);
-    const warmed = sim.moduleStats('warmup');
-    expect(warmed.selectionPending).toBe(0);
-    expect(warmed.pending).toBe(0);
-    expect(warmed.warmed).toBe(12);
-    expect(warmed.loaded).toBeGreaterThanOrEqual(12);
-    expect(warmed.tracked).toBe(12);
-    expect(warmed.estimatedLoadedBytes).toBe(12 * 225 * 275 * 4);
-    expect(warmed.taskSlices).toBeGreaterThan(0);
-    expect(warmed.maxTaskMs).toBeGreaterThanOrEqual(0);
-    expect(sim.idlePending()).toBe(0);
-
-    // A rebuild with a new DialogInventory reference re-selects without
-    // re-requesting any already tracked preview image.
-    win.DialogInventoryBuild(win.Player, clothGroup(win));
-    drainIdle(sim);
-    expect(sim.state.imageLoads).toHaveLength(12);
-    for (const url of sim.state.imageLoads) {
-      expect(sim.state.imageGetsByUrl[url]).toBe(1);
-    }
-    expect(bcoErrors(sim)).toEqual([]);
-  });
-
-  it('does not warm hidden or non-Appearance items and skips previews the game already has', async () => {
-    const sim = track(await bootSim());
-    const { window: win } = sim;
-    setupAppearance(sim);
-
-    const preUrl = 'Assets/Female3DCG/Cloth/Preview/Cloth1.png';
-    win.DrawImageCache.get(preUrl);
-    sim.setHiddenItem('Cloth2', 'Cloth', true);
-
-    // Off the Appearance screen the hook records nothing.
-    win.CurrentModule = 'Online';
-    win.CurrentScreen = 'ChatRoom';
-    win.DialogInventoryBuild(win.Player, clothGroup(win));
-    expect(sim.moduleStats('warmup').selectionPending).toBe(0);
-    expect(sim.idlePending()).toBe(0);
-
-    setupAppearance(sim);
-    win.DialogInventoryBuild(win.Player, clothGroup(win));
-    drainIdle(sim);
-    expect(sim.state.imageLoads).toHaveLength(11); // pre-existing Cloth1 + 10 warmed
-    expect(sim.state.imageGetsByUrl[preUrl]).toBe(1);
-    expect(sim.state.imageLoadsByUrl['Assets/Female3DCG/Cloth/Preview/Cloth2.png']).toBeUndefined();
-    expect(sim.state.imageLoadsByUrl['Icons/HiddenItem.png']).toBeUndefined();
-    expect(sim.moduleStats('warmup').skippedExisting).toBeGreaterThanOrEqual(1);
-    expect(bcoErrors(sim)).toEqual([]);
-  });
-
-  it('pauses while the user is interacting and resumes after the quiet window', async () => {
-    const sim = track(await bootSim());
-    const { window: win } = sim;
-    setupAppearance(sim);
-
-    let fakeNow = 100000;
-    const restoreClock = setFakePerformanceNow(win, () => fakeNow);
-    const calls = { previewPath: 0 };
-    const originalPreview = win.AssetGetPreviewPath;
-    win.AssetGetPreviewPath = function assetGetPreviewPath(A) {
-      calls.previewPath += 1;
-      return originalPreview(A);
-    };
     const timers = captureTimeouts(win);
     try {
       win.DialogInventoryBuild(win.Player, clothGroup(win));
-      expect(sim.idlePending()).toBe(1);
+      expect(win.DialogInventory).toHaveLength(12);
       expect(calls.previewPath).toBe(0);
-
-      // A real input event cancels the pending idle callback and starts the
-      // quiet wait instead of doing warm-up work.
-      expect(sim.interact('pointerdown')).toBe(true);
-      expect(sim.idlePending()).toBe(0);
-      const quietTimer = timers.scheduled[timers.scheduled.length - 1];
-      expect(quietTimer).toBeTruthy();
-      expect(quietTimer.delay).toBeGreaterThan(0);
-      expect(quietTimer.delay).toBeLessThanOrEqual(BCO_LIMITS.WARMUP_INTERACTION_QUIET_MS);
-      expect(sim.flushIdle()).toBe(0);
-      expect(calls.previewPath).toBe(0);
+      expect(calls.hidden).toBe(0);
       expect(sim.state.imageGets).toEqual([]);
-      expect(sim.moduleStats('warmup').deferredInteraction).toBeGreaterThanOrEqual(1);
+      expect(sim.state.imageLoads).toEqual([]);
+      expect(sim.idlePending()).toBe(0);
 
-      // After the quiet window, the retry schedules idle work again and warm-up
-      // resumes normally.
-      fakeNow += BCO_LIMITS.WARMUP_INTERACTION_QUIET_MS + 50;
-      quietTimer.fn();
-      expect(sim.idlePending()).toBe(1);
-      drainIdle(sim);
-      expect(calls.previewPath).toBeGreaterThan(0);
-      expect(sim.state.imageLoads).toHaveLength(12);
-      expect(sim.moduleStats('warmup').selectionPending).toBe(0);
-      expect(sim.moduleStats('warmup').warmed).toBe(12);
-      expect(bcoErrors(sim)).toEqual([]);
+      // No warm-up listener or scheduler responds to input any more.
+      sim.interact('pointerdown');
+      sim.interact('keydown');
+      sim.interact('wheel');
+      sim.interact('touchstart');
+      win.DialogInventoryBuild(win.Player, clothGroup(win));
+      expect(sim.idlePending()).toBe(0);
+      expect(timers.scheduled).toEqual([]);
+      expect(sim.state.imageGets).toEqual([]);
+      expect(sim.state.imageLoads).toEqual([]);
     } finally {
       timers.restore();
-      restoreClock();
     }
-  });
-
-  it('cancels stale selection when the screen changes and leaves the state empty', async () => {
-    const sim = track(await bootSim());
-    const { window: win } = sim;
-    setupAppearance(sim);
-    win.DialogInventoryBuild(win.Player, clothGroup(win));
-    expect(sim.moduleStats('warmup').selectionPending).toBe(12);
-    expect(sim.idlePending()).toBe(1);
-
-    sim.setScreen('Character', 'Wardrobe');
-    expect(sim.flushIdle()).toBe(1);
-    const stats = sim.moduleStats('warmup');
-    expect(stats.selectionPending).toBe(0);
-    expect(stats.selectionCancelled).toBeGreaterThanOrEqual(12);
-    expect(stats.pending).toBe(0);
-    expect(stats.warmed).toBe(0);
-    expect(sim.state.imageGets).toEqual([]);
-    expect(sim.state.imageLoads).toEqual([]);
-    expect(sim.idlePending()).toBe(0);
     expect(bcoErrors(sim)).toEqual([]);
+    expect(sim.capture.windowErrors).toEqual([]);
   });
 });
 
@@ -499,9 +337,9 @@ describe('BCO v1.5 - item application call order and fast paths', () => {
       .sort((x, y) => x.localeCompare(y, undefined, { numeric: true, sensitivity: 'base' }));
     expect(sortKeys).toEqual(expected);
 
-    // Warm-up selection was requested by the build hook but did not run or
-    // touch preview paths synchronously.
-    expect(sim.moduleStats('warmup').selectionPending).toBeGreaterThan(0);
+    // Production preview warm-up is disabled: no module, idle request or image work.
+    expect(sim.moduleStats('warmup')).toBeNull();
+    expect(sim.idlePending()).toBe(0);
     expect(sim.state.imageGets).toEqual([]);
     expect(bcoErrors(sim)).toEqual([]);
   });
@@ -617,29 +455,30 @@ describe('BCO v1.5 - addon compatibility gate', () => {
   });
 });
 
-describe('BCO v1.5 - lifecycle, cleanup and traffic preservation', () => {
-  it('clears room-scoped warm state on ChatRoomLeave including queued selection', async () => {
+describe('BCO v1.5.1 - lifecycle, cleanup and traffic preservation', () => {
+  it('clears room-scoped menu cache on ChatRoomLeave but keeps session text cache', async () => {
     const sim = track(await bootSim());
     const { window: win } = sim;
     setupAppearance(sim);
-    win.DialogInventoryBuild(win.Player, clothGroup(win));
+    sim.setMainCanvasFont('12px Arial');
+    win.fragmentText('session scoped wrap cache entry with several words', 120);
+    win.AssetGetAllAppearanceForCharacter(win.Player);
 
-    const before = cacheSnapshot(win.BCO.getDiagnostics(), 'image-warm.images');
-    expect(before.entries).toBe(12);
+    const before = win.BCO.getDiagnostics();
+    const sessionBytes = cacheSnapshot(before, 'rendering-text.wrap').bytes;
+    expect(sessionBytes).toBeGreaterThan(0);
+    expect(cacheSnapshot(before, 'menu-cache.appearance').bytes).toBeGreaterThan(0);
+    expect(cacheSnapshot(before, 'image-warm.images')).toBeNull();
 
     win.ChatRoomLeave();
     expect(win.ChatRoomData).toBeNull();
     const after = win.BCO.getDiagnostics();
     expect(after.caches.roomClears).toBeGreaterThanOrEqual(1);
-    expect(cacheSnapshot(after, 'image-warm.images')).toMatchObject({ bytes: 0, entries: 0 });
-    const warmStats = sim.moduleStats('warmup');
-    expect(warmStats.pending).toBe(0);
-    expect(warmStats.selectionPending).toBe(0);
-    expect(warmStats.warmed).toBe(0);
+    expect(cacheSnapshot(after, 'menu-cache.appearance')).toMatchObject({ bytes: 0, entries: 0 });
+    expect(cacheSnapshot(after, 'rendering-text.wrap').bytes).toBe(sessionBytes);
+    expect(cacheSnapshot(after, 'image-warm.images')).toBeNull();
     expect(sim.idlePending()).toBe(0);
     expect(sim.state.imageGets).toEqual([]);
-    expect(sim.state.imageDeletes).toEqual([]);
-    expect(sim.state.imageClears).toBe(0);
     expect(bcoErrors(sim)).toEqual([]);
   });
 
@@ -647,8 +486,9 @@ describe('BCO v1.5 - lifecycle, cleanup and traffic preservation', () => {
     const sim = track(await bootSim());
     const { window: win } = sim;
     setupAppearance(sim);
-    win.DialogInventoryBuild(win.Player, clothGroup(win));
-    expect(sim.idlePending()).toBe(1);
+    sim.setMainCanvasFont('12px Arial');
+    win.fragmentText('dispose wrap cache entry with enough words to wrap', 120);
+    win.AssetGetAllAppearanceForCharacter(win.Player);
 
     win.BCO.dispose();
     expect(win.BCO.status).toBe('disposed');
@@ -661,7 +501,7 @@ describe('BCO v1.5 - lifecycle, cleanup and traffic preservation', () => {
     for (const info of win.bcModSdk.getPatchingInfo().values()) {
       expect(info.hookedByMods).not.toContain('BCO');
     }
-    // Base game function still works after unload and does not schedule warm-up.
+    // Base game function still works after unload and does not schedule work.
     win.DialogInventoryBuild(win.Player, clothGroup(win));
     expect(win.DialogInventory).toHaveLength(12);
     expect(sim.idlePending()).toBe(0);
@@ -672,7 +512,8 @@ describe('BCO v1.5 - lifecycle, cleanup and traffic preservation', () => {
     const second = await sim.waitForBco();
     expect(second).toBeTruthy();
     expect(second.status).toBe('active');
-    expect(second.getDiagnostics().hooks).toHaveLength(18);
+    expect(second.getDiagnostics().hooks).toHaveLength(17);
+    expect(second.getDiagnostics().modules).toHaveLength(8);
     expect(second.getDiagnostics().modules.every((mod) => mod.status === 'active')).toBe(true);
     expect(bcoErrors(sim)).toEqual([]);
   });
@@ -681,24 +522,25 @@ describe('BCO v1.5 - lifecycle, cleanup and traffic preservation', () => {
     const sim = track(await bootSim({ withOptionalFunctions: false }));
     const { window: win } = sim;
     const diag = win.BCO.getDiagnostics();
+    expect(diag.modules).toHaveLength(8);
     expect(diag.modules.filter((m) => m.status !== 'active')).toEqual([]);
-    expect(diag.hooks.length).toBeLessThan(18);
+    expect(diag.hooks.length).toBeLessThan(17);
     expect(diag.diagnostics.counters['hooks.skipped']).toBeGreaterThan(0);
     expect(bcoErrors(sim)).toEqual([]);
     expect(sim.capture.windowErrors).toEqual([]);
   });
 
-  it('adds no network traffic during warm-up and leaves ChatRoomLastMessage untrimmed', async () => {
+  it('adds no network traffic and leaves ChatRoomLastMessage untrimmed', async () => {
     const sim = track(await bootSim());
     const { window: win, document: doc } = sim;
     setupAppearance(sim);
     const outboundBefore = sim.state.outboundSequence;
     const emittedBefore = sim.state.emitted.length;
     win.DialogInventoryBuild(win.Player, clothGroup(win));
-    drainIdle(sim);
     expect(sim.state.outboundSequence).toBe(outboundBefore);
     expect(sim.state.emitted).toHaveLength(emittedBefore);
     expect(sim.state.sentChat).toEqual([]);
+    expect(sim.idlePending()).toBe(0);
 
     const input = doc.getElementById('InputChat');
     for (let i = 0; i < 205; i++) {

@@ -42,7 +42,7 @@ Run in a sensible order and record the exact commands and artifact hash:
 1. `npm run benchmark:browser`
 2. `node --expose-gc scripts/benchmark.mjs`
 3. `node scripts/benchmark-v15.mjs`
-4. `node scripts/benchmark-live-v15.mjs` (headless R135, not logged in, synthetic player; replace DRAFT results with final results)
+4. `BCO_V14_GIT_REF=cf895db BCO_V15_LIVE_OUT=benchmarks/v1.5.1-live-raw.json node scripts/benchmark-live-v15.mjs` for the v1.2.0-vs-v1.5.1 comparison (or the verified previous release ref/output for a later version). The script's defaults target the historical v1.5.0 comparison; do not run them for a new release. Write a new versioned results report; never replace historical reports.
 5. `node scripts/check-ai-infra.js`
 
 Never report synthetic/headless results as logged-in gameplay. Keep historical reports intact.

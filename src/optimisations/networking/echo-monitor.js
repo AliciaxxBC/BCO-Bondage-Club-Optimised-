@@ -321,7 +321,11 @@ export function createChatEchoTracker({ win, diagnostics, now, ttlMs } = {}) {
     onChatRoomMessageHook(args, next) {
       let echoId = null;
       let sourceData = null;
-      if (tracking && !disposed) {
+      // With no outbound messages waiting for an echo there is nothing to
+      // confirm and nothing to expire. Most room messages arrive in this
+      // state, so skip the sender/Player/Dictionary reads entirely. The base
+      // call and its result/error handling are unchanged.
+      if (tracking && !disposed && pending.length > 0) {
         try {
           const data = Array.isArray(args) ? args[0] : undefined;
           if (data && typeof data === 'object' && typeof data.Sender === 'number') {

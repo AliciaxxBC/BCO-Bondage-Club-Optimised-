@@ -19,7 +19,7 @@ compatibility specialist and linked from `AGENTS.md`. Verified game/addon facts 
   The SDK rebuilds this data after every hook/patch change and after `api.unload()`.
 - `api.unload()` removes all hooks of that mod. External hooks on other targets are unaffected.
 
-## 2. BCO hook ownership table (18 hooks, 9 modules)
+## 2. BCO hook ownership table (17 hooks, 8 modules in production)
 
 | # | Module | Target | Priority | Can skip `next`? | Notes |
 | --- | --- | --- | ---: | --- | --- |
@@ -40,14 +40,16 @@ compatibility specialist and linked from `AGENTS.md`. Verified game/addon facts 
 | 15 | `menu-cache` | `AssetGetAllAppearanceForCharacter` | 0 | **Yes** (cache hit) | Fresh Map/arrays returned; delegates when an external hook/patch exists. |
 | 16 | `menu-cache` | `DialogInventorySort` | 0 | **Yes** (fast sort) | Same order; same `undefined` return; delegates on external hooks. |
 | 17 | `menu-cache` | `InventoryReplaceAppearance` | 0 | **Yes** (helper fast path) | Narrow `InventoryAllow` helper snapshot; delegates otherwise. |
-| 18 | `warmup` | `DialogInventoryBuild` | 0 | No | Observational, returns base result unchanged, always calls next once. |
+
+`DialogInventoryBuild` is **not hooked** in production since v1.5.1. The optional, disabled
+`warmup` source and its policy entry remain in the repository for future experiments only;
+importing it would add one module and hook. Production has 8 modules / 17 hooks.
 
 Non-SDK listeners: `chat-retention` installs one passive `document` `click` capture listener and
-removes it on dispose; it never stops/prepends the event. The v1.5 warm-up scheduler installs
-four passive capture listeners (`pointerdown`, `keydown`, `wheel`, `touchstart`) on the window
-(or document) to detect user interaction for its quiet pause; they only record a timestamp,
-are not hooks and are removed on `dispose()` (see `src/shared/warmup-scheduler.js` and
-`docs/V15-CONTRACT.md`).
+removes it on dispose; it never stops/prepends the event. No production module installs
+input listeners or idle handles. The optional disabled warm-up scheduler would install four
+passive capture listeners (`pointerdown`, `keydown`, `wheel`, `touchstart`) for its quiet
+pause; they are not registered in the shipped build (see `src/shared/warmup-scheduler.js`).
 
 ## 3. Fast-path compatibility gate (`src/shared/addon-compat.js`)
 
@@ -102,7 +104,8 @@ with a synthetic player and no addons.
   malformed/missing metadata, snapshots and dispose.
 - Integration simulation: `tests/integration/v15-addon-compat.test.js` covers delegated fast
   paths with internal/external hooks, external hook errors, late addons, dispose and no-addon
-  fast paths.
+  fast paths. It also verifies that production does not register the optional `warmup` module
+  or a `DialogInventoryBuild` hook.
 - **Remaining risk:** a hook added by another mod is seen only after the next lazy refresh
   (at most `ADDON_COMPAT_REFRESH_MS` = 2000 ms). An addon that registers a hook and calls the
   target in that short window could have its hook skipped once. BCO does not scan on every

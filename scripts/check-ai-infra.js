@@ -9,7 +9,7 @@
  * - relative markdown links resolve (AGENTS.md, AI/, .agents/skills/);
  * - backticked repository paths exist;
  * - current version facts match source/package/dist and CURRENT-STATE.md;
- * - no DRAFT marker remains in the v1.5 live results.
+ * - no DRAFT marker remains in the v1.5/v1.5.1 live results.
  *
  * Read-only: never edits files and never touches the runtime or dist.
  */
@@ -361,8 +361,8 @@ function checkVersionFacts() {
   if (exists(statePath)) {
     const state = read(statePath);
     if (!state.includes(version)) fail(`AI/CURRENT-STATE.md does not mention current version ${version}`);
-    if (!state.includes('9 modules')) fail('AI/CURRENT-STATE.md does not mention 9 modules');
-    if (!state.includes('18 SDK hooks')) fail('AI/CURRENT-STATE.md does not mention 18 SDK hooks');
+    if (!state.includes('8 modules')) fail('AI/CURRENT-STATE.md does not mention 8 modules');
+    if (!state.includes('17 SDK hooks')) fail('AI/CURRENT-STATE.md does not mention 17 SDK hooks');
     if (!state.includes('NOT TESTED')) fail('AI/CURRENT-STATE.md must state what is NOT TESTED');
     const bytes = fs.statSync(path.join(ROOT, 'dist/bco.user.js')).size;
     const withCommas = bytes.toLocaleString('en-US');
@@ -400,9 +400,11 @@ function checkVersionFacts() {
     }
   }
 
-  if (exists('benchmarks/v1.5-live-results.md')) {
-    const live = read('benchmarks/v1.5-live-results.md');
-    if (live.includes('STATUS: DRAFT')) fail('benchmarks/v1.5-live-results.md still contains a DRAFT marker');
+  for (const report of ['benchmarks/v1.5-live-results.md', 'benchmarks/v1.5.1-live-results.md']) {
+    if (exists(report)) {
+      const live = read(report);
+      if (live.includes('STATUS: DRAFT')) fail(`${report} still contains a DRAFT marker`);
+    }
   }
 
   pass(`version facts consistent for ${version}; CURRENT-STATE reflects artifact and ${countTestFiles()} test files`);

@@ -39,7 +39,7 @@ Update with accurate final values:
 - `PROGRESS.md` (detailed v1.5 history),
 - `README.md`, `QUICKSTART.md`, `ARCHITECTURE-MAP.md`, `docs/INTEGRATION-CONTRACT.md`, current contract (`docs/V15-CONTRACT.md`),
 - affected `AI/` maps, skills, workflows,
-- `benchmarks/methodology.md` and final v1.5 reports,
+- `benchmarks/methodology.md` and the new versioned final benchmark reports (do not overwrite historical reports),
 - `AI/TASK-HANDOFF.md` cleared when complete.
 
 Live numbers appear only in `AI/CURRENT-STATE.md`, `PROGRESS.md` (historical) and benchmark reports; other docs link to them. Avoid claiming the release commit's own SHA inside itself (impossible self-hash); report it in the final handoff and `git log -1`.
@@ -52,7 +52,7 @@ npm run check                 # build + full Vitest + verify-dist
 node scripts/verify-dist.mjs
 node scripts/check-ai-infra.js
 node scripts/benchmark-v15.mjs
-node scripts/benchmark-live-v15.mjs
+BCO_V14_GIT_REF=cf895db BCO_V15_LIVE_OUT=benchmarks/v1.5.1-live-raw.json node scripts/benchmark-live-v15.mjs
 npm run benchmark:browser
 node --expose-gc scripts/benchmark.mjs
 ```

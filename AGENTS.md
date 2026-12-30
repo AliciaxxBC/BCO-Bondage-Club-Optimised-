@@ -28,7 +28,7 @@ Read this file first. For live versions, commit state, test counts and benchmark
 
 ## Architecture and ownership
 
-Nine modules run behind one SDK registration: `chat-retention`, `memory`, `rendering`, `rendering-text`, `runtime`, `networking`, `menu-cache`, `menu-preload`, `warmup`. Details: [`AI/ARCHITECTURE.md`](AI/ARCHITECTURE.md) and [`docs/INTEGRATION-CONTRACT.md`](docs/INTEGRATION-CONTRACT.md).
+Eight modules run behind one SDK registration: `chat-retention`, `memory`, `rendering`, `rendering-text`, `runtime`, `networking`, `menu-cache`, `menu-preload`. The optional `warmup`/`images`/`warmup-scheduler` source is **not imported in production since v1.5.1**. Details: [`AI/ARCHITECTURE.md`](AI/ARCHITECTURE.md) and [`docs/INTEGRATION-CONTRACT.md`](docs/INTEGRATION-CONTRACT.md).
 
 | Area | Owns |
 | --- | --- |
@@ -55,8 +55,8 @@ Workers edit only their scope. The lead defines shared interfaces before paralle
 
 ## Performance and responsiveness rules
 
-- Never do preview-path, hidden-check, URL or queue work synchronously inside an interaction hook such as `DialogInventoryBuild`. Record a cheap request; do the work later.
-- Warm-up runs through the central bounded scheduler in `src/shared/warmup-scheduler.js`: target 2–4 ms per slice (`WARMUP_TASK_BUDGET_MS`), adaptive selection batches, pause during active input (`WARMUP_INTERACTION_QUIET_MS`), screen loading, hidden documents and when the browser gives no genuine idle time. Cancel stale work on context change, room leave and dispose.
+- **Production has no preview warm-up since v1.5.1.** R135 `ImageCache` marks characters wearing a newly loaded asset `MustDraw = true`; background preview loads can therefore add redraw work during play. Do not import or register the optional `warmup` module without new live interaction evidence and a design that avoids that redraw churn. Never do preview-path, hidden-check, URL or queue work synchronously inside an interaction hook such as `DialogInventoryBuild`.
+- The optional disabled warm-up experiment uses `src/shared/warmup-scheduler.js`: one handle, target 2–4 ms per slice (`WARMUP_TASK_BUDGET_MS`), adaptive selection batches, pause during active input (`WARMUP_INTERACTION_QUIET_MS`), screen loading, hidden documents and when the browser gives no genuine idle time; timeout callbacks defer with no work or retry timer. If ever re-enabled, cancel stale work on context change, room leave and dispose.
 - Cache only expensive, frequently reused work. Keep hits cheap; no expensive validation on every call. Invalidate on inventory, appearance, asset table, screen, room, addon mutation, disposal and version change. If validity is uncertain, call the base function.
 - The configured cache budget is soft headroom, never a fill target. Report BCO-managed estimates separately from JS heap and browser memory.
 - Keep main-thread work small and non-recurring. Measure task duration; split, defer or remove work that regularly exceeds the budget.
@@ -83,7 +83,7 @@ npm run verify                # distribution checks (node scripts/verify-dist.mj
 npm run benchmark:browser     # headless Chromium layout proxy -> benchmarks/browser-results.md
 node --expose-gc scripts/benchmark.mjs
 node scripts/benchmark-v15.mjs            # synthetic v1.5 microbenchmarks
-node scripts/benchmark-live-v15.mjs       # headless live R135 v1.4 vs v1.5 (not logged in)
+BCO_V14_GIT_REF=cf895db BCO_V15_LIVE_OUT=benchmarks/v1.5.1-live-raw.json node scripts/benchmark-live-v15.mjs  # headless live R135 v1.2 vs v1.5.1 (not logged in)
 node scripts/check-ai-infra.js            # AI knowledge-base validator
 ```
 

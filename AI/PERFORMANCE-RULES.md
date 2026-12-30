@@ -6,10 +6,13 @@ These rules turn the project mission into build-time checks. Use [`../src/shared
 
 - The player must feel no added latency while equipping, applying, sorting or opening menus.
 - Item-application path (R135): `InventoryAllow` → `InventoryAllow` helper checks (`InventoryReplaceAppearance` in `InventoryDisallow`) → `CharacterAppearanceSetItem` → `CharacterRefresh` → `DialogInventoryBuild` → preview/menu rebuild. BCO must not add synchronous work or competing background work during this sequence.
+- **Production has no preview warm-up since v1.5.1.** `warmup`/`images`/`warmup-scheduler` are optional, disabled sources and are not imported by `src/entry/userscript.js`. Background preview loads through the game `ImageCache` can mark characters `MustDraw = true`, forcing extra redraws during play. Do not re-enable preview warming in production without live evidence that interaction latency improves and a design that avoids that redraw churn.
 - Forbidden synchronously inside a game hook: preview URL construction, hidden-item checks, inventory scans, queue builds, dynamic-image calls, image requests, allocations proportional to full inventory, cache signature construction over whole inventories on every call unless measured cheap and bounded.
-- Acceptable in an observational hook: `next(args)`, a cheap context check, storing a request reference, scheduling one bounded idle handle.
+- Acceptable in an observational hook: `next(args)`, a cheap context check, small bounded validation, O(1) cache bookkeeping.
 
-## 2. Warm-up budget and scheduling
+## 2. Warm-up budget and scheduling (optional disabled experiment only)
+
+These rules apply only if the optional `warmup` module and `src/shared/warmup-scheduler.js` are ever re-enabled. They are not part of the shipped v1.5.1 production path.
 
 - A warm-up task targets **2–4 ms** of main-thread work. `WARMUP_TASK_BUDGET_MS` is the hard slice target; `WARMUP_IDLE_MIN_REMAINING_MS` is the minimum remaining idle time before starting.
 - A slice must measure its real duration with the injected clock. If slices regularly exceed the budget, reduce selection batch size (adaptive 8 → 1) or the work per slice. Stats expose `taskSlices`, `maxTaskMs`, `avgTaskMs`, `budgetExceeded`.
@@ -17,7 +20,7 @@ These rules turn the project mission into build-time checks. Use [`../src/shared
   - the user interacted within `WARMUP_INTERACTION_QUIET_MS` (passive capture listeners for pointerdown, keydown, wheel, touchstart);
   - `ScreenIsLoading` is true or the document is hidden (one bounded retry, `IMAGE_WARM_BUSY_RETRY_MS`);
   - the browser offers no genuine idle time (`requestIdleCallback` fired only on timeout, or remaining idle time is below the minimum).
-- Timeout-only callbacks (`requestIdleCallback` with `didTimeout === true`) are not idle: defer with no work and no retry timer, counting `deferredNoIdle`; re-arm on the next `schedule()` call or input event. A non-timeout deadline below `WARMUP_IDLE_MIN_REMAINING_MS` defers with one bounded wait. Never use `setTimeout(0)` as a work-slice fallback; if `requestIdleCallback` is missing or throws, report unavailability and run no work.
+- Timeout-only callbacks (`requestIdleCallback` with `didTimeout === true`) are not idle: clear the callback, count `deferredNoIdle`, and arm no retry timer. A non-timeout deadline below `WARMUP_IDLE_MIN_REMAINING_MS` behaves the same way (clear callback, no retry). Input events do not re-arm warm-up; only a fresh `schedule()` call (a new warm-up request) arms again. Never use `setTimeout(0)` as a work-slice fallback; if `requestIdleCallback` is missing or throws, report unavailability and run no work.
 - Only one pending idle callback or retry timer per scheduler. No permanent timer, interval, polling loop or continuous rAF loop.
 - Cancel stale work on new context/inventory, screen change, focus-group change, room leave, disposal. Remove all listeners and timers on disposal. Never schedule duplicate work for the same URL.
 
@@ -27,7 +30,7 @@ A cache is allowed only when it is expensive to compute, frequently reused, chea
 
 - Prefer game-owned caches; never duplicate game data or image caches.
 - Cache hits must not construct large composite keys, clone whole structures (except where the game's contract requires fresh copies), scan the cache, or validate data that cannot change silently.
-- Validation must be at least as cheap as the work it saves; if not, narrow or remove the cache. v1.5 reduced `InventoryReplaceAppearance` validation to one pass without weakening any check.
+- Validation must be at least as cheap as the work it saves; if not, narrow or remove the cache. v1.5 reduced `InventoryReplaceAppearance` validation to one pass without weakening any check; v1.5.1 compares appearance-map cache inputs directly (including `assetTable.length`) without building a signature string.
 - Invalidate on: inventory changes, appearance changes, asset table replacement/mutation, addon asset changes, module/screen change, chat space change, room leave for room-scoped data, dispose, game version change. When unsure, call the base function.
 - Keep room-specific (appearance maps, image warm state) separate from session data (text caches).
 - Share only immutable inputs/snapshots; never hand out cached arrays/Maps directly where the game may mutate them.
@@ -35,8 +38,9 @@ A cache is allowed only when it is expensive to compute, frequently reused, chea
 - The 300 MiB cache budget is **soft headroom and an upper guardrail**. Never allocate dummy data. Shipped caches stay far below it.
 - Report BCO cache estimates separately from JS heap and browser memory. `width * height * 4` is an estimate, never measured RAM.
 
-## 4. Image warming rules
+## 4. Image warming rules (optional disabled experiment only)
 
+- Do not run preview warming in production (see section 1). The remaining rules apply only to the optional disabled source.
 - Use only the game's own loader (`win.DrawGetImage` preferred, then `win.DrawImageCache.get`).
 - Never create `Image` objects, never call `.decode()`, never force GPU uploads, never delete/clear/unload game entries.
 - Select only previews the game is likely to draw next: preview URLs for the first 27 `DialogInventory` items on `Character/Appearance`, skipping hidden and malformed items. Prefer metadata work before image work.
@@ -63,7 +67,7 @@ A cache is allowed only when it is expensive to compute, frequently reused, chea
 - Run the smallest relevant check first, then `npm run check` before release: build, full Vitest, distribution verification.
 - Use the v1.5 harnesses for performance work:
   - `node scripts/benchmark-v15.mjs` (Node synthetic: validation, sort, caches, selection slices, scheduler slices);
-  - `node scripts/benchmark-live-v15.mjs` (headless Chrome, real R135, not logged in, synthetic player: Appearance equip flow, dialog apply sequence, menus, warm-up counters, long tasks, memory snapshots);
+  - `BCO_V14_GIT_REF=cf895db BCO_V15_LIVE_OUT=benchmarks/v1.5.1-live-raw.json node scripts/benchmark-live-v15.mjs` (headless Chrome, real R135, not logged in, synthetic player: Appearance equip flow, dialog apply sequence, menus, long tasks, memory snapshots; v1.2.0 baseline vs v1.5.1). No-env defaults target the historical v1.5.0 run; warm-up stats are absent in v1.5.1 because the module is not registered;
   - `npm run benchmark:browser` and `node --expose-gc scripts/benchmark.mjs` for the existing browser/JSDOM proxies.
 - State clearly: synthetic, JSDOM, headless live R135 with synthetic player, live logged-in gameplay, real addons. If not observed, write **NOT TESTED**.
 - Do not claim a percentage without measurement. Neutral results are valid results.

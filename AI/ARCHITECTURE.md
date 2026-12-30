@@ -4,9 +4,11 @@ This is the maintained architecture map. Source, `package.json` and the built ar
 
 ## Entry and startup
 
-`src/entry/userscript.js` imports the nine production modules from `src/optimisations/*/index.js` in a fixed order and calls `startBco({ modules })` from `src/core/bootstrap.js`.
+`src/entry/userscript.js` imports the **eight** production modules from `src/optimisations/*/index.js` in a fixed order and calls `startBco({ modules })` from `src/core/bootstrap.js`.
 
-Production order: `chat-retention`, `memory`, `rendering`, `rendering-text`, `runtime`, `networking`, `menu-cache`, `menu-preload`, `warmup`.
+Production order: `chat-retention`, `memory`, `rendering`, `rendering-text`, `runtime`, `networking`, `menu-cache`, `menu-preload`.
+
+The `warmup` module (`src/optimisations/warmup/`, `src/optimisations/images/`, `src/shared/warmup-scheduler.js`) is **not imported or registered** since v1.5.1. Its source and unit tests remain as an optional, disabled experiment. Importing it would add one module and one `DialogInventoryBuild` hook.
 
 Bootstrap flow:
 
@@ -44,8 +46,8 @@ Shared services (`src/shared/`):
 | --- | --- |
 | `src/shared/constants.js` | Version and all limits (`BCO_LIMITS`); no duplicate limits elsewhere |
 | `src/shared/cache-manager.js` | Soft-budget cache accounting, provider registration, priority/recency eviction, room-scope clearing, snapshots |
-| `src/shared/addon-compat.js` | Lazy, throttled `getPatchingInfo()` gate; `isTargetExclusive`, `hasExternalHooks`, `refresh`, `snapshot`, `dispose` |
-| `src/shared/warmup-scheduler.js` | One-handle bounded idle scheduler: interaction quiet pause, busy deferral, genuine-idle budget, timeout callbacks deferred without work, stats |
+| `src/shared/addon-compat.js` | Lazy, throttled `getPatchingInfo()` gate; `isTargetExclusive`, `hasExternalHooks`, `refresh`, `snapshot`, `dispose`; shared `targetIsExclusive` helper |
+| `src/shared/warmup-scheduler.js` | Optional disabled experiment: one-handle bounded idle scheduler with interaction quiet pause, busy deferral, genuine-idle budget, timeout callbacks deferred without work, stats |
 | `src/shared/server-queue.js` | Read-only queue reader shared by runtime and networking |
 
 ## Modules, hooks and resources
@@ -60,9 +62,8 @@ Shared services (`src/shared/`):
 | `networking` | `src/optimisations/networking/` | `ServerSend` (0), `ChatRoomMessage` (0), `ServerConnect` (0), `ServerDisconnect` (0), `ServerReconnecting` (0) | Bounded 32-entry pending chat list with lazy TTL for emitted entries |
 | `menu-cache` | `src/optimisations/menus/` | `AssetGetAllAppearanceForCharacter` (0), `DialogInventorySort` (0), `InventoryReplaceAppearance` (0) | 16-entry LRU appearance map (`scope: room`), WeakMap helper snapshots (`scope: session`), one reused collator |
 | `menu-preload` | `src/optimisations/preload/` | None | Fixed 11-entry prefetch queue, one idle/timeout handle |
-| `warmup` | `src/optimisations/warmup/` + `src/optimisations/images/` | `DialogInventoryBuild` (0, observational) | `createImageWarmController` + one `createWarmupScheduler`; incremental selection and warming; manager id `image-warm.images` (`scope: room`) |
 
-Total: 9 modules, 18 SDK hooks. `src/core/hooks.js` owns the authoritative hook policy table.
+Total in production: **8 modules, 17 SDK hooks**. `src/core/hooks.js` owns the authoritative policy table; it also retains a policy entry for the optional disabled `DialogInventoryBuild` warm-up hook.
 
 ### Fast-path compatibility gate
 
@@ -77,35 +78,23 @@ Each controller receives `ctx.compat`. Before skipping, it calls `compat.isTarge
 
 All other hooks always call `next(args)` once. See [`HOOK-COMPATIBILITY.md`](HOOK-COMPATIBILITY.md).
 
-## v1.5 appearance equip and warm-up flow
+## v1.5.1 appearance equip flow (no production warm-up)
 
 R135 Appearance equip click (`Screens/Character/Appearance/Appearance.js:1541-1563`) runs:
 
 `InventoryAllow` → `InventoryDisallow` (`InventoryReplaceAppearance`, `CharacterLoadEffect`, `PoseRefresh`) → `CharacterAppearanceSetItem` → `CharacterRefresh` → `DialogInventoryBuild` → `AppearancePreviewBuild` → `AppearanceMenuBuild`.
 
-```
-DialogInventoryBuild hook (warmup, priority 0)
-  -> next(args) (base builds DialogInventory; returns unchanged)
-  -> on Character/Appearance only: controller.requestSelection({ C, items, focusGroup })
-       O(1): stores request, calls scheduler.schedule(runSlice)
-  -> returns base result
+In v1.5.1, BCO does **not** hook `DialogInventoryBuild`. That function runs the base game implementation, which calls `DialogInventorySort` (a gated BCO fast path); BCO schedules no preview selection, preview path lookup, hidden-item check, image request or idle callback from it or from input events. The only main-thread BCO work on the equip path is the narrow `InventoryReplaceAppearance` helper snapshot, the collator sort and the appearance map cache.
 
-scheduler (one idle handle or retry timer, passive input listeners)
-  -> quiet >= WARMUP_INTERACTION_QUIET_MS, not ScreenIsLoading/hidden, genuine idle only (didTimeout deferred, no timer slices)
-  -> runSlice(budget <= WARMUP_TASK_BUDGET_MS)
-       -> selection slices: inspect up to WARMUP_SELECT_BATCH_ITEMS candidates (adaptive 1..8)
-       -> one preview URL per warming slice through win.DrawGetImage / DrawImageCache.get
-       -> await entry.loaded() Promise (event-driven) or one retry timer fallback
-       -> single IMAGE_WARM_AWAIT_TIMEOUT_MS timeout marks timedOut, URL stays tracked
-```
+### Optional disabled warm-up experiment
 
-No preview path, hidden check, URL build, enqueue or image request runs synchronously in the hook. A new build request supersedes unfinished selection; a changed focus group drops queued URLs; screen/context/inventory changes cancel stale work; room leave clears BCO state; dispose cancels handles, listeners and promises. The game's own image cache owns fetch, decode, storage and purge.
+`src/optimisations/warmup/` still contains the v1.5.0 request-only hook, incremental idle selection, one-URL-per-slice controller and scheduler. It is not shipped. Background preview loads through the game's `ImageCache` mark characters wearing the loaded asset `MustDraw = true` (`ImageCache._refreshCharactersForImage`), which causes extra redraw work; v1.5.0's genuine-idle path therefore still added overhead versus v1.2. Do not import this module into production without new live interaction evidence and the mitigations in [`KNOWN-PITFALLS.md`](KNOWN-PITFALLS.md).
 
 ## Lifecycle and disposal
 
-`BCO.dispose()`: registry disposes modules in reverse order, runs `onDispose` cleanups, removes hooks, disposes cache manager, disposes compat gate, calls `api.unload()`, clears `__BCO_LOADED__`, marks status `disposed`. Warm-up scheduler removes passive listeners and cancels its handle; timer handles and await tokens are cleared; shared game caches are never touched.
+`BCO.dispose()`: registry disposes modules in reverse order, runs `onDispose` cleanups, removes hooks, disposes cache manager, disposes compat gate, calls `api.unload()`, clears `__BCO_LOADED__`, marks status `disposed`. No production module has warm-up listeners or idle handles. The optional scheduler removes passive listeners and cancels its handle if it were ever registered.
 
-`memory` on real room leave (`ChatRoomData == null`): clears R135 memo caches (`DrawingGetTextSize`, `RectFitIntoRect`, `ExtendedItemRequirementCheckMessageMemo` when safe) and calls `cacheManager.clearRoomScoped()` (clears `menu-cache.appearance` and `image-warm.images` only). Session caches and game caches stay.
+`memory` on real room leave (`ChatRoomData == null`): clears R135 memo caches (`DrawingGetTextSize`, `RectFitIntoRect`, `ExtendedItemRequirementCheckMessageMemo` when safe) and calls `cacheManager.clearRoomScoped()` (in production this clears `menu-cache.appearance`; `image-warm.images` would only exist if the optional warm-up module were registered). Session caches and game caches stay.
 
 ## Cache manager
 

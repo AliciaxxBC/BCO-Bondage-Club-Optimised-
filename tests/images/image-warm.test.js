@@ -694,7 +694,7 @@ describe('image-warm interaction pause and idle policy', () => {
     expect(inspected).toBeLessThan(8);
     expect(controller.getStats().budgetExceeded).toBe(0);
 
-    // No idle time left: defer without work.
+    // No usable idle time left: defer without work and without a retry timer.
     const before = controller.getStats().selectionPending;
     env.nextIdle({ didTimeout: false, timeRemaining: () => 0.2 });
     expect(controller.getStats()).toMatchObject({
@@ -702,7 +702,14 @@ describe('image-warm interaction pause and idle policy', () => {
       deferredNoIdle: 1,
     });
     expect(env.win.AssetGetPreviewPath.mock.calls.length).toBe(inspected);
-    expect(env.timerDelays()).toEqual([BCO_LIMITS.IMAGE_WARM_BUSY_RETRY_MS]);
+    expect(env.timerDelays()).toEqual([]);
+    expect(env.idleCallbacks.size).toBe(0);
+
+    // A fresh request (or start()) arms a new idle opportunity and resumes.
+    controller.start();
+    expect(env.idleCallbacks.size).toBe(1);
+    env.nextIdle();
+    expect(controller.getStats().selectionPending).toBeLessThan(before);
   });
 
   it('adapts the selection batch down after an over-budget slice and grows it back when cheap', () => {

@@ -1,6 +1,6 @@
 # BCO Quickstart
 
-BCO is a standalone Violentmonkey userscript for Bondage Club R135. It reduces wasted chat DOM, canvas text measurement, idle queue-pump, memory-cache, diagnostics, menu-open and preview-warming work without changing gameplay. It has no settings UI, no runtime dependencies and starts automatically.
+BCO is a standalone Violentmonkey userscript for Bondage Club R135. It reduces wasted chat DOM, canvas text measurement, idle queue-pump, memory-cache, diagnostics and menu-open work without changing gameplay. It has no settings UI, no runtime dependencies and starts automatically.
 
 ## Install
 
@@ -10,10 +10,10 @@ BCO is a standalone Violentmonkey userscript for Bondage Club R135. It reduces w
    https://raw.githubusercontent.com/AliciaxxBC/BCO-Bondage-Club-Optimised-/main/dist/bco.user.js
 
 3. Confirm the install in Violentmonkey.
-4. Open Bondage Club R135. BCO registers itself once with the game's official Mod SDK v1.2.0 and starts all nine modules automatically. The console shows:
+4. Open Bondage Club R135. BCO registers itself once with the game's official Mod SDK v1.2.0 and starts all eight modules automatically. The console shows:
 
    ```text
-   [BCO] v1.5.0 active: 9/9 modules.
+   [BCO] v1.5.1 active: 8/8 modules.
    ```
 
 Check status with `BCO.status`, `BCO.getDiagnostics()` and `BCO.searchChat('text')` in the console. `BCO.dispose()` unloads BCO.
@@ -44,14 +44,15 @@ Focused tests: `npx vitest run tests/menus` (or any `tests/<area>` folder). Neve
 npm run benchmark:browser                    # headless Chromium layout proxy -> benchmarks/browser-results.md
 node --expose-gc scripts/benchmark.mjs       # JSDOM append/lookup/heap -> benchmarks/results.md
 node scripts/benchmark-v15.mjs               # synthetic v1.5 microbenchmarks -> benchmarks/v1.5-synthetic-results.md
-node scripts/benchmark-live-v15.mjs          # headless live R135 v1.4-vs-v1.5 comparison (not logged in) -> benchmarks/v1.5-live-raw.json
+BCO_V14_GIT_REF=cf895db BCO_V15_LIVE_OUT=benchmarks/v1.5.1-live-raw.json node scripts/benchmark-live-v15.mjs
+# headless live R135 v1.2-vs-v1.5.1 comparison (not logged in)
 ```
 
-See [`benchmarks/methodology.md`](benchmarks/methodology.md) for env options (`BCO_V14_ARTIFACT`, `BCO_V15_ARTIFACT`, `BCO_V15_APPLY_SAMPLES`, `BCO_V15_WARM_WAIT_MS`, `BCO_V15_SKIP_WARMING_PROBE`, `BCO_V15_SIMULATE_INPUT`) and scope. Final v1.5 results live in [`benchmarks/v1.5-live-results.md`](benchmarks/v1.5-live-results.md) and [`benchmarks/v1.5-synthetic-results.md`](benchmarks/v1.5-synthetic-results.md). Historical v1.3/v1.4 scripts remain for their own versions; do not overwrite historical reports with a newer build.
+See [`benchmarks/methodology.md`](benchmarks/methodology.md) for env options (`BCO_V14_ARTIFACT`, `BCO_V14_GIT_REF`, `BCO_V15_ARTIFACT`, `BCO_V15_LIVE_OUT`, `BCO_V15_APPLY_SAMPLES`, `BCO_V15_WARM_WAIT_MS`, `BCO_V15_SKIP_WARMING_PROBE`, `BCO_V15_SIMULATE_INPUT`) and scope. Final v1.5.1 results live in [`benchmarks/v1.5.1-live-results.md`](benchmarks/v1.5.1-live-results.md); retained-helper synthetic numbers are in [`benchmarks/v1.5-synthetic-results.md`](benchmarks/v1.5-synthetic-results.md). Historical scripts and reports remain for their own versions; do not overwrite historical reports with a newer build.
 
 ## Modules
 
-Production startup order (9 modules, 18 SDK hooks):
+Production startup order (8 modules, 17 SDK hooks):
 
 | Module | Area | Main work |
 | --- | --- | --- |
@@ -63,9 +64,10 @@ Production startup order (9 modules, 18 SDK hooks):
 | `networking` | Networking | Read-only send/connection counters, bounded echo confirmation with lazy 30 s TTL for emitted entries, disconnect warning |
 | `menu-cache` | Menus | Bounded 16-entry `AssetGetAllAppearanceForCharacter` cache, reused/bound `Intl.Collator` for `DialogInventorySort`, single-pass narrow `InventoryAllow` helper fast path for `InventoryReplaceAppearance`; compat-gated; caches report estimated bytes |
 | `menu-preload` | Menus | Idle-time prefetch of 11 verified Character/asset CSV text files after startup; pauses while a screen loads; stops on dispose |
-| `warmup` | Menus / images | Observational `DialogInventoryBuild` hook records a request only; bounded idle scheduler selects incrementally (≤27 preview URLs on `Character/Appearance`) and warms one URL per slice through the game's own loader; pauses on interaction/screen loading/no idle; event-driven completion; bounded and cancelled on context change/room leave/dispose |
 
-All BCO recomputable caches register with the central cache-budget manager (`src/shared/cache-manager.js`, `ctx.caches`, `BCO.getDiagnostics().caches`): 300 MiB configured soft headroom across menu/appearance/text/images/warmup categories, approximate byte accounting, priority/recency eviction only over budget, room-scope clearing on real room leave, and disposal. The budget is never allocated as dummy data.
+**Not registered in production:** `warmup` (`DialogInventoryBuild` hook, preview-image warming) and its scheduler. v1.5.1 removes preview warm-up because background game image loads can mark wearing characters `MustDraw = true` and cause extra redraws. The warm-up source and tests remain in the repository as an optional, disabled experiment.
+
+All BCO recomputable caches register with the central cache-budget manager (`src/shared/cache-manager.js`, `ctx.caches`, `BCO.getDiagnostics().caches`): 300 MiB configured soft headroom across menu/appearance/text/images/warmup categories, approximate byte accounting, priority/recency eviction only over budget, room-scope clearing on real room leave, and disposal. Production providers use the text, appearance and session caches; images/warmup category budgets exist for the optional disabled module. The budget is never allocated as dummy data.
 
 All modules are registered in `src/entry/userscript.js`. Architecture details are in [`AI/ARCHITECTURE.md`](AI/ARCHITECTURE.md) and [`ARCHITECTURE-MAP.md`](ARCHITECTURE-MAP.md).
 
@@ -75,6 +77,6 @@ All modules are registered in `src/entry/userscript.js`. Architecture details ar
 2. Pick an area folder under `src/optimisations/` (or create one) and add a module file. Do not add a second hook for a target already owned by another module; update `src/core/hooks.js` (`HOOK_POLICIES`) and [`AI/HOOK-COMPATIBILITY.md`](AI/HOOK-COMPATIBILITY.md) when ownership changes.
 3. Export a module object from its folder's `index.js` array (for example `runtimeModules`) and add that array to the production module list in `src/entry/userscript.js`.
 4. Add any limit or constant to `src/shared/constants.js` (`BCO_LIMITS`); do not hard-code a second limit.
-5. Add unit tests in `tests/<area>/` with a fake `ctx` (no `src/core/` imports import in unit tests). For game-loop integration, use `tests/helpers/bc-chat-sim.js` in `tests/integration/`.
+5. Add unit tests in `tests/<area>/` with a fake `ctx` (no `src/core/` imports in unit tests). For game-loop integration, use `tests/helpers/bc-chat-sim.js` in `tests/integration/`.
 6. If the module exposes a public function, add `publicApi: { functionName }` to the module object. Names must be valid identifiers, not `version`, `status`, `dispose` or `getDiagnostics`, and must not collide with another active module.
 7. Run focused tests, `npm run check`, the AI validator and relevant benchmarks; update affected docs and AI maps. Release rules are in [`AGENTS.md`](AGENTS.md) and [`AI/workflows/release-verification.md`](AI/workflows/release-verification.md).

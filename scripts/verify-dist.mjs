@@ -31,9 +31,10 @@ const REQUIRED_HOST_FAMILIES = [
 ];
 /**
  * Upper size guard for the readable (non-minified) userscript artifact.
- * Raised from 200 KB to 256 KB in v1.5: the v1.5 build adds the bounded
- * warm-up scheduler, preview selector, addon compatibility gate and wiring
- * while scripts/build.mjs keeps minify:false for maintainability.
+ * Raised from 200 KB to 256 KB in v1.5 while scripts/build.mjs keeps
+ * minify:false for maintainability. v1.5.1 disables production preview warm-up
+ * registration (source stays optional) and the artifact is about 176 KB;
+ * 256 KB stays as headroom for the unminified build.
  */
 const MAX_BYTES = 256 * 1024;
 

@@ -142,7 +142,7 @@ describe('warmup scheduler - idle slices and budgets', () => {
     scheduler.dispose();
   });
 
-  it('defers with one bounded retry timer when no idle time remains', () => {
+  it('defers without a retry timer when a deadline has too little idle time remaining', () => {
     const env = createEnv();
     const cb = vi.fn(() => true);
     const scheduler = createWarmupScheduler({ win: env.win, now: env.clock.now });
@@ -151,10 +151,20 @@ describe('warmup scheduler - idle slices and budgets', () => {
     env.fireIdle({ didTimeout: false, timeRemaining: () => 0.5 });
     expect(cb).not.toHaveBeenCalled();
     expect(env.idle.size).toBe(0);
-    expect(env.timerDelays()).toEqual([BCO_LIMITS.IMAGE_WARM_BUSY_RETRY_MS]);
-    expect(scheduler.getStats()).toMatchObject({ deferredNoIdle: 1, tasks: 0 });
+    expect(env.timerDelays()).toEqual([]);
+    expect(scheduler.getStats()).toMatchObject({
+      deferredNoIdle: 1,
+      tasks: 0,
+      pendingKind: null,
+      pendingReason: null,
+    });
 
-    env.fireTimer(BCO_LIMITS.IMAGE_WARM_BUSY_RETRY_MS);
+    // Input events must not re-arm the cleared request; a fresh schedule() does.
+    env.fire('keydown');
+    expect(env.timerDelays()).toEqual([]);
+    expect(env.idle.size).toBe(0);
+    env.clock.advance(BCO_LIMITS.WARMUP_INTERACTION_QUIET_MS);
+    expect(scheduler.schedule(cb)).toBe(true);
     expect(env.idle.size).toBe(1);
     env.fireIdle();
     expect(cb).toHaveBeenCalledTimes(1);
@@ -187,7 +197,7 @@ describe('warmup scheduler - idle slices and budgets', () => {
     scheduler.dispose();
   });
 
-  it('re-arms after an input event following a didTimeout deferral', () => {
+  it('does not re-arm deferred work on input events after a didTimeout deferral', () => {
     const env = createEnv();
     const cb = vi.fn(() => true);
     const scheduler = createWarmupScheduler({ win: env.win, now: env.clock.now });
@@ -197,10 +207,20 @@ describe('warmup scheduler - idle slices and budgets', () => {
     expect(env.idle.size).toBe(0);
     expect(env.timerDelays()).toEqual([]);
 
-    env.fire('keydown');
-    expect(env.timerDelays()).toEqual([BCO_LIMITS.WARMUP_INTERACTION_QUIET_MS]);
+    // Repeated input after a timeout-only idle callback must not create quiet
+    // timers or idle requests; the deferred request is dropped until a fresh
+    // schedule() call from a new warm-up request.
+    for (const type of ['keydown', 'pointerdown', 'wheel', 'keydown']) {
+      env.fire(type);
+      env.clock.advance(20);
+      expect(env.idle.size).toBe(0);
+      expect(env.timerDelays()).toEqual([]);
+    }
+    expect(scheduler.getStats()).toMatchObject({ tasks: 0, deferredNoIdle: 1, deferredInteraction: 0 });
+    expect(cb).not.toHaveBeenCalled();
+
     env.clock.advance(BCO_LIMITS.WARMUP_INTERACTION_QUIET_MS);
-    env.fireTimer();
+    expect(scheduler.schedule(cb)).toBe(true);
     expect(env.idle.size).toBe(1);
     env.fireIdle({ didTimeout: false, timeRemaining: () => 50 });
     expect(cb).toHaveBeenCalledTimes(1);

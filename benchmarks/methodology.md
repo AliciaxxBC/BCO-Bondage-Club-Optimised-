@@ -503,15 +503,66 @@ by this harness.
 
 ### v1.5 integration and verification
 
-- `tests/integration/v15.integration.test.js` covers the deferred warm-up hook
-  (no preview-path/hidden/image work inside `DialogInventoryBuild`), idle
-  slice budgets, interaction pause/resume, stale cancellation on screen
-  change/room leave/dispose, the R135 Appearance equip call order, fast-path
-  invalidation, base/external error propagation, external addon hook
+- In v1.5.0, `tests/integration/v15.integration.test.js` covered the deferred
+  warm-up hook, idle slice budgets, interaction pause/resume and stale
+  cancellation. In v1.5.1 production no longer registers `warmup`; the
+  built-artifact tests now assert 8 active modules, 17 hooks, no `warmup`
+  module and no `DialogInventoryBuild` hook, plus zero preview-path,
+  hidden-check, image, idle-callback or timer work from `DialogInventoryBuild`
+  or input events. They also cover the R135 Appearance equip call order,
+  fast-path invalidation, base/external error propagation, external addon hook
   preservation before/after BCO on every fast-path target, missing optional
   game functions, dispose/re-init and traffic/history preservation.
-- Unit suites live in `tests/menus/`, `tests/runtime/`, `tests/compat/`,
-  `tests/warmup/`, `tests/images/`, `tests/cache/` and `tests/rendering/`.
+- Optional warm-up source tests remain in `tests/warmup/`, `tests/images/` and
+  `tests/memory/v14-cache-lifecycle.test.js` (they instantiate the disabled
+  module directly). Other unit suites live in `tests/menus/`, `tests/runtime/`,
+  `tests/compat/`, `tests/cache/` and `tests/rendering/`.
+
+### v1.5.1 live comparison (`benchmarks/v1.5.1-live-results.md`)
+
+The same headless R135 harness compares the **v1.2.0 baseline** (`git show
+cf895db:dist/bco.user.js` or `BCO_V14_ARTIFACT` with
+`BCO_V14_GIT_REF=cf895db`) against the final **v1.5.1** artifact
+(`dist/bco.user.js`). Set `BCO_V15_LIVE_OUT=benchmarks/v1.5.1-live-raw.json`;
+the harness defaults without env overrides still target the historical v1.5.0
+comparison (baseline `6eebf7d`, output `benchmarks/v1.5-live-raw.json`) and
+must not overwrite it for new runs. Historical `benchmarks/v1.5-live-*` files
+are left unchanged. Harness output keys remain `v14`/`v15` for historical
+reasons; the raw JSON records both artifact byte sizes and sha256 hashes under
+`artifacts`.
+
+What changes in this comparison:
+
+- Baseline startup is 6 modules / 14 hooks; candidate startup is 8 modules /
+  17 hooks with no `warmup` module and no `DialogInventoryBuild` hook. The
+  compatibility gate snapshot appears only on v1.5.1; `menu-preload` is
+  measured only on v1.5.1.
+- The scenario B label is "second batch": the harness `warmWait` returns
+  immediately for both variants because neither has a production warm-up
+  module (`supported: false`). It is not a warmed-versus-unwarmed comparison.
+- Warm-up stats snapshots are `null` for both. The optional warming probe still
+  runs two candidate fresh-page sessions (`warm-off` and `warm-on`), which are
+  the same build in v1.5.1; any difference is load noise, not a BCO preload
+  effect. With no `warmup` stats the `warm-on` session ends at the 8 s stall
+  guard; that wait is recorded, not hidden.
+- Correctness rows: 0 captured errors, one BCO registration, 0 direct patches,
+  appearance-map/sort equality checks, cached maps fresh, `Assets` and
+  `DialogInventory` remain arrays, and 12/12 equip and dialog verification.
+
+Reproduce:
+
+```bash
+npm run build
+BCO_V14_GIT_REF=cf895db BCO_V15_LIVE_OUT=benchmarks/v1.5.1-live-raw.json \
+  node scripts/benchmark-live-v15.mjs
+```
+
+Limits are the same as the v1.5 live harness: headless Chrome without GPU,
+synthetic player, not logged in, one run per variant, no real addons or
+Violentmonkey, no real desktop genuine-idle periods and no logged-in gameplay.
+Headless Chrome's `requestIdleCallback` behavior is not a visible desktop tab;
+production v1.5.1 has no preview warm-up at all. Desktop interaction feel and
+logged-in gameplay remain **NOT TESTED**.
 
 ### Evidence levels used in v1.5 reports
 
@@ -524,8 +575,9 @@ by this harness.
 4. **Node synthetic microbenchmarks** (`benchmarks/v1.5-synthetic-results.md`;
    not browser or game timing).
 5. **Headless Chrome live R135 with a synthetic player, not logged in**
-   (`benchmarks/v1.5-live-results.md`; real R135 functions in a real browser,
-   but no login, no real player input and no real addons).
+   (`benchmarks/v1.5.1-live-results.md` for v1.5.1; historical
+   `benchmarks/v1.5-live-results.md` for v1.5.0; real R135 functions in a real
+   browser, but no login, no real player input and no real addons).
 6. **User-observed gameplay**: reported by the user separately; not measured
    by these harnesses. Never label synthetic or headless results as logged-in
    gameplay or real FPS.

@@ -22,7 +22,7 @@ Review as if you are trying to find a reason not to release. Be independent of i
 ## Checks
 
 1. **Correctness:** item order, validation, refresh calls, return values, base errors, visuals, chat retention, replies, menus, protocol.
-2. **Equip responsiveness:** look for a new slowdown hidden behind a good menu benchmark. Check synchronous hook work, background image work during input, warm-up deferral stats, long tasks.
+2. **Equip responsiveness:** look for a new slowdown hidden behind a good menu benchmark. Check synchronous hook work, background image work during input (R135 `MustDraw` redraws), long tasks. Production v1.5.1 has no preview warm-up; confirm there is no `warmup` module, `DialogInventoryBuild` hook, warm-up listener or idle callback.
 3. **CPU:** slice budgets, polling/timers, allocations, scans, cache validation cost vs recomputation, monitor overhead.
 4. **Memory:** bounds, dummy allocation, cache estimates vs real memory, eviction, room/session scope, leaks.
 5. **Warm-up:** pause on interaction/busy/hidden/no-idle; stale cancellation; duplicate prevention; event-driven completion; no game cache mutation.
@@ -38,7 +38,7 @@ Review as if you are trying to find a reason not to release. Be independent of i
 ## Adversarial questions
 
 - Does a cache hit skip another addon's hook? Does a fast-path validation cost more than the base work?
-- Does warm-up run while the player clicks or on a loading screen? Does it re-request or scan unchanged inventory?
+- Does any preview/image warm-up run in production? In v1.5.1 it must not be registered. If the optional disabled warm-up source is redesigned, does it avoid `MustDraw` redraws and not run while the player clicks or on a loading screen?
 - Can an exception escape a hook or hide a base error? Can a missing target break init?
 - Is any timer/rAF/listener left after dispose or room change? Is pending state bounded?
 - Does the fix change `CharacterRefresh`, inventory order, visuals or server messages?

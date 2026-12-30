@@ -97,19 +97,21 @@ function estimateEntryBytes(key, map) {
 }
 
 /**
- * Build a cache key for `AssetGetAllAppearanceForCharacter(char)`.
+ * Read and validate the inputs of `AssetGetAllAppearanceForCharacter(char)`.
  * Returns null when any required input cannot be read safely; the caller then
- * delegates to the base function without caching.
+ * delegates to the base function without caching. Inventory item contents are
+ * validated separately so an unchanged cache hit needs no key allocation.
  *
- * Control characters separate the fields so plausible asset/group names
- * cannot collide. Inventory order is included because it is cheap and makes
- * the key strictly more specific than the base function's membership checks.
+ * Control characters separate the fields of the stored key so plausible
+ * asset/group names cannot collide. Inventory order is included because it is
+ * cheap and makes the key strictly more specific than the base function's
+ * membership checks.
  *
  * @param {any} win
  * @param {unknown} char
- * @returns {{ key: string, assetTable: unknown[] } | null}
+ * @returns {{ assetFamily: string, currentModule: string, currentScreen: string, spaceText: string, roomFlag: string, assetTable: unknown[], inventory: unknown[], inventoryLength: number } | null}
  */
-function computeKey(win, char) {
+function readInputs(win, char) {
   if (!win || !isObject(char)) return null;
   const assetTable = win.Asset;
   const currentModule = win.CurrentModule;
@@ -125,28 +127,93 @@ function computeKey(win, char) {
   // results are always part of the key.
   const space = getSpace.call(win);
   const inChatRoom = isInChatRoom.call(win);
-
-  let inventorySignature = '';
   const inventory = char.Inventory;
+
+  return {
+    assetFamily: char.AssetFamily,
+    currentModule,
+    currentScreen,
+    spaceText: String(space),
+    roomFlag: inChatRoom ? '1' : '0',
+    assetTable,
+    inventory,
+    inventoryLength: inventory.length,
+  };
+}
+
+/**
+ * Validate every inventory entry without building a key string.
+ *
+ * @param {unknown[]} inventory
+ * @returns {boolean}
+ */
+function inventoryIsValid(inventory) {
   for (let i = 0; i < inventory.length; i++) {
     const item = inventory[i];
     if (!isObject(item) || typeof item.Group !== 'string' || typeof item.Name !== 'string') {
-      return null;
+      return false;
     }
+  }
+  return true;
+}
+
+/**
+ * Compare validated inputs against one cached entry without allocating.
+ *
+ * @param {any} entry
+ * @param {ReturnType<typeof readInputs>} inputs
+ * @returns {boolean}
+ */
+function matchesInputs(entry, inputs) {
+  if (
+    entry.assetTable !== inputs.assetTable ||
+    entry.assetLength !== inputs.assetTable.length ||
+    entry.assetFamily !== inputs.assetFamily ||
+    entry.currentModule !== inputs.currentModule ||
+    entry.currentScreen !== inputs.currentScreen ||
+    entry.spaceText !== inputs.spaceText ||
+    entry.roomFlag !== inputs.roomFlag ||
+    entry.inventoryLength !== inputs.inventoryLength
+  ) {
+    return false;
+  }
+  const inventory = inputs.inventory;
+  for (let i = 0; i < inventory.length; i++) {
+    const item = inventory[i];
+    if (item.Group !== entry.groups[i] || item.Name !== entry.names[i]) return false;
+  }
+  return true;
+}
+
+/**
+ * Build the stored key string and input snapshots for a cache miss.
+ *
+ * @param {NonNullable<ReturnType<typeof readInputs>>} inputs
+ * @returns {{ key: string, groups: string[], names: string[] }}
+ */
+function buildStoredKey(inputs) {
+  const { inventory, inventoryLength } = inputs;
+  const groups = new Array(inventoryLength);
+  const names = new Array(inventoryLength);
+  let inventorySignature = '';
+  for (let i = 0; i < inventoryLength; i++) {
+    const item = inventory[i];
+    groups[i] = item.Group;
+    names[i] = item.Name;
     inventorySignature += item.Group + '\u0001' + item.Name + '\u0002';
   }
-
   return {
     key: [
-      char.AssetFamily,
-      currentModule,
-      currentScreen,
-      String(space),
-      inChatRoom ? '1' : '0',
-      String(assetTable.length),
+      inputs.assetFamily,
+      inputs.currentModule,
+      inputs.currentScreen,
+      inputs.spaceText,
+      inputs.roomFlag,
+      String(inputs.assetTable.length),
       inventorySignature,
     ].join('\u0003'),
-    assetTable,
+    groups,
+    names,
   };
 }
 
@@ -166,7 +233,7 @@ export function createAppearanceMapCache({
       ? Math.floor(limit)
       : BCO_LIMITS.MENU_APPEARANCE_CACHE_ENTRIES;
 
-  /** @type {{ key: string, assetTable: unknown[], map: Map<unknown, unknown>, bytes: number }[]} Oldest first, newest last. */
+  /** @type {{ key: string, groups: string[], names: string[], inventoryLength: number, assetTable: unknown[], assetFamily: string, currentModule: string, currentScreen: string, spaceText: string, roomFlag: string, map: Map<unknown, unknown>, bytes: number }[]} Oldest first, newest last. */
   let entries = [];
   let estimatedBytes = 0;
   let hits = 0;
@@ -223,15 +290,15 @@ export function createAppearanceMapCache({
   }
 
   /**
-   * Look up an entry and mark it newest on a hit (LRU).
+   * Look up an entry and mark it newest on a hit (LRU). Comparison uses the
+   * stored structured inputs, so a hit allocates no key string.
    *
-   * @param {string} key
-   * @param {unknown[]} assetTable
-   * @returns {{ key: string, assetTable: unknown[], map: Map<unknown, unknown>, bytes: number } | null}
+   * @param {NonNullable<ReturnType<typeof readInputs>>} inputs
+   * @returns {any | null}
    */
-  function lookup(key, assetTable) {
+  function lookup(inputs) {
     for (let i = 0; i < entries.length; i++) {
-      if (entries[i].key !== key || entries[i].assetTable !== assetTable) continue;
+      if (!matchesInputs(entries[i], inputs)) continue;
       const [entry] = entries.splice(i, 1);
       entries.push(entry);
       return entry;
@@ -256,21 +323,30 @@ export function createAppearanceMapCache({
         return next(args);
       }
 
-      let computed = null;
+      let inputs = null;
       try {
-        computed = computeKey(win, args ? args[0] : undefined);
+        inputs = readInputs(win, args ? args[0] : undefined);
       } catch {
-        computed = null;
+        inputs = null;
       }
 
-      if (computed === null) {
+      if (inputs === null) {
         bypasses += 1;
         return next(args);
       }
-      const { key, assetTable } = computed;
+      let valid = false;
+      try {
+        valid = inventoryIsValid(inputs.inventory);
+      } catch {
+        valid = false;
+      }
+      if (!valid) {
+        bypasses += 1;
+        return next(args);
+      }
 
       try {
-        const entry = lookup(key, assetTable);
+        const entry = lookup(inputs);
         if (entry !== null) {
           const copy = copyMap(entry.map);
           hits += 1;
@@ -284,16 +360,31 @@ export function createAppearanceMapCache({
       misses += 1;
       try {
         if (result instanceof Map) {
+          const stored = buildStoredKey(inputs);
           // Replace any entry with the same key (for example an older table
           // reference) so stale entries never occupy the bounded cache.
           for (let i = entries.length - 1; i >= 0; i--) {
-            if (entries[i].key === key) {
+            if (entries[i].key === stored.key) {
               estimatedBytes -= entries[i].bytes;
               entries.splice(i, 1);
             }
           }
-          const bytes = estimateEntryBytes(key, result);
-          entries.push({ key, assetTable, map: copyMap(result), bytes });
+          const bytes = estimateEntryBytes(stored.key, result);
+          entries.push({
+            key: stored.key,
+            groups: stored.groups,
+            names: stored.names,
+            inventoryLength: inputs.inventoryLength,
+            assetTable: inputs.assetTable,
+            assetLength: inputs.assetTable.length,
+            assetFamily: inputs.assetFamily,
+            currentModule: inputs.currentModule,
+            currentScreen: inputs.currentScreen,
+            spaceText: inputs.spaceText,
+            roomFlag: inputs.roomFlag,
+            map: copyMap(result),
+            bytes,
+          });
           estimatedBytes += bytes;
           if (entries.length > maxEntries) {
             const evicted = entries.shift();

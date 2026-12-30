@@ -4,7 +4,7 @@ Use a checkpoint for substantial multi-step tasks so work survives interruption.
 
 ## Current checkpoint
 
-None active. See [`CURRENT-STATE.md`](CURRENT-STATE.md) for the verified v1.5.0 snapshot and [`../PROGRESS.md`](../PROGRESS.md) for release history, including the audit fixes and final verification.
+None active. See [`CURRENT-STATE.md`](CURRENT-STATE.md) for the verified v1.5.1 snapshot and [`../PROGRESS.md`](../PROGRESS.md) for release history, including the v1.5.1 warm-up removal and v1.2-vs-v1.5.1 comparison.
 
 ## Template
 

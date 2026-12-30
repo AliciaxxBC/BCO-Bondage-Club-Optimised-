@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         BCO - Bondage Club Optimised
 // @namespace    https://github.com/AliciaxxBC/BCO-Bondage-Club-Optimised-
-// @version      1.5.0
+// @version      1.5.1
 // @description  Makes Bondage Club faster and more stable in long sessions. Same game, same look, same features.
 // @author       AliciaxxBC
 // @homepageURL  https://github.com/AliciaxxBC/BCO-Bondage-Club-Optimised-
@@ -26,7 +26,7 @@
 // License: MIT. Source: https://github.com/AliciaxxBC/BCO-Bondage-Club-Optimised-
 (() => {
   // src/shared/constants.js
-  var BCO_VERSION = "1.5.0";
+  var BCO_VERSION = "1.5.1";
   var BCO_NAME = "BCO";
   var BCO_FULL_NAME = "Bondage Club Optimised";
   var BCO_REPOSITORY = "https://github.com/AliciaxxBC/BCO-Bondage-Club-Optimised-";
@@ -4130,7 +4130,7 @@
       onChatRoomMessageHook(args, next) {
         let echoId = null;
         let sourceData = null;
-        if (tracking && !disposed) {
+        if (tracking && !disposed && pending.length > 0) {
           try {
             const data = Array.isArray(args) ? args[0] : void 0;
             if (data && typeof data === "object" && typeof data.Sender === "number") {
@@ -4305,7 +4305,7 @@
     }
     return key.length * 2 + 96 + map.size * 24 + references * 8;
   }
-  function computeKey(win, char) {
+  function readInputs(win, char) {
     if (!win || !isObject(char)) return null;
     const assetTable = win.Asset;
     const currentModule = win.CurrentModule;
@@ -4318,26 +4318,61 @@
     if (typeof getSpace !== "function" || typeof isInChatRoom !== "function") return null;
     const space = getSpace.call(win);
     const inChatRoom = isInChatRoom.call(win);
-    let inventorySignature = "";
     const inventory = char.Inventory;
+    return {
+      assetFamily: char.AssetFamily,
+      currentModule,
+      currentScreen,
+      spaceText: String(space),
+      roomFlag: inChatRoom ? "1" : "0",
+      assetTable,
+      inventory,
+      inventoryLength: inventory.length
+    };
+  }
+  function inventoryIsValid(inventory) {
     for (let i = 0; i < inventory.length; i++) {
       const item = inventory[i];
       if (!isObject(item) || typeof item.Group !== "string" || typeof item.Name !== "string") {
-        return null;
+        return false;
       }
+    }
+    return true;
+  }
+  function matchesInputs(entry, inputs) {
+    if (entry.assetTable !== inputs.assetTable || entry.assetLength !== inputs.assetTable.length || entry.assetFamily !== inputs.assetFamily || entry.currentModule !== inputs.currentModule || entry.currentScreen !== inputs.currentScreen || entry.spaceText !== inputs.spaceText || entry.roomFlag !== inputs.roomFlag || entry.inventoryLength !== inputs.inventoryLength) {
+      return false;
+    }
+    const inventory = inputs.inventory;
+    for (let i = 0; i < inventory.length; i++) {
+      const item = inventory[i];
+      if (item.Group !== entry.groups[i] || item.Name !== entry.names[i]) return false;
+    }
+    return true;
+  }
+  function buildStoredKey(inputs) {
+    const { inventory, inventoryLength } = inputs;
+    const groups = new Array(inventoryLength);
+    const names = new Array(inventoryLength);
+    let inventorySignature = "";
+    for (let i = 0; i < inventoryLength; i++) {
+      const item = inventory[i];
+      groups[i] = item.Group;
+      names[i] = item.Name;
       inventorySignature += item.Group + "" + item.Name + "";
     }
     return {
       key: [
-        char.AssetFamily,
-        currentModule,
-        currentScreen,
-        String(space),
-        inChatRoom ? "1" : "0",
-        String(assetTable.length),
+        inputs.assetFamily,
+        inputs.currentModule,
+        inputs.currentScreen,
+        inputs.spaceText,
+        inputs.roomFlag,
+        String(inputs.assetTable.length),
         inventorySignature
       ].join(""),
-      assetTable
+      groups,
+      names
     };
   }
   function createAppearanceMapCache({
@@ -4394,9 +4429,9 @@
         managerHandle = null;
       }
     }
-    function lookup(key, assetTable) {
+    function lookup(inputs) {
       for (let i = 0; i < entries.length; i++) {
-        if (entries[i].key !== key || entries[i].assetTable !== assetTable) continue;
+        if (!matchesInputs(entries[i], inputs)) continue;
         const [entry] = entries.splice(i, 1);
         entries.push(entry);
         return entry;
@@ -4418,19 +4453,28 @@
           bypasses += 1;
           return next(args);
         }
-        let computed = null;
+        let inputs = null;
         try {
-          computed = computeKey(win, args ? args[0] : void 0);
+          inputs = readInputs(win, args ? args[0] : void 0);
         } catch {
-          computed = null;
+          inputs = null;
         }
-        if (computed === null) {
+        if (inputs === null) {
           bypasses += 1;
           return next(args);
         }
-        const { key, assetTable } = computed;
+        let valid = false;
         try {
-          const entry = lookup(key, assetTable);
+          valid = inventoryIsValid(inputs.inventory);
+        } catch {
+          valid = false;
+        }
+        if (!valid) {
+          bypasses += 1;
+          return next(args);
+        }
+        try {
+          const entry = lookup(inputs);
           if (entry !== null) {
             const copy = copyMap(entry.map);
             hits += 1;
@@ -4442,14 +4486,29 @@
         misses += 1;
         try {
           if (result instanceof Map) {
+            const stored = buildStoredKey(inputs);
             for (let i = entries.length - 1; i >= 0; i--) {
-              if (entries[i].key === key) {
+              if (entries[i].key === stored.key) {
                 estimatedBytes -= entries[i].bytes;
                 entries.splice(i, 1);
               }
             }
-            const bytes = estimateEntryBytes(key, result);
-            entries.push({ key, assetTable, map: copyMap(result), bytes });
+            const bytes = estimateEntryBytes(stored.key, result);
+            entries.push({
+              key: stored.key,
+              groups: stored.groups,
+              names: stored.names,
+              inventoryLength: inputs.inventoryLength,
+              assetTable: inputs.assetTable,
+              assetLength: inputs.assetTable.length,
+              assetFamily: inputs.assetFamily,
+              currentModule: inputs.currentModule,
+              currentScreen: inputs.currentScreen,
+              spaceText: inputs.spaceText,
+              roomFlag: inputs.roomFlag,
+              map: copyMap(result),
+              bytes
+            });
             estimatedBytes += bytes;
             if (entries.length > maxEntries) {
               const evicted = entries.shift();
@@ -5198,1375 +5257,6 @@
   }
   var menuPreloadModules = [createMenuPreloadModule()];
 
-  // src/shared/warmup-scheduler.js
-  function resolveNumber(value, fallback) {
-    return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : fallback;
-  }
-  function defaultNow(win) {
-    try {
-      if (win && win.performance && typeof win.performance.now === "function") {
-        const value = win.performance.now();
-        if (Number.isFinite(value)) return value;
-      }
-    } catch {
-    }
-    return Date.now();
-  }
-  function createWarmupScheduler({
-    win = null,
-    now = null,
-    taskBudgetMs = BCO_LIMITS.WARMUP_TASK_BUDGET_MS,
-    idleTimeoutMs = BCO_LIMITS.IMAGE_WARM_IDLE_TIMEOUT_MS,
-    busyRetryMs = BCO_LIMITS.IMAGE_WARM_BUSY_RETRY_MS,
-    quietMs = BCO_LIMITS.WARMUP_INTERACTION_QUIET_MS,
-    minRemainingMs = BCO_LIMITS.WARMUP_IDLE_MIN_REMAINING_MS,
-    isBusy = null,
-    onUnavailable = null
-  } = {}) {
-    const clock = typeof now === "function" ? now : () => defaultNow(win);
-    const budgetLimit = resolveNumber(taskBudgetMs, BCO_LIMITS.WARMUP_TASK_BUDGET_MS);
-    const timeoutMs = resolveNumber(idleTimeoutMs, BCO_LIMITS.IMAGE_WARM_IDLE_TIMEOUT_MS);
-    const retryMs = resolveNumber(busyRetryMs, BCO_LIMITS.IMAGE_WARM_BUSY_RETRY_MS);
-    const quietLimit = resolveNumber(quietMs, BCO_LIMITS.WARMUP_INTERACTION_QUIET_MS);
-    const minRemaining = resolveNumber(minRemainingMs, BCO_LIMITS.WARMUP_IDLE_MIN_REMAINING_MS);
-    const busyCheck = typeof isBusy === "function" ? isBusy : null;
-    const unavailableHandler = typeof onUnavailable === "function" ? onUnavailable : null;
-    let disposed = false;
-    let unavailable = false;
-    let callback = null;
-    let pending = null;
-    let lastInteractionAt = null;
-    let tasks = 0;
-    let totalTaskMs = 0;
-    let maxTaskMs = 0;
-    let lastTaskMs = 0;
-    let budgetExceeded = 0;
-    let deferredInteraction = 0;
-    let deferredBusy = 0;
-    let deferredNoIdle = 0;
-    let errors = 0;
-    const listeners = [];
-    function nowMs() {
-      try {
-        const value = Number(clock());
-        return Number.isFinite(value) ? value : Date.now();
-      } catch {
-        return Date.now();
-      }
-    }
-    function isBusyNow() {
-      if (!busyCheck) return false;
-      try {
-        return busyCheck() === true;
-      } catch {
-        return false;
-      }
-    }
-    function interactionRecent() {
-      if (lastInteractionAt === null) return false;
-      return nowMs() - lastInteractionAt < quietLimit;
-    }
-    function quietRemaining() {
-      if (lastInteractionAt === null) return 0;
-      const remaining = quietLimit - (nowMs() - lastInteractionAt);
-      return remaining > 0 ? Math.ceil(remaining) : 0;
-    }
-    function markUnavailable() {
-      if (unavailable) return;
-      unavailable = true;
-      if (unavailableHandler !== null) {
-        try {
-          unavailableHandler();
-        } catch {
-        }
-      }
-    }
-    function cancelPending() {
-      const entry = pending;
-      pending = null;
-      if (!entry || !win) return;
-      try {
-        if (entry.kind === "idle") {
-          if (typeof win.cancelIdleCallback === "function") win.cancelIdleCallback(entry.handle);
-        } else if (typeof win.clearTimeout === "function") {
-          win.clearTimeout(entry.handle);
-        }
-      } catch {
-      }
-    }
-    function scheduleWait(delay, reason) {
-      if (disposed || unavailable) return false;
-      if (pending !== null) return true;
-      if (!win || typeof win.setTimeout !== "function") {
-        markUnavailable();
-        return false;
-      }
-      const entry = { kind: "timeout", reason, handle: null };
-      pending = entry;
-      try {
-        entry.handle = win.setTimeout(() => {
-          if (pending === entry) pending = null;
-          if (!disposed && !unavailable) arm();
-        }, Math.max(0, delay));
-        return true;
-      } catch {
-        if (pending === entry) pending = null;
-        markUnavailable();
-        return false;
-      }
-    }
-    function scheduleIdle() {
-      if (disposed || unavailable) return false;
-      if (pending !== null) return true;
-      if (win && typeof win.requestIdleCallback === "function") {
-        const entry = { kind: "idle", reason: "idle", handle: null };
-        pending = entry;
-        try {
-          entry.handle = win.requestIdleCallback(
-            (deadline) => {
-              onIdle(entry, deadline);
-            },
-            { timeout: timeoutMs }
-          );
-          return true;
-        } catch {
-          if (pending === entry) pending = null;
-        }
-      }
-      markUnavailable();
-      return false;
-    }
-    function arm() {
-      if (disposed || unavailable || callback === null || pending !== null) return false;
-      if (isBusyNow()) {
-        deferredBusy += 1;
-        return scheduleWait(retryMs, "busy");
-      }
-      if (interactionRecent()) {
-        deferredInteraction += 1;
-        return scheduleWait(Math.max(1, quietRemaining()), "quiet");
-      }
-      return scheduleIdle();
-    }
-    function onIdle(entry, deadline) {
-      if (pending === entry) pending = null;
-      if (disposed || unavailable || callback === null) return;
-      if (isBusyNow()) {
-        deferredBusy += 1;
-        scheduleWait(retryMs, "busy");
-        return;
-      }
-      if (interactionRecent()) {
-        deferredInteraction += 1;
-        scheduleWait(Math.max(1, quietRemaining()), "quiet");
-        return;
-      }
-      const didTimeout = !deadline || deadline.didTimeout === true;
-      let remaining = 0;
-      if (!didTimeout) {
-        try {
-          remaining = typeof deadline.timeRemaining === "function" ? Number(deadline.timeRemaining()) : 0;
-        } catch {
-          remaining = 0;
-        }
-        if (!Number.isFinite(remaining) || remaining < 0) remaining = 0;
-      }
-      if (didTimeout) {
-        deferredNoIdle += 1;
-        return;
-      }
-      if (remaining < minRemaining) {
-        deferredNoIdle += 1;
-        scheduleWait(retryMs, "noidle");
-        return;
-      }
-      const budget = Math.min(budgetLimit, remaining);
-      const current = callback;
-      const start = nowMs();
-      let more = false;
-      try {
-        more = current(budget, {
-          didTimeout,
-          timeRemaining: remaining,
-          budgetMs: budget
-        }) === true;
-      } catch {
-        errors += 1;
-        more = false;
-      }
-      const elapsed = Math.max(0, nowMs() - start);
-      tasks += 1;
-      totalTaskMs += elapsed;
-      lastTaskMs = elapsed;
-      if (elapsed > maxTaskMs) maxTaskMs = elapsed;
-      if (elapsed > budgetLimit) budgetExceeded += 1;
-      if (disposed || unavailable) return;
-      if (callback === current) {
-        if (more) {
-          arm();
-        } else {
-          callback = null;
-        }
-      }
-    }
-    function noteInteraction() {
-      if (disposed) return;
-      lastInteractionAt = nowMs();
-      if (callback === null) return;
-      if (pending !== null && (pending.kind === "idle" || pending.reason === "quiet")) {
-        cancelPending();
-      }
-      if (pending === null && !unavailable) {
-        deferredInteraction += 1;
-        scheduleWait(Math.max(1, quietRemaining()), "quiet");
-      }
-    }
-    function bindInteractionListeners() {
-      const events = ["pointerdown", "keydown", "wheel", "touchstart"];
-      let target = null;
-      try {
-        if (win && typeof win.addEventListener === "function") {
-          target = win;
-        } else if (win && win.document && typeof win.document.addEventListener === "function") {
-          target = win.document;
-        }
-      } catch {
-        target = null;
-      }
-      if (!target) return;
-      for (const type of events) {
-        const handler = () => noteInteraction();
-        let options = { capture: true, passive: true };
-        try {
-          target.addEventListener(type, handler, options);
-        } catch {
-          try {
-            options = true;
-            target.addEventListener(type, handler, true);
-          } catch {
-            continue;
-          }
-        }
-        listeners.push({ target, type, handler, options });
-      }
-    }
-    function removeInteractionListeners() {
-      while (listeners.length > 0) {
-        const entry = listeners.pop();
-        try {
-          entry.target.removeEventListener(entry.type, entry.handler, entry.options);
-        } catch {
-        }
-      }
-    }
-    bindInteractionListeners();
-    return {
-      /**
-       * Request one idle slice for `runCallback`. Replaces the previous callback.
-       * At most one idle callback or timer is pending at any time.
-       *
-       * @param {(budgetMs: number, meta: { didTimeout: boolean, timeRemaining: number, budgetMs: number }) => boolean} runCallback
-       * @returns {boolean}
-       */
-      schedule(runCallback) {
-        if (disposed || unavailable) return false;
-        if (typeof runCallback !== "function") return false;
-        callback = runCallback;
-        if (pending !== null) return true;
-        return arm();
-      },
-      /** Cancel the pending handle and forget the callback. Idempotent. */
-      cancel() {
-        cancelPending();
-        callback = null;
-      },
-      noteInteraction,
-      /** True when no user input happened within the quiet window. */
-      isQuiet() {
-        return !interactionRecent();
-      },
-      isUnavailable() {
-        return unavailable;
-      },
-      getStats() {
-        return {
-          tasks,
-          totalTaskMs,
-          maxTaskMs,
-          lastTaskMs,
-          avgTaskMs: tasks > 0 ? totalTaskMs / tasks : 0,
-          budgetExceeded,
-          deferredInteraction,
-          deferredBusy,
-          deferredNoIdle,
-          errors,
-          unavailable,
-          pendingKind: pending ? pending.kind : null,
-          pendingReason: pending ? pending.reason : null
-        };
-      },
-      dispose() {
-        if (disposed) return;
-        disposed = true;
-        cancelPending();
-        callback = null;
-        removeInteractionListeners();
-        lastInteractionAt = null;
-        tasks = 0;
-        totalTaskMs = 0;
-        maxTaskMs = 0;
-        lastTaskMs = 0;
-        budgetExceeded = 0;
-        deferredInteraction = 0;
-        deferredBusy = 0;
-        deferredNoIdle = 0;
-        errors = 0;
-      }
-    };
-  }
-
-  // src/optimisations/images/preview-url.js
-  function isObject3(value) {
-    return !!value && typeof value === "object" && !Array.isArray(value);
-  }
-  function isWarmablePreviewPath(url) {
-    if (typeof url !== "string" || url.length === 0 || url.length > BCO_LIMITS.IMAGE_WARM_MAX_PREVIEW_URL_LENGTH) {
-      return false;
-    }
-    if (!url.startsWith("Assets/") && !url.startsWith("Icons/")) return false;
-    if (url.includes("\\") || url.includes("..") || url.includes("://")) return false;
-    for (let i = 0; i < url.length; i++) {
-      const code = url.charCodeAt(i);
-      if (code < 32 || code === 127) return false;
-    }
-    return true;
-  }
-  function selectPreviewUrl(win, C, item) {
-    if (!win || typeof win.AssetGetPreviewPath !== "function") return null;
-    try {
-      if (!item || typeof item !== "object") return null;
-      const A = item.Asset;
-      if (!isObject3(A)) return null;
-      if (typeof A.Name !== "string" || A.Name.length === 0) return null;
-      if (typeof win.CharacterAppearanceItemIsHidden === "function") {
-        let hidden = false;
-        try {
-          const dynamicGroup = typeof A.DynamicGroupName === "string" && A.DynamicGroupName.length > 0 ? A.DynamicGroupName : isObject3(A.Group) && typeof A.Group.Name === "string" ? A.Group.Name : "";
-          hidden = win.CharacterAppearanceItemIsHidden(A.Name, dynamicGroup) === true;
-        } catch {
-          hidden = false;
-        }
-        if (hidden) return null;
-      }
-      let basePath;
-      try {
-        basePath = win.AssetGetPreviewPath(A);
-      } catch {
-        return null;
-      }
-      if (typeof basePath !== "string" || basePath.length === 0) return null;
-      if (basePath.includes("..") || basePath.includes("\\")) return null;
-      let suffix = "";
-      if (typeof A.DynamicPreviewImage === "function") {
-        let dynamic;
-        try {
-          dynamic = A.DynamicPreviewImage(C);
-        } catch {
-          return null;
-        }
-        if (typeof dynamic !== "string") return null;
-        suffix = dynamic;
-      }
-      const url = `${basePath}/${A.Name}${suffix}.png`;
-      if (!isWarmablePreviewPath(url)) return null;
-      return url;
-    } catch {
-      return null;
-    }
-  }
-
-  // src/optimisations/images/image-warm.js
-  var IMAGE_WARM_CACHE_ID = "image-warm.images";
-  function resolveLimit2(value, fallback) {
-    return Number.isFinite(value) && value >= 0 ? Math.floor(value) : fallback;
-  }
-  function defaultNowMs(win) {
-    try {
-      if (win && win.performance && typeof win.performance.now === "function") {
-        const value = win.performance.now();
-        if (Number.isFinite(value)) return value;
-      }
-    } catch {
-    }
-    return Date.now();
-  }
-  function isValidUrl(url) {
-    if (typeof url !== "string" || url.length === 0 || url.length > BCO_LIMITS.IMAGE_WARM_MAX_URL_LENGTH) {
-      return false;
-    }
-    if (!url.startsWith("Assets/") && !url.startsWith("Icons/")) return false;
-    if (url.includes("\\") || url.includes("..") || url.includes(":") || url.includes("//")) return false;
-    for (let i = 0; i < url.length; i++) {
-      const code = url.charCodeAt(i);
-      if (code < 32 || code === 127) return false;
-    }
-    return true;
-  }
-  function isScreenLoading2(win) {
-    try {
-      if (win && typeof win.ScreenIsLoading === "boolean") return win.ScreenIsLoading;
-    } catch {
-    }
-    try {
-      return typeof ScreenIsLoading !== "undefined" && ScreenIsLoading === true;
-    } catch {
-      return false;
-    }
-  }
-  function isDocumentHidden(win) {
-    try {
-      const doc = win && win.document;
-      if (!doc) return false;
-      if (doc.hidden === true) return true;
-      if (doc.visibilityState === "hidden") return true;
-    } catch {
-    }
-    return false;
-  }
-  function zeroStats({
-    maxEntries,
-    maxEstimatedBytes
-  } = {}) {
-    return {
-      started: false,
-      unavailable: false,
-      pending: 0,
-      warmed: 0,
-      loaded: 0,
-      failed: 0,
-      timedOut: 0,
-      skippedExisting: 0,
-      skippedBudget: 0,
-      deferred: 0,
-      errors: 0,
-      estimatedLoadedBytes: 0,
-      trackLimit: resolveLimit2(maxEntries, BCO_LIMITS.IMAGE_WARM_MAX_ENTRIES),
-      tracked: 0,
-      maxEstimatedBytes: resolveLimit2(maxEstimatedBytes, BCO_LIMITS.IMAGE_WARM_MAX_ESTIMATED_BYTES),
-      selectionPending: 0,
-      selectionCancelled: 0,
-      taskSlices: 0,
-      maxTaskMs: 0,
-      avgTaskMs: 0,
-      budgetExceeded: 0,
-      deferredInteraction: 0,
-      deferredBusy: 0,
-      deferredNoIdle: 0
-    };
-  }
-  function createImageWarmController({
-    win = null,
-    cacheManager = null,
-    now = null,
-    maxEntries = BCO_LIMITS.IMAGE_WARM_MAX_ENTRIES,
-    maxPending = BCO_LIMITS.IMAGE_WARM_MAX_PENDING,
-    idleTimeoutMs = BCO_LIMITS.IMAGE_WARM_IDLE_TIMEOUT_MS,
-    busyRetryMs = BCO_LIMITS.IMAGE_WARM_BUSY_RETRY_MS,
-    loadRetryMs = BCO_LIMITS.IMAGE_WARM_LOAD_RETRY_MS,
-    awaitTimeoutMs = BCO_LIMITS.IMAGE_WARM_AWAIT_TIMEOUT_MS,
-    maxEstimatedBytes = BCO_LIMITS.IMAGE_WARM_MAX_ESTIMATED_BYTES,
-    taskBudgetMs = BCO_LIMITS.WARMUP_TASK_BUDGET_MS,
-    quietMs = BCO_LIMITS.WARMUP_INTERACTION_QUIET_MS,
-    minRemainingMs = BCO_LIMITS.WARMUP_IDLE_MIN_REMAINING_MS,
-    selectBatchItems = BCO_LIMITS.WARMUP_SELECT_BATCH_ITEMS
-  } = {}) {
-    const trackLimit = resolveLimit2(maxEntries, BCO_LIMITS.IMAGE_WARM_MAX_ENTRIES);
-    const pendingLimit = resolveLimit2(maxPending, BCO_LIMITS.IMAGE_WARM_MAX_PENDING);
-    const idleTimeout = resolveLimit2(idleTimeoutMs, BCO_LIMITS.IMAGE_WARM_IDLE_TIMEOUT_MS);
-    const busyRetry = resolveLimit2(busyRetryMs, BCO_LIMITS.IMAGE_WARM_BUSY_RETRY_MS);
-    const loadRetry = resolveLimit2(loadRetryMs, BCO_LIMITS.IMAGE_WARM_LOAD_RETRY_MS);
-    const awaitTimeout = resolveLimit2(awaitTimeoutMs, BCO_LIMITS.IMAGE_WARM_AWAIT_TIMEOUT_MS);
-    const byteCap = resolveLimit2(maxEstimatedBytes, BCO_LIMITS.IMAGE_WARM_MAX_ESTIMATED_BYTES);
-    const taskBudget = Math.max(
-      1,
-      typeof taskBudgetMs === "number" && Number.isFinite(taskBudgetMs) && taskBudgetMs > 0 ? taskBudgetMs : BCO_LIMITS.WARMUP_TASK_BUDGET_MS
-    );
-    const quietWindow = resolveLimit2(quietMs, BCO_LIMITS.WARMUP_INTERACTION_QUIET_MS);
-    const minRemaining = resolveLimit2(minRemainingMs, BCO_LIMITS.WARMUP_IDLE_MIN_REMAINING_MS);
-    const maxPerBuild = BCO_LIMITS.IMAGE_WARM_MAX_PER_BUILD;
-    const maxSelectBatch = Math.max(1, resolveLimit2(selectBatchItems, BCO_LIMITS.WARMUP_SELECT_BATCH_ITEMS));
-    const clock = typeof now === "function" ? now : () => defaultNowMs(win);
-    let disposed = false;
-    let started = false;
-    let unavailable = false;
-    let queue = [];
-    let pendingSet = /* @__PURE__ */ new Set();
-    let tracked = /* @__PURE__ */ new Map();
-    let existingSeen = /* @__PURE__ */ new Set();
-    let selection = null;
-    let lastSelection = null;
-    let activeContext = null;
-    let selectBatch = maxSelectBatch;
-    let awaitingUrl = null;
-    let awaitingSince = 0;
-    let awaitToken = 0;
-    let awaitTimer = null;
-    let warmed = 0;
-    let loaded = 0;
-    let failed = 0;
-    let timedOut = 0;
-    let skippedExisting = 0;
-    let skippedBudget = 0;
-    let errors = 0;
-    let evictions = 0;
-    let selectionCancelled = 0;
-    let estimatedLoadedBytes = 0;
-    let managerHandle = null;
-    function nowMs() {
-      try {
-        const value = Number(clock());
-        return Number.isFinite(value) ? value : Date.now();
-      } catch {
-        return Date.now();
-      }
-    }
-    function hasLoader() {
-      try {
-        if (win && typeof win.DrawGetImage === "function") return true;
-        if (win && win.DrawImageCache && typeof win.DrawImageCache.get === "function") return true;
-      } catch {
-      }
-      return false;
-    }
-    function getCacheEntry(url) {
-      try {
-        const cache = win ? win.DrawImageCache : null;
-        if (!cache) return null;
-        const map = cache.cache;
-        if (!map || typeof map.get !== "function") return null;
-        return map.get(url) ?? null;
-      } catch {
-        errors += 1;
-        return null;
-      }
-    }
-    function gameHasUrl(url) {
-      try {
-        const cache = win ? win.DrawImageCache : null;
-        if (!cache) return false;
-        if (typeof cache.has === "function") return cache.has(url) === true;
-        const map = cache.cache;
-        if (map && typeof map.get === "function") return !!map.get(url);
-        return false;
-      } catch {
-        errors += 1;
-        return false;
-      }
-    }
-    function entryIsPending(entry) {
-      if (!entry) return false;
-      try {
-        if (typeof entry.isDoneLoading === "function") return entry.isDoneLoading() !== true;
-        const loadedNow = typeof entry.isLoaded === "function" ? entry.isLoaded() === true : false;
-        const failingNow = typeof entry.isFailing === "function" ? entry.isFailing() === true : false;
-        if (loadedNow || failingNow) return false;
-        if (typeof entry.isLoading === "function") return entry.isLoading() === true;
-        if (entry.state === "loading" || entry.state === "uncached") return true;
-        return false;
-      } catch {
-        errors += 1;
-        return false;
-      }
-    }
-    function callLoader(url) {
-      try {
-        if (win && typeof win.DrawGetImage === "function") {
-          win.DrawGetImage(url);
-          return true;
-        }
-        if (win && win.DrawImageCache && typeof win.DrawImageCache.get === "function") {
-          win.DrawImageCache.get(url);
-          return true;
-        }
-      } catch {
-        return false;
-      }
-      return false;
-    }
-    function readModuleScreen() {
-      try {
-        if (!win) return null;
-        const module = typeof win.CurrentModule === "string" ? win.CurrentModule : null;
-        const screen = typeof win.CurrentScreen === "string" ? win.CurrentScreen : null;
-        return { module, screen };
-      } catch {
-        return null;
-      }
-    }
-    function selectionPendingCount() {
-      if (!selection) return 0;
-      const remaining = selection.limit - selection.index;
-      return remaining > 0 ? remaining : 0;
-    }
-    function isContextCurrent() {
-      if (!activeContext) return true;
-      const ms = readModuleScreen();
-      if (!ms || ms.module !== "Character" || ms.screen !== "Appearance") return false;
-      if (selection !== null) {
-        try {
-          if (Array.isArray(win.DialogInventory) && win.DialogInventory !== selection.items) return false;
-        } catch {
-        }
-      }
-      return true;
-    }
-    function hasWorkToSchedule() {
-      return selection !== null || queue.length > 0;
-    }
-    function clearQueue() {
-      queue = [];
-      pendingSet = /* @__PURE__ */ new Set();
-    }
-    function clearSelectionState(countCancelled) {
-      if (selection !== null && countCancelled) {
-        const remaining = selectionPendingCount();
-        if (remaining > 0) selectionCancelled += remaining;
-      }
-      selection = null;
-      lastSelection = null;
-    }
-    function reportManager() {
-      if (!managerHandle) return;
-      try {
-        if (typeof managerHandle.report === "function") {
-          managerHandle.report(estimatedLoadedBytes, tracked.size + queue.length + selectionPendingCount());
-        }
-      } catch {
-      }
-    }
-    function unregisterManager() {
-      const handle = managerHandle;
-      managerHandle = null;
-      if (!handle) return;
-      try {
-        if (typeof handle.unregister === "function") handle.unregister();
-      } catch {
-      }
-    }
-    function registerManager() {
-      if (!cacheManager || typeof cacheManager.register !== "function") return;
-      try {
-        const handle = cacheManager.register({
-          id: IMAGE_WARM_CACHE_ID,
-          category: CACHE_CATEGORIES.IMAGES,
-          priority: CACHE_PRIORITIES.SPECULATIVE,
-          scope: "room",
-          getStats: () => ({
-            bytes: estimatedLoadedBytes,
-            entries: tracked.size + queue.length + selectionPendingCount(),
-            hits: 0,
-            misses: 0,
-            evictions
-          }),
-          trimTo: () => {
-            dropWarmState(true);
-          },
-          clear: () => {
-            dropWarmState(true);
-          }
-        });
-        if (handle && typeof handle === "object") managerHandle = handle;
-      } catch {
-        managerHandle = null;
-      }
-    }
-    function clearAwaitTimer(onlyToken) {
-      const timer = awaitTimer;
-      if (!timer) return;
-      if (onlyToken !== void 0 && timer.token !== onlyToken) return;
-      awaitTimer = null;
-      if (!win || typeof win.clearTimeout !== "function") return;
-      try {
-        win.clearTimeout(timer.handle);
-      } catch {
-      }
-    }
-    function cancelAwaitWait() {
-      awaitToken += 1;
-      clearAwaitTimer();
-      awaitingUrl = null;
-      awaitingSince = 0;
-    }
-    function stopUnavailable() {
-      if (disposed || unavailable) return;
-      unavailable = true;
-      scheduler.cancel();
-      cancelAwaitWait();
-      skippedBudget += queue.length;
-      clearQueue();
-      if (selection !== null) {
-        const remaining = selectionPendingCount();
-        if (remaining > 0) selectionCancelled += remaining;
-      }
-      selection = null;
-      lastSelection = null;
-      activeContext = null;
-      reportManager();
-    }
-    function scheduleWork() {
-      if (disposed || unavailable) return;
-      if (scheduler.isUnavailable()) return;
-      if (selection === null && queue.length === 0) return;
-      if (selection === null && awaitingUrl !== null) return;
-      started = true;
-      scheduler.schedule(runSlice);
-    }
-    const scheduler = createWarmupScheduler({
-      win,
-      now: clock,
-      taskBudgetMs: taskBudget,
-      idleTimeoutMs: idleTimeout,
-      busyRetryMs: busyRetry,
-      quietMs: quietWindow,
-      minRemainingMs: minRemaining,
-      isBusy: () => isScreenLoading2(win) || isDocumentHidden(win),
-      onUnavailable: () => stopUnavailable()
-    });
-    function refreshOutcomes() {
-      if (tracked.size === 0) return;
-      let changed = false;
-      for (const [url, record] of tracked) {
-        if (record.status !== "started") continue;
-        const entry = getCacheEntry(url);
-        if (!entry) continue;
-        let loadedNow = false;
-        let failedNow = false;
-        try {
-          if (typeof entry.isLoaded === "function") loadedNow = entry.isLoaded() === true;
-          if (typeof entry.isFailing === "function") failedNow = entry.isFailing() === true;
-          if (!loadedNow && !failedNow && typeof entry.isLoaded !== "function" && typeof entry.isFailing !== "function") {
-            if (entry.state === "loaded") loadedNow = true;
-            else if (entry.state === "failed") failedNow = true;
-            else if (typeof entry.isDoneLoading === "function" && entry.isDoneLoading() === true) loadedNow = true;
-          }
-        } catch {
-          errors += 1;
-          continue;
-        }
-        if (loadedNow) {
-          record.status = "loaded";
-          loaded += 1;
-          changed = true;
-          try {
-            const data = entry.data;
-            const width = data ? data.width : 0;
-            const height = data ? data.height : 0;
-            if (Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0) {
-              const bytes = width * height * 4;
-              estimatedLoadedBytes = Math.min(byteCap, estimatedLoadedBytes + bytes);
-            }
-          } catch {
-            errors += 1;
-          }
-        } else if (failedNow) {
-          record.status = "failed";
-          failed += 1;
-          changed = true;
-        }
-      }
-      if (changed) reportManager();
-      settleAwaitIfResolved();
-    }
-    function settleAwaitIfResolved() {
-      if (disposed || awaitingUrl === null) return false;
-      const record = tracked.get(awaitingUrl);
-      if (record && record.status === "started") return false;
-      clearAwaitTimer();
-      awaitToken += 1;
-      awaitingUrl = null;
-      awaitingSince = 0;
-      reportManager();
-      if (!disposed && !unavailable && hasWorkToSchedule()) scheduleWork();
-      return true;
-    }
-    function dropWarmState(countEviction) {
-      scheduler.cancel();
-      cancelAwaitWait();
-      if (countEviction && tracked.size > 0) evictions += tracked.size;
-      clearQueue();
-      clearSelectionState(false);
-      tracked = /* @__PURE__ */ new Map();
-      existingSeen = /* @__PURE__ */ new Set();
-      estimatedLoadedBytes = 0;
-      activeContext = null;
-      reportManager();
-    }
-    function rememberExisting(url) {
-      if (existingSeen.size < trackLimit) existingSeen.add(url);
-    }
-    function invalidateStaleContext() {
-      scheduler.cancel();
-      cancelAwaitWait();
-      clearQueue();
-      clearSelectionState(true);
-      activeContext = null;
-      reportManager();
-    }
-    function runSelectionSlice(budgetMs) {
-      const current = selection;
-      if (!current) return;
-      const sliceStart = nowMs();
-      const batchTarget = Math.max(1, Math.min(maxSelectBatch, selectBatch));
-      const budget = Math.max(0.5, Number.isFinite(budgetMs) ? budgetMs : taskBudget);
-      const sliceUrls = [];
-      let inspected = 0;
-      let timeLimited = false;
-      while (current.index < current.limit && inspected < batchTarget) {
-        let result = null;
-        try {
-          result = selectPreviewUrl(win, current.C, current.items[current.index]);
-        } catch {
-          result = null;
-        }
-        current.index += 1;
-        inspected += 1;
-        if (result !== null && !current.seen.has(result)) {
-          current.seen.add(result);
-          sliceUrls.push(result);
-        }
-        if (current.index >= current.limit) break;
-        if (inspected < batchTarget && nowMs() - sliceStart >= budget) {
-          timeLimited = true;
-          break;
-        }
-      }
-      if (sliceUrls.length > 0) enqueue(sliceUrls);
-      const elapsed = Math.max(0, nowMs() - sliceStart);
-      if (elapsed > taskBudget) {
-        selectBatch = Math.max(1, Math.floor(selectBatch / 2));
-      } else if (!timeLimited && inspected >= batchTarget && elapsed <= taskBudget / 2) {
-        selectBatch = Math.min(maxSelectBatch, selectBatch + 1);
-      }
-      if (current.index >= current.limit) {
-        const context = activeContext;
-        lastSelection = {
-          items: current.items,
-          C: current.C,
-          focusGroup: current.focusGroup,
-          module: context ? context.module : null,
-          screen: context ? context.screen : null
-        };
-        selection = null;
-      }
-      reportManager();
-    }
-    function beginAwait(url, entry) {
-      awaitingUrl = url;
-      awaitingSince = nowMs();
-      const token = ++awaitToken;
-      let attached = false;
-      try {
-        if (typeof entry.loaded === "function") {
-          const promise = entry.loaded();
-          if (promise && typeof promise.then === "function") {
-            attached = true;
-            try {
-              promise.then(
-                () => onAwaitSettled(token),
-                () => onAwaitSettled(token)
-              );
-            } catch {
-              attached = false;
-            }
-          }
-        }
-      } catch {
-        attached = false;
-      }
-      if (attached) {
-        if (awaitTimeout > 0 && win && typeof win.setTimeout === "function") {
-          try {
-            const handle = win.setTimeout(() => {
-              if (awaitTimer && awaitTimer.token === token) awaitTimer = null;
-              if (token === awaitToken) onAwaitTimeout(token);
-            }, awaitTimeout);
-            awaitTimer = { kind: "timeout", handle, token };
-          } catch {
-            awaitTimer = null;
-          }
-        }
-      } else {
-        scheduleLoadRetry(token, loadRetry);
-      }
-    }
-    function scheduleLoadRetry(token, delay) {
-      if (disposed || token !== awaitToken) return;
-      if (!win || typeof win.setTimeout !== "function") {
-        onAwaitTimeout(token);
-        return;
-      }
-      try {
-        const handle = win.setTimeout(() => {
-          if (awaitTimer && awaitTimer.token === token) awaitTimer = null;
-          if (token !== awaitToken) return;
-          onAwaitRetry(token);
-        }, Math.max(0, delay));
-        awaitTimer = { kind: "retry", handle, token };
-      } catch {
-        onAwaitTimeout(token);
-      }
-    }
-    function onAwaitRetry(token) {
-      if (disposed || token !== awaitToken || awaitingUrl === null) return;
-      refreshOutcomes();
-      if (disposed || token !== awaitToken || awaitingUrl === null) return;
-      const url = awaitingUrl;
-      const record = tracked.get(url);
-      if (!record || record.status !== "started") {
-        finishAwait(token);
-        return;
-      }
-      const entry = getCacheEntry(url);
-      if (!entry || !entryIsPending(entry)) {
-        refreshOutcomes();
-        finishAwait(token);
-        return;
-      }
-      if (awaitTimeout > 0 && nowMs() - awaitingSince >= awaitTimeout) {
-        onAwaitTimeout(token);
-        return;
-      }
-      scheduleLoadRetry(token, loadRetry);
-    }
-    function onAwaitSettled(token) {
-      if (disposed || token !== awaitToken) return;
-      refreshOutcomes();
-      finishAwait(token);
-    }
-    function finishAwait(token) {
-      if (token !== awaitToken) return;
-      clearAwaitTimer(token);
-      awaitingUrl = null;
-      awaitingSince = 0;
-      reportManager();
-      if (!disposed && !unavailable && hasWorkToSchedule()) scheduleWork();
-    }
-    function onAwaitTimeout(token) {
-      if (disposed || token !== awaitToken) return;
-      clearAwaitTimer(token);
-      const url = awaitingUrl;
-      awaitingUrl = null;
-      awaitingSince = 0;
-      awaitToken += 1;
-      if (url !== null) {
-        const record = tracked.get(url);
-        if (record && record.status === "started") {
-          record.status = "timedout";
-          timedOut += 1;
-        }
-      }
-      reportManager();
-      if (!disposed && !unavailable && hasWorkToSchedule()) scheduleWork();
-    }
-    function runSlice(budgetMs) {
-      if (disposed) return false;
-      refreshOutcomes();
-      if (activeContext !== null && !isContextCurrent()) {
-        invalidateStaleContext();
-        return false;
-      }
-      if (selection !== null) {
-        runSelectionSlice(budgetMs);
-        if (selection !== null) return true;
-        return hasWorkToSchedule();
-      }
-      if (awaitingUrl !== null) return false;
-      if (queue.length === 0) return false;
-      return warmOneUrl();
-    }
-    function warmOneUrl() {
-      if (queue.length === 0) return false;
-      if (!hasLoader()) {
-        stopUnavailable();
-        return false;
-      }
-      if (estimatedLoadedBytes >= byteCap) {
-        skippedBudget += queue.length;
-        clearQueue();
-        reportManager();
-        return false;
-      }
-      if (tracked.size >= trackLimit) {
-        skippedBudget += queue.length;
-        clearQueue();
-        reportManager();
-        return false;
-      }
-      const url = queue.shift();
-      pendingSet.delete(url);
-      if (gameHasUrl(url)) {
-        skippedExisting += 1;
-        rememberExisting(url);
-        reportManager();
-        return hasWorkToSchedule();
-      }
-      tracked.set(url, { status: "started" });
-      warmed += 1;
-      reportManager();
-      if (!callLoader(url)) {
-        errors += 1;
-        const record2 = tracked.get(url);
-        if (record2) record2.status = "failed";
-        failed += 1;
-        reportManager();
-        return hasWorkToSchedule();
-      }
-      const entry = getCacheEntry(url);
-      refreshOutcomes();
-      const record = tracked.get(url);
-      if (record && record.status === "started" && entry && entryIsPending(entry)) {
-        beginAwait(url, entry);
-        return false;
-      }
-      awaitingUrl = null;
-      awaitingSince = 0;
-      return hasWorkToSchedule();
-    }
-    function requestSelection(request) {
-      if (disposed || unavailable || scheduler.isUnavailable()) return false;
-      if (!request || typeof request !== "object") return false;
-      const items = request.items;
-      if (!win || typeof win.AssetGetPreviewPath !== "function") return false;
-      if (!Array.isArray(items) || items.length === 0) return false;
-      const ms = readModuleScreen();
-      if (!ms || ms.module !== "Character" || ms.screen !== "Appearance") return false;
-      const C = request.C;
-      const focusGroup = typeof request.focusGroup === "string" && request.focusGroup.length > 0 ? request.focusGroup : null;
-      if (selection !== null) {
-        if (selection.items === items && selection.C === C && selection.focusGroup === focusGroup) {
-          scheduleWork();
-          return false;
-        }
-      } else if (lastSelection !== null && lastSelection.items === items && lastSelection.C === C && lastSelection.focusGroup === focusGroup && lastSelection.module === ms.module && lastSelection.screen === ms.screen) {
-        scheduleWork();
-        return false;
-      }
-      if (selection !== null) {
-        const remaining = selectionPendingCount();
-        if (remaining > 0) selectionCancelled += remaining;
-        selection = null;
-      }
-      lastSelection = null;
-      const previousContext = activeContext;
-      if (previousContext !== null) {
-        const groupChanged = previousContext.focusGroup !== null && focusGroup !== null && previousContext.focusGroup !== focusGroup;
-        const screenChanged = previousContext.module !== ms.module || previousContext.screen !== ms.screen;
-        if (groupChanged || screenChanged) {
-          clearQueue();
-        }
-      }
-      activeContext = { module: ms.module, screen: ms.screen, focusGroup };
-      selection = {
-        C,
-        items,
-        focusGroup,
-        index: 0,
-        limit: Math.min(items.length, maxPerBuild),
-        seen: /* @__PURE__ */ new Set()
-      };
-      selectBatch = maxSelectBatch;
-      reportManager();
-      scheduleWork();
-      return true;
-    }
-    function enqueue(urls) {
-      if (disposed || unavailable || scheduler.isUnavailable()) return 0;
-      if (!urls || typeof urls === "string") return 0;
-      let added = 0;
-      try {
-        const iterator = urls[Symbol.iterator];
-        if (typeof iterator !== "function") return 0;
-      } catch {
-        return 0;
-      }
-      try {
-        for (const url of urls) {
-          if (disposed || unavailable) break;
-          if (!isValidUrl(url)) continue;
-          if (pendingSet.has(url) || tracked.has(url) || existingSeen.has(url)) continue;
-          if (gameHasUrl(url)) {
-            skippedExisting += 1;
-            rememberExisting(url);
-            continue;
-          }
-          if (estimatedLoadedBytes >= byteCap) {
-            skippedBudget += 1;
-            continue;
-          }
-          if (queue.length >= pendingLimit) {
-            skippedBudget += 1;
-            continue;
-          }
-          if (tracked.size + queue.length >= trackLimit) {
-            skippedBudget += 1;
-            continue;
-          }
-          queue.push(url);
-          pendingSet.add(url);
-          added += 1;
-        }
-      } catch {
-      }
-      if (added > 0) reportManager();
-      return added;
-    }
-    function start() {
-      if (disposed || unavailable || scheduler.isUnavailable()) return;
-      if (activeContext !== null && !isContextCurrent()) {
-        invalidateStaleContext();
-        return;
-      }
-      if (selection === null && queue.length === 0) return;
-      scheduleWork();
-    }
-    function clearPending() {
-      scheduler.cancel();
-      cancelAwaitWait();
-      clearQueue();
-      clearSelectionState(false);
-      reportManager();
-    }
-    function dispose() {
-      if (disposed) return;
-      disposed = true;
-      scheduler.dispose();
-      cancelAwaitWait();
-      clearQueue();
-      selection = null;
-      lastSelection = null;
-      activeContext = null;
-      tracked = /* @__PURE__ */ new Map();
-      existingSeen = /* @__PURE__ */ new Set();
-      estimatedLoadedBytes = 0;
-      unregisterManager();
-      started = false;
-      unavailable = false;
-      warmed = 0;
-      loaded = 0;
-      failed = 0;
-      timedOut = 0;
-      skippedExisting = 0;
-      skippedBudget = 0;
-      errors = 0;
-      evictions = 0;
-      selectionCancelled = 0;
-      selectBatch = maxSelectBatch;
-    }
-    function getStats() {
-      if (disposed) {
-        return zeroStats({ maxEntries: trackLimit, maxEstimatedBytes: byteCap });
-      }
-      refreshOutcomes();
-      const sched = scheduler.getStats();
-      const deferred = sched.deferredInteraction + sched.deferredBusy + sched.deferredNoIdle;
-      return {
-        started,
-        unavailable: unavailable || sched.unavailable,
-        pending: queue.length,
-        warmed,
-        loaded,
-        failed,
-        timedOut,
-        skippedExisting,
-        skippedBudget,
-        deferred,
-        errors: errors + sched.errors,
-        estimatedLoadedBytes,
-        trackLimit,
-        tracked: tracked.size,
-        maxEstimatedBytes: byteCap,
-        selectionPending: selectionPendingCount(),
-        selectionCancelled,
-        taskSlices: sched.tasks,
-        maxTaskMs: sched.maxTaskMs,
-        avgTaskMs: sched.avgTaskMs,
-        budgetExceeded: sched.budgetExceeded,
-        deferredInteraction: sched.deferredInteraction,
-        deferredBusy: sched.deferredBusy,
-        deferredNoIdle: sched.deferredNoIdle
-      };
-    }
-    registerManager();
-    return { requestSelection, enqueue, start, clearPending, dispose, getStats };
-  }
-
-  // src/optimisations/warmup/warmup.js
-  var WARMUP_TARGET = "DialogInventoryBuild";
-  var WARMUP_PRIORITY = 0;
-  function emptyStats2() {
-    return {
-      started: false,
-      unavailable: false,
-      pending: 0,
-      warmed: 0,
-      loaded: 0,
-      failed: 0,
-      timedOut: 0,
-      skippedExisting: 0,
-      skippedBudget: 0,
-      deferred: 0,
-      errors: 0,
-      estimatedLoadedBytes: 0,
-      trackLimit: BCO_LIMITS.IMAGE_WARM_MAX_ENTRIES,
-      tracked: 0,
-      maxEstimatedBytes: BCO_LIMITS.IMAGE_WARM_MAX_ESTIMATED_BYTES,
-      selectionPending: 0,
-      selectionCancelled: 0,
-      taskSlices: 0,
-      maxTaskMs: 0,
-      avgTaskMs: 0,
-      budgetExceeded: 0,
-      deferredInteraction: 0,
-      deferredBusy: 0,
-      deferredNoIdle: 0
-    };
-  }
-  function createWarmupModule() {
-    let controller = null;
-    let hookRegistered = false;
-    function reportError2(diagnostics, message, error) {
-      try {
-        if (diagnostics && typeof diagnostics.error === "function") {
-          diagnostics.error(message, error);
-        }
-      } catch {
-      }
-    }
-    function disposeController() {
-      const current = controller;
-      controller = null;
-      hookRegistered = false;
-      if (current) {
-        try {
-          current.dispose();
-        } catch {
-        }
-      }
-    }
-    return {
-      id: "warmup",
-      init(ctx) {
-        let localController = null;
-        try {
-          disposeController();
-          const win = ctx && ctx.win ? ctx.win : null;
-          const diagnostics = ctx && ctx.diagnostics ? ctx.diagnostics : null;
-          const cacheManager = ctx && ctx.caches ? ctx.caches : null;
-          localController = createImageWarmController({
-            win,
-            cacheManager
-          });
-          controller = localController;
-          hookRegistered = false;
-          const hookFn = ctx && typeof ctx.hook === "function" ? ctx.hook : null;
-          if (hookFn !== null) {
-            const hookCallback = function bcoWarmupDialogInventoryBuild(args, next) {
-              const result = next(args);
-              try {
-                if (controller !== localController) return result;
-                if (!win) return result;
-                if (win.CurrentModule !== "Character" || win.CurrentScreen !== "Appearance") {
-                  return result;
-                }
-                let inventory;
-                try {
-                  inventory = win.DialogInventory;
-                } catch {
-                  return result;
-                }
-                if (!Array.isArray(inventory) || inventory.length === 0) return result;
-                if (typeof win.AssetGetPreviewPath !== "function") return result;
-                let focusGroup = null;
-                try {
-                  const group = Array.isArray(args) ? args[1] : void 0;
-                  if (group && typeof group === "object" && typeof group.Name === "string") {
-                    focusGroup = group.Name;
-                  } else if (typeof group === "string" && group.length > 0) {
-                    focusGroup = group;
-                  }
-                } catch {
-                  focusGroup = null;
-                }
-                const C = Array.isArray(args) ? args[0] : void 0;
-                if (typeof localController.requestSelection === "function") {
-                  localController.requestSelection({ C, items: inventory, focusGroup });
-                }
-              } catch {
-              }
-              return result;
-            };
-            try {
-              const ok = hookFn.call(ctx, WARMUP_TARGET, WARMUP_PRIORITY, hookCallback);
-              hookRegistered = ok === true;
-            } catch (error) {
-              hookRegistered = false;
-              reportError2(diagnostics, `Warmup hook '${WARMUP_TARGET}' failed to register.`, error);
-            }
-          }
-          if (ctx && typeof ctx.onDispose === "function") {
-            try {
-              ctx.onDispose(() => {
-                if (controller === localController) {
-                  disposeController();
-                } else {
-                  try {
-                    localController.dispose();
-                  } catch {
-                  }
-                }
-              });
-            } catch (error) {
-              reportError2(diagnostics, "Warmup dispose cleanup could not be registered.", error);
-            }
-          }
-        } catch (error) {
-          try {
-            if (localController) localController.dispose();
-          } catch {
-          }
-          if (controller === localController) {
-            controller = null;
-            hookRegistered = false;
-          }
-          reportError2(ctx && ctx.diagnostics, "Warmup module failed to initialise.", error);
-        }
-      },
-      dispose() {
-        disposeController();
-      },
-      clearCache() {
-        try {
-          if (controller) controller.clearPending();
-        } catch {
-        }
-      },
-      getStats() {
-        if (!controller) return { ...emptyStats2(), hookRegistered };
-        let base = null;
-        try {
-          base = controller.getStats();
-        } catch {
-          base = null;
-        }
-        if (!base || typeof base !== "object") {
-          return { ...emptyStats2(), hookRegistered };
-        }
-        return { hookRegistered, ...base };
-      }
-    };
-  }
-  var warmupModules = [createWarmupModule()];
-
   // src/entry/userscript.js
   var modules = [
     ...chatModules,
@@ -6575,8 +5265,7 @@
     ...runtimeModules,
     ...networkingModules,
     ...menuCacheModules,
-    ...menuPreloadModules,
-    ...warmupModules
+    ...menuPreloadModules
   ];
   void startBco({ modules });
 })();

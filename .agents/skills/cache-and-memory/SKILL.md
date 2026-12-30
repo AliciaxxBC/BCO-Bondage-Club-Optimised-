@@ -33,7 +33,7 @@ The cache manager (`src/shared/cache-manager.js`) owns no data; providers regist
 ## Memory rules
 
 - 300 MiB total and category budgets are **soft headroom and an upper guardrail**, never an allocation target. Never create dummy data or force GC.
-- Shipped caches stay far below the total; menu and warmup categories currently have no byte providers.
+- Shipped production caches stay far below the total. Only `rendering-text.wrap`, `rendering-text.wrapSize`, `menu-cache.appearance` and `menu-cache.replaceAppearance` are registered; the `menu`, `images` and `warmup` categories have no providers in v1.5.1 (the optional disabled `warmup` source would register an `images` provider).
 - Image byte estimate is `width * height * 4` for loaded entries; it is a rough estimate, not measured RAM.
 - Report BCO-managed estimates separately from JS heap and browser memory APIs. `browserMemory` is optional, read-only and never drives control flow.
 - Never touch game-owned caches: no deleting, clearing, unloading or creating duplicate `Image` objects. `image-warm` only calls `win.DrawGetImage`/`DrawImageCache.get`.

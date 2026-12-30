@@ -2,6 +2,105 @@
 
 Detailed historical record. The current verified snapshot lives in [`AI/CURRENT-STATE.md`](AI/CURRENT-STATE.md); benchmark evidence and raw data live in `benchmarks/`. This file is historical and is not the source of current facts.
 
+## v1.5.1 — 2026-12-30 — v1.2 responsiveness restored: production preview warm-up removed
+
+### Problem
+
+The user reported that v1.5.0 still felt slower than v1.2 during real play. The v1.5.0
+headless synthetic harness did not show it (headless Chrome grants no genuine idle), but a
+genuine-idle probe exposed the remaining overhead: v1.5.0's request-only `DialogInventoryBuild`
+hook plus idle scheduler still selected and loaded preview images whenever the browser
+offered genuine idle. R135 `ImageCache._refreshCharactersForImage`
+(`Scripts/ImageCache.js:774-822`) marks characters wearing a loaded asset `MustDraw = true`
+when the image finishes loading. The earlier headless instrumentation probe of the v1.5.0 artifact (2,279-byte prefix with a
+stubbed 8 ms genuine-idle callback and a `_refreshCharactersForImage` wrapper) observed 53
+task slices at the warm-wait checkpoint (81 by run end), 18 previews loaded, 63
+character-refresh calls (41 for previews) and 18 `MustDraw` flags. Background preview
+loads therefore caused extra redraw work during interaction, and input listeners/timer
+churn added overhead. v1.2 has no `DialogInventoryBuild` hook, no preview warm-up and no
+scheduler.
+
+### Swarm findings and changes
+
+- **Menus worker:** replaced appearance-map cache-hit signature-string construction with
+direct structured input comparison. Lead review found and fixed a real invalidation bug:
+the same `Asset` array can be appended/popped in place, so `assetTable.length` is now
+stored and compared. Regression tests cover append and pop
+(`tests/memory/v13-menu-cache-lifecycle.test.js`).
+- **Cache/warm-up worker:** fixed the optional scheduler so a timeout-only (`didTimeout`)
+callback or too-short deadline clears its callback with no retry and input events do not
+re-arm it; tests updated. Confirmed through the genuine-idle probe that no scheduler shape
+solves the game `ImageCache` redraw side effect while warming previews.
+- **Networking worker:** `echo-monitor` now returns before reading sender/`Player`/
+`Dictionary` when no echoes are pending (observation semantics unchanged), with test.
+- **Compatibility / measurement workers:** verified the six fast-path addon gates and
+measured the interaction paths; menu fast paths showed wins but are small next to
+`CharacterRefresh` (unchanged required game work). No speculative optimization was kept
+without measurement.
+- **Lead decision:** remove the `warmup` import from `src/entry/userscript.js` instead of
+shipping a v1.5.1 scheduler variant. Production modules are now `chat-retention`, `memory`,
+`rendering`, `rendering-text`, `runtime`, `networking`, `menu-cache`, `menu-preload`:
+**8 modules / 17 SDK hooks**. The warm-up source (`src/optimisations/warmup/`,
+`src/optimisations/images/`, `src/shared/warmup-scheduler.js`) and its unit tests remain
+in the repository as an optional, disabled experiment. Kept v1.5 functionality: addon
+compatibility gate, 300 MiB soft cache manager, larger caches, `menu-preload`, single-pass
+helper validation, bound collator, runtime queue skip, networking/chat/memory improvements.
+- Version bumped to 1.5.1 in `src/shared/constants.js`, `package.json`,
+`package-lock.json`; rebuilt `dist/bco.user.js` (175,835 bytes, 5,271 lines, 34,296 bytes
+gzip, sha256 `13e20c6e603d4295560fb66f2d2ad62c8f49beb56dac9690ab95fceeea34b49e`).
+- Integration tests rewritten/updated to the shipped contract: 8 active modules, 17 hooks,
+no `warmup` module, no `DialogInventoryBuild` hook, no preview/hidden/image/idle/timer work
+from `DialogInventoryBuild` or input, while preserving equip call-order, compat-gate,
+base-error, cleanup, re-init and traffic tests. Optional warm-up unit tests remain.
+
+### Verification
+
+- `npm run check`: 42 test files / 704 tests passed; 19/19 distribution checks passed.
+- Final live R135 comparison vs v1.2.0 (`benchmarks/v1.5.1-live-results.md`, raw
+`benchmarks/v1.5.1-live-raw.json`; headless Chrome, not logged in, seeded synthetic player,
+n=12, one run per variant, baseline `cf895db` 116,784 bytes sha
+`90ad856a...` vs final candidate sha `13e20c6e...`):
+  - Equip total median cold 82.60 → 81.10 ms (−1.8%; mean 86.82 → 80.89, −6.8%); second
+  batch 88.60 → 72.80 ms (−17.8%; mean 87.53 → 74.56). `CharacterRefresh` (54–58 ms)
+dominates and is unchanged game work.
+  - `DialogInventoryBuild` median cold 30.10 → 26.20 ms (−13.0%), second batch 25.50 →
+  16.00 ms (−37.3%); scripted dialog apply total median 109.80 → 86.70 ms (−21.0%; mean
+  112.47 → 92.20, −18.0%).
+  - Menu medians: Appearance first open 178.6 → 50.6 ms (n=1); Cloth open 43.4 → 31.2 ms
+  (n=1); Appearance reopen 32.4 → 1.4 ms (n=3); Cloth repeat build 41.1 → 15.9 ms (n=5);
+  sort 1.5 → 0.1 ms (n=5).
+  - Startup/correctness: v1.2 6/14 vs v1.5.1 8/17; both 0 patches, 1 registration, 0
+  captured errors; `menu-preload` 11/11; compat gate available with no external targets;
+  appearance-map/sort equality true; no `warmup` module or `DialogInventoryBuild` hook.
+  - Cache estimate 61,214 B (appearance 61,214; images/warmup 0, no providers); 0
+  pressure/evictions. Whole-page CDP heap 55.0 vs 71.4 MB (GC/whole-page noise, not BCO
+  memory). Long tasks 47/4,321/169 vs 49/3,935/120 ms (not normalized). Headless rAF proxy
+  noisy; no FPS claim.
+  - Warming probe: v1.5.1 has no warm-up, so warm-off/warm-on are the same build; no BCO
+  preload difference observed (pages 9/18 on-demand load noise).
+- Retained helper synthetic evidence remains valid (`benchmarks/v1.5-synthetic-results.md`):
+collator sort 1.407 → 0.076 ms/sort, helper validation 2.881 → 2.628 µs/call, appearance
+cache hit 0.325 vs 9.627 ms base.
+- `node scripts/check-ai-infra.js` passed; one independent read-only audit found no runtime
+blockers or correctness majors. Fixed its documentation/guidance findings before release:
+updated AI skills/workflows for the no-production-warm-up contract and new versioned live
+report commands, corrected scheduler timeout/no-idle behaviour wording (callback cleared,
+no retry, input events do not re-arm, only fresh `schedule()` arms), clarified the v1.5.0
+probe checkpoint/instrumentation wording, and added a historical-default warning to
+`scripts/benchmark-live-v15.mjs`.
+- Limitations: live logged-in gameplay, real desktop interaction feel, real addon installs,
+Violentmonkey install and real user hardware are **NOT TESTED**. The live run is headless
+Chrome with a synthetic player, not logged in; its cold equip-total delta is close to run
+noise, so the evidence for the fix rests on removing the preview-load/`MustDraw` path,
+counters/diagnostics, tests and the measured build/menu observations, not on a guaranteed
+frame-time percentage.
+
+### Release
+
+- Release commit, remote branch check and raw artifact verification are reported in the
+final handoff and recorded in [`AI/CURRENT-STATE.md`](AI/CURRENT-STATE.md). Never force-push
+or discard user work.
+
 ## v1.5.0 — 2026-12-30 — Performance recovery and engineering super-swarm
 
 ### Baseline

@@ -1,6 +1,14 @@
 # BCO v1.5 Contract — Performance Recovery and Engineering System
 
-Design record for v1.5.0. Current module/context contract and verified game facts live in [`INTEGRATION-CONTRACT.md`](INTEGRATION-CONTRACT.md); current live values live in [`../AI/CURRENT-STATE.md`](../AI/CURRENT-STATE.md). v1.4 details remain in [`V14-CONTRACT.md`](V14-CONTRACT.md).
+Design record for v1.5.0, with a v1.5.1 addendum. Current module/context contract and verified game facts live in [`INTEGRATION-CONTRACT.md`](INTEGRATION-CONTRACT.md); current live values live in [`../AI/CURRENT-STATE.md`](../AI/CURRENT-STATE.md). v1.4 details remain in [`V14-CONTRACT.md`](V14-CONTRACT.md).
+
+## v1.5.1 addendum (current production behaviour)
+
+- **Production does not import or register `warmup`.** Shipped build: **8 modules / 17 SDK hooks**, no `DialogInventoryBuild` hook, no warm-up input listeners, no idle callbacks, no `image-warm.images` provider. `src/optimisations/warmup/`, `src/optimisations/images/`, `src/shared/warmup-scheduler.js` and their unit tests remain as an optional, disabled experiment.
+- **Why:** R135 `ImageCache._refreshCharactersForImage` (`Scripts/ImageCache.js:774-822`) marks characters wearing a loaded asset `MustDraw = true`. Even request-only genuine-idle preview warming starts game image loads whose completion adds character redraws. An earlier headless instrumentation probe of the v1.5.0 artifact (2,279-byte prefix with a stubbed 8 ms genuine-idle callback and a `_refreshCharactersForImage` wrapper) observed 53 task slices at the warm-wait checkpoint (81 by run end), 18 previews loaded, 63 character-refresh calls (41 for previews) and 18 `MustDraw` flags. Headless runs without genuine idle hid this cost. Removing production warm-up restores v1.2-level interaction work while keeping the addon gate, cache manager, larger caches, menu fast paths, `menu-preload`, networking and chat improvements.
+- **Other v1.5.1 changes:** appearance-map cache hits compare stored structured inputs directly (no signature string) and include `Asset` table length; echo monitor skips sender/`Player`/`Dictionary` reads when the pending list is empty; optional warm-up scheduler clears its handle after timeout/no-idle and does not re-arm on input events (unit-tested only; not registered).
+- **Verification:** 42 test files / 704 tests; built-artifact integration tests assert 8 active modules, 17 hooks, no `warmup` module and no `DialogInventoryBuild` hook, plus no preview/hidden/image/idle/timer work from `DialogInventoryBuild` or input. Live v1.2.0-vs-v1.5.1 report: [`../benchmarks/v1.5.1-live-results.md`](../benchmarks/v1.5.1-live-results.md) (raw: `benchmarks/v1.5.1-live-raw.json`).
+- Sections below preserve the v1.5.0 design record. Where sections 1, 3.3, 3.4, 3.6, 4 and 6 describe `warmup` as production or say 9 modules / 18 hooks, this addendum supersedes them.
 
 ## 1. Goal and constraints
 
@@ -62,7 +70,7 @@ Existing image-warm limits remain (`IMAGE_WARM_MAX_ENTRIES` 256, `IMAGE_WARM_MAX
 
 - One pending handle (one `requestIdleCallback({ timeout: IMAGE_WARM_IDLE_TIMEOUT_MS })` or one quiet-wait/retry timer) per scheduler. There is no `setTimeout(0)` work-slice fallback: if `requestIdleCallback` is missing or throws, the scheduler counts unavailability once and runs no work.
 - Passive capture listeners for `pointerdown`, `keydown`, `wheel`, `touchstart` on `win` (or `document`) record last interaction time; removed on dispose. New input cancels a pending idle/quiet step and schedules one quiet wait for the remaining quiet time.
-- Policy: work runs only on genuine idle time — `deadline.didTimeout !== true` and at least `WARMUP_IDLE_MIN_REMAINING_MS` remaining — with budget = min(`WARMUP_TASK_BUDGET_MS`, remaining). Timeout-only callbacks (`didTimeout: true`) mean no genuine idle was offered: the scheduler defers with no work and no retry timer, incrementing `deferredNoIdle`; the next `schedule()` call or input event re-arms one idle request. `isBusy()` (screen loading or hidden) and short non-timeout deadlines defer with one `IMAGE_WARM_BUSY_RETRY_MS` wait; active interaction defers with one quiet-wait timer.
+- Policy: work runs only on genuine idle time — `deadline.didTimeout !== true` and at least `WARMUP_IDLE_MIN_REMAINING_MS` remaining — with budget = min(`WARMUP_TASK_BUDGET_MS`, remaining). *(v1.5.1 update, supersedes this paragraph: timeout-only callbacks and too-short non-timeout deadlines clear the callback with no work and no retry timer, incrementing `deferredNoIdle`; input events do not re-arm; only a fresh `schedule()` call arms again.)* `isBusy()` (screen loading or hidden) uses one `IMAGE_WARM_BUSY_RETRY_MS` wait; active interaction defers with one quiet-wait timer. Production does not register this scheduler.
 - Measures each slice with the injected clock; returns `tasks`, `totalTaskMs`, `maxTaskMs`, `lastTaskMs`, `avgTaskMs`, `budgetExceeded`, `deferredInteraction`, `deferredBusy`, `deferredNoIdle`, `errors`, `unavailable`, `pendingKind`, `pendingReason`.
 - `cancel()`/`dispose()` remove handles and listeners; callback errors are counted and never escape.
 
@@ -99,7 +107,7 @@ Existing image-warm limits remain (`IMAGE_WARM_MAX_ENTRIES` 256, `IMAGE_WARM_MAX
 | Level | Harness | Output |
 | --- | --- | --- |
 | Node synthetic | `node scripts/benchmark-v15.mjs` | `benchmarks/v1.5-synthetic-results.md` |
-| Headless live R135 (not logged in, seeded synthetic player) | `node scripts/benchmark-live-v15.mjs` | `benchmarks/v1.5-live-raw.json`, `benchmarks/v1.5-live-results.md` |
+| Headless live R135 (not logged in, seeded synthetic player) | `node scripts/benchmark-live-v15.mjs` (v1.5.0 defaults) or `BCO_V14_GIT_REF=cf895db BCO_V15_LIVE_OUT=benchmarks/v1.5.1-live-raw.json node scripts/benchmark-live-v15.mjs` (v1.2.0→v1.5.1) | v1.5.0: `benchmarks/v1.5-live-raw.json`, `benchmarks/v1.5-live-results.md` (historical); v1.5.1: `benchmarks/v1.5.1-live-raw.json`, `benchmarks/v1.5.1-live-results.md` |
 | Headless browser layout proxy | `npm run benchmark:browser` | `benchmarks/browser-results.md` |
 | JSDOM | `node --expose-gc scripts/benchmark.mjs` | `benchmarks/results.md` |
 

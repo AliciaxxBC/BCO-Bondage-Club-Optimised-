@@ -31,8 +31,10 @@
  * - Warm-up pauses while the user is interacting (passive input listeners and
  *   `WARMUP_INTERACTION_QUIET_MS`), while a screen is loading or the document
  *   is hidden, and when the browser gives no genuine idle period. Timeout-only
- *   idle callbacks are deferred with no work and no retry timer; the next
- *   request or input event re-arms one idle request. Warm-up stops when the
+ *   idle callbacks and too-short deadlines clear the callback with no work and
+ *   no retry timer; input events do not re-arm; only a fresh `schedule()` call
+ *   (a new warm-up request) arms again. This source is optional and disabled in
+ *   production since v1.5.1. Warm-up stops when the
  *   screen context is no longer `Character/Appearance` or the inventory array
  *   changed underneath it.
  * - One URL is started per idle slice. When the game entry exposes `loaded()`,

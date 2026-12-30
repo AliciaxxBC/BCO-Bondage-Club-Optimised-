@@ -34,7 +34,6 @@ const EXPECTED_MODULE_IDS = [
   'networking',
   'menu-cache',
   'menu-preload',
-  'warmup',
 ];
 
 let activeSims = [];
@@ -81,7 +80,7 @@ function noteOf(sim, name) {
 }
 
 describe('BCO built userscript - registration and SDK integration', () => {
-  it('registers once with the official Mod SDK, activates all nine modules and prints one startup line', async () => {
+  it('registers once with the official Mod SDK, activates all eight modules and prints one startup line', async () => {
     const sim = track(await bootSim());
     const { window: win } = sim;
 
@@ -131,7 +130,6 @@ describe('BCO built userscript - registration and SDK integration', () => {
       'AssetGetAllAppearanceForCharacter',
       'DialogInventorySort',
       'InventoryReplaceAppearance',
-      'DialogInventoryBuild',
     ];
     for (const target of hookedTargets) {
       const info = patching.get(target);
@@ -144,11 +142,14 @@ describe('BCO built userscript - registration and SDK integration', () => {
     // v1.2 removed the sent-history trim hook: BCO must not hook ChatRoomSendChat.
     const sendChatInfo = patching.get('ChatRoomSendChat');
     expect(sendChatInfo ? sendChatInfo.hookedByMods.includes('BCO') : false).toBe(false);
+    // v1.5.1 removes production preview warm-up: DialogInventoryBuild is not hooked.
+    const buildInfo = patching.get('DialogInventoryBuild');
+    expect(buildInfo ? buildInfo.hookedByMods.includes('BCO') : false).toBe(false);
 
     // Exactly one concise startup info line with the eight-module count.
     const infoLines = sim.capture.info.filter((line) => line.includes('[BCO]'));
     expect(infoLines, `BCO info lines: ${JSON.stringify(infoLines)}`).toHaveLength(1);
-    expect(infoLines[0]).toContain(`v${BCO_VERSION} active: 9/9 modules.`);
+    expect(infoLines[0]).toContain(`v${BCO_VERSION} active: 8/8 modules.`);
     expect(bcoErrors(sim)).toEqual([]);
   });
 

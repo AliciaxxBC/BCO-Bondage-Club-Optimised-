@@ -19,12 +19,18 @@
  * Usage:
  *   node scripts/benchmark-live-v15.mjs
  *
+ * Historical defaults: without env overrides this compares v1.4.0 (6eebf7d)
+ * against the candidate and writes benchmarks/v1.5-live-raw.json, which is the
+ * historical v1.5.0 report path. For the v1.2.0-vs-v1.5.1 comparison set
+ * BCO_V14_GIT_REF=cf895db and BCO_V15_LIVE_OUT=benchmarks/v1.5.1-live-raw.json
+ * (and BCO_V15_ARTIFACT if needed). Do not overwrite historical reports.
+ *
  * Environment:
  *   BCO_BROWSER               Chrome/Edge executable path (auto-detected)
- *   BCO_V14_ARTIFACT          v1.4 baseline file (default: `git show <rev>:dist/bco.user.js`)
- *   BCO_V14_GIT_REF           git ref for the v1.4 baseline (default 6eebf7d)
+ *   BCO_V14_ARTIFACT          baseline file (default: `git show <rev>:dist/bco.user.js`); v1.4 by default, v1.2.0 with cf895db
+ *   BCO_V14_GIT_REF           git ref for the baseline (default 6eebf7d = v1.4.0; cf895db = v1.2.0 for v1.5.1)
  *   BCO_V15_ARTIFACT          candidate artifact path (default dist/bco.user.js)
- *   BCO_V15_LIVE_OUT          raw JSON output path (default benchmarks/v1.5-live-raw.json)
+ *   BCO_V15_LIVE_OUT          raw JSON output path (default benchmarks/v1.5-live-raw.json, historical v1.5.0 path)
  *   BCO_V15_APPLY_SAMPLES     equip samples per scenario (default 12, 3..40)
  *   BCO_V15_APPLY_GAP_MS      pause between equip samples (default 300 ms)
  *   BCO_V15_WARM_WAIT_MS      max wait for idle warming to settle (default 45000 ms)

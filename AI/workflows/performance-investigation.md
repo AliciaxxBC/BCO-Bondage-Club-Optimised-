@@ -19,10 +19,10 @@ Goal: find where time actually goes during a real interaction before proposing a
 
 Use more than one sample and report median + spread:
 
-- **Headless live R135 harness** (`scripts/benchmark-live-v15.mjs`): real R135 page, not logged in, synthetic player, fresh profile per variant. Measures Appearance equip sequence, dialog grid/apply sequence, menu steps, warm-up counters, long tasks, heap and cache snapshots.
-- **Node synthetic harness** (`scripts/benchmark-v15.mjs`): isolates validation, sort, cache lookups, selection slices and scheduler cost on deterministic R135-shaped data.
+- **Headless live R135 harness** (`scripts/benchmark-live-v15.mjs`): real R135 page, not logged in, synthetic player, fresh profile per variant. Measures Appearance equip sequence, dialog grid/apply sequence, menu steps, long tasks, heap and cache snapshots. For v1.5.1 set `BCO_V14_GIT_REF=cf895db BCO_V15_LIVE_OUT=benchmarks/v1.5.1-live-raw.json`; the historical default writes `benchmarks/v1.5-live-raw.json`.
+- **Node synthetic harness** (`scripts/benchmark-v15.mjs`): isolates validation, sort, cache lookups, optional selection slices and scheduler cost on deterministic R135-shaped data.
 - **Browser/JSDOM proxies**: `npm run benchmark:browser`, `node --expose-gc scripts/benchmark.mjs`.
-- **Diagnostics**: `BCO.getDiagnostics().modules`, `.hooks`, `.caches`, `.compat`; warm-up stats `taskSlices`, `maxTaskMs`, `avgTaskMs`, `budgetExceeded`, `deferred*`, `selectionPending`, `warmed`, `loaded`, `estimatedLoadedBytes`.
+- **Diagnostics**: `BCO.getDiagnostics().modules`, `.hooks`, `.caches`, `.compat`. Production v1.5.1 has no `warmup` module, so warm-up stats (`taskSlices`, `deferred*`, `selectionPending`, etc.) are absent; they only exist in the optional disabled warm-up source or historical v1.5.0 runs. Check that `DialogInventoryBuild` schedules no preview/image/idle work.
 
 Separate:
 - local queue wait vs server rate-limit window vs awaiting echo vs rendering/interaction;
@@ -32,7 +32,7 @@ Separate:
 ## 4. Compare with the previous release
 
 - Identify what changed between the last good version and the current version on the same path.
-- Check every v1.4→v1.5 style addition: hook work, selection, validation, allocations, timers, background loads, invalidation frequency.
+- Check every recent addition (for example v1.4→v1.5 warm-up and v1.5.1 removal): hook work, selection, validation, allocations, timers, background loads, R135 `ImageCache` `MustDraw` redraws, invalidation frequency.
 - Look for hidden costs behind a good headline metric (for example fast menu open but slower equip; cache validation costing more than rebuild; idle work competing with clicks).
 
 ## 5. Decide and record

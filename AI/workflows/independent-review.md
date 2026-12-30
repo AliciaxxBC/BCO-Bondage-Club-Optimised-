@@ -22,7 +22,7 @@ Check each with file/line evidence:
 2. Item-application responsiveness (look for new slowdowns hidden behind fast menus).
 3. CPU overhead and main-thread task duration.
 4. Memory bounds, estimates vs real memory, allocation pressure.
-5. Image warm-up interference with interaction.
+5. Preview/image warm-up interference with interaction. Production v1.5.1 must register no `warmup` module, `DialogInventoryBuild` hook, warm-up listener or idle callback; if the optional disabled source is redesigned, check R135 `ImageCache` `MustDraw` redraws and interaction claims.
 6. Cache invalidation on inventory/appearance/asset/screen/room/addon/dispose changes.
 7. Addon compatibility: any fast path bypassing an external hook.
 8. Mod SDK hook chaining, priorities, `this`, args, return values, errors.
@@ -50,7 +50,7 @@ Check each with file/line evidence:
 ## 4. Classify findings
 
 - **P0:** release blocker; correctness, data loss, serious compatibility or protocol issue.
-- **P1:** important performance/reliability defect, including warm-up interference or skipped addon hook.
+- **P1:** important performance/reliability defect, including production warm-up/preview interference (v1.5.1 ships none), `MustDraw` redraw risk or a skipped addon hook.
 - **P2:** meaningful improvement or missing coverage.
 - **P3:** optional minor improvement.
 

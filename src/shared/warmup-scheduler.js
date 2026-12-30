@@ -11,9 +11,10 @@
  *   `didTimeout !== true` and at least `minRemainingMs` remaining. The slice
  *   budget is the smaller of `taskBudgetMs` and the remaining idle time.
  * - Timeout-only callbacks (`didTimeout === true`) mean the browser offered no
- *   genuine idle period. The scheduler defers without running any work and
- *   without arming a retry timer; the next `schedule()` call or input event
- *   arms one new idle request.
+ *   genuine idle period. The scheduler defers without running any work,
+ *   clears the pending callback and arms no retry timer. Input events do not
+ *   re-arm deferred work; only a new `schedule()` call (a fresh warm-up
+ *   request) arms one new idle request.
  * - No work while the page reports a busy state (`isBusy`), e.g. a screen is
  *   loading or the document is hidden. One bounded retry timer is scheduled.
  * - No work while the user is actively interacting. Passive capture listeners
@@ -21,8 +22,9 @@
  *   input time. Until `quietMs` has passed since that input, the scheduler
  *   defers with one quiet-wait timer for the remaining quiet time. A new input
  *   event cancels a pending idle step and restarts the quiet wait.
- * - A non-timeout deadline with less than `minRemainingMs` remaining defers
- *   with one bounded retry timer.
+ * - A non-timeout deadline with less than `minRemainingMs` remaining is not
+ *   usable idle time either: the request is deferred and cleared like a
+ *   timeout-only callback (no work slice, no retry timer).
  * - When `requestIdleCallback` is missing or throws, the scheduler reports
  *   unavailability once and runs no work (no `setTimeout` work slices).
  * - Every slice is measured with the injected clock; `stats` exposes `tasks`,
@@ -286,14 +288,19 @@ export function createWarmupScheduler({
 
     if (didTimeout) {
       // Timeout-only callback: no genuine idle period was offered. Defer
-      // without work and without a retry timer; the next schedule() call or
-      // input event re-arms one idle request.
+      // without work, clear the request and arm no retry timer. Input events
+      // must not keep re-arming idle attempts; a new schedule() call (from a
+      // fresh warm-up request) is needed to try again.
       deferredNoIdle += 1;
+      callback = null;
       return;
     }
     if (remaining < minRemaining) {
+      // A genuine idle deadline with too little time is not usable for work.
+      // Drop the request instead of retrying forever with bounded timers;
+      // the next schedule() call from a fresh warm-up request tries again.
       deferredNoIdle += 1;
-      scheduleWait(retryMs, 'noidle');
+      callback = null;
       return;
     }
     const budget = Math.min(budgetLimit, remaining);
