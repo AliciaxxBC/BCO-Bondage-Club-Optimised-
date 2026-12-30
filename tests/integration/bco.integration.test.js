@@ -28,7 +28,6 @@ const packageJson = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, 'package.
 const EXPECTED_MODULE_IDS = [
   'chat-retention',
   'memory',
-  'rendering',
   'rendering-text',
   'runtime',
   'networking',
@@ -80,7 +79,7 @@ function noteOf(sim, name) {
 }
 
 describe('BCO built userscript - registration and SDK integration', () => {
-  it('registers once with the official Mod SDK, activates all eight modules and prints one startup line', async () => {
+  it('registers once with the official Mod SDK, activates all seven modules and prints one startup line', async () => {
     const sim = track(await bootSim());
     const { window: win } = sim;
 
@@ -118,7 +117,6 @@ describe('BCO built userscript - registration and SDK integration', () => {
       'ChatRoomScrollToReplyID',
       'ChatRoomClearAllElements',
       'ChatRoomLeave',
-      'ChatRoomChatInputChangeHandler',
       'fragmentText',
       'GetWrapTextSize',
       'ServerSendQueueProcess',
@@ -145,11 +143,14 @@ describe('BCO built userscript - registration and SDK integration', () => {
     // v1.5.1 removes production preview warm-up: DialogInventoryBuild is not hooked.
     const buildInfo = patching.get('DialogInventoryBuild');
     expect(buildInfo ? buildInfo.hookedByMods.includes('BCO') : false).toBe(false);
+    // v1.6.1 removes the input coalescer: the game handler runs with no BCO hook.
+    const inputInfo = patching.get('ChatRoomChatInputChangeHandler');
+    expect(inputInfo ? inputInfo.hookedByMods.includes('BCO') : false).toBe(false);
 
-    // Exactly one concise startup info line with the eight-module count.
+    // Exactly one concise startup info line with the seven-module count.
     const infoLines = sim.capture.info.filter((line) => line.includes('[BCO]'));
     expect(infoLines, `BCO info lines: ${JSON.stringify(infoLines)}`).toHaveLength(1);
-    expect(infoLines[0]).toContain(`v${BCO_VERSION} active: 8/8 modules.`);
+    expect(infoLines[0]).toContain(`v${BCO_VERSION} active: 7/7 modules.`);
     expect(bcoErrors(sim)).toEqual([]);
   });
 
@@ -1042,7 +1043,7 @@ describe('BCO built userscript - addon coexistence', () => {
 });
 
 describe('BCO built userscript - rendering, runtime and memory', () => {
-  it('coalesces chat input resize work to one base handler pass per frame', async () => {
+  it('runs the base chat input handler synchronously for every input event without deferral', async () => {
     const sim = track(await bootSim());
     const { window: win, document: doc } = sim;
     const input = doc.getElementById('InputChat');
@@ -1051,28 +1052,16 @@ describe('BCO built userscript - rendering, runtime and memory', () => {
     for (let i = 0; i < 5; i++) {
       input.value = `typing ${i}`;
       input.dispatchEvent(new win.Event('input', { bubbles: true }));
+      // The game handler ran before dispatch returned: no rAF deferral.
+      expect(sim.state.inputHandlerCalls - before).toBe(i + 1);
     }
-    const flushed = sim.flushRaf(16);
-    await sim.sleep(40);
-    const afterFirstBurst = sim.state.inputHandlerCalls;
-    expect(afterFirstBurst - before, `flush count ${flushed}`).toBe(1);
     expect(input.value).toBe('typing 4');
-
-    for (let i = 0; i < 3; i++) {
-      input.value = `more ${i}`;
-      input.dispatchEvent(new win.Event('input', { bubbles: true }));
-    }
-    sim.flushRaf(32);
-    await sim.sleep(40);
-    expect(sim.state.inputHandlerCalls - afterFirstBurst).toBe(1);
-
-    // No permanent animation loop: after the pending pass runs, nothing stays scheduled.
-    sim.flushRaf(48);
-    await sim.sleep(20);
     expect(sim.rafPending()).toBe(0);
+    const diag = win.BCO.getDiagnostics();
+    expect(diag.hooks.find((hook) => hook.target === 'ChatRoomChatInputChangeHandler')).toBeUndefined();
   });
 
-  it('delegates chat input events synchronously when another addon hooks the handler', async () => {
+  it('leaves external chat input hooks and the base handler synchronous', async () => {
     const sim = track(createSim());
     const { window: win, document: doc } = sim;
     const addon = win.bcModSdk.registerMod({

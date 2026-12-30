@@ -1,6 +1,6 @@
-# BCO v1.6 Contract — Chat, Action and Interaction Responsiveness
+# BCO v1.6 Contract — Chat, Action and Interaction Responsiveness (v1.6.0, corrected in v1.6.1)
 
-Design record for v1.6.0. Current module/context rules and verified game facts live in [`INTEGRATION-CONTRACT.md`](INTEGRATION-CONTRACT.md); live numbers live only in [`../AI/CURRENT-STATE.md`](../AI/CURRENT-STATE.md) and [`../benchmarks/v1.6-live-results.md`](../benchmarks/v1.6-live-results.md). Earlier design records: [`V15-CONTRACT.md`](V15-CONTRACT.md), `V14`–`V11`.
+Design record for v1.6.x. Current module/context rules and verified game facts live in [`INTEGRATION-CONTRACT.md`](INTEGRATION-CONTRACT.md); live numbers live only in [`../AI/CURRENT-STATE.md`](../AI/CURRENT-STATE.md), [`../benchmarks/v1.6.1-live-results.md`](../benchmarks/v1.6.1-live-results.md) and the historical [`../benchmarks/v1.6-live-results.md`](../benchmarks/v1.6-live-results.md). Earlier design records: [`V15-CONTRACT.md`](V15-CONTRACT.md), `V14`–`V11`.
 
 ## 1. Goal and constraints
 
@@ -9,7 +9,8 @@ Make chat typing, receiving and rendering and action-item interactions responsiv
 Constraints kept:
 
 - R135 target, official Mod SDK v1.2.0 only, one `BCO` registration, `api.hookFunction` only.
-- Production remains **8 modules / 17 SDK hooks**. No new module, hook, cache, listener or timer.
+- Production is **7 modules / 16 SDK hooks** since v1.6.1 (v1.6.0 had 8 / 17 with the input coalescer). No new module, hook, cache, listener or timer.
+- Production uses the light hook adapter (`lightHooks: true`): callbacks self-isolate BCO work errors and delegate once or take a compat-gated fast path; base/external errors propagate.
 - `warmup`/preview-image warming stays disabled (no `DialogInventoryBuild` hook, no preview loads).
 - All limits live in `src/shared/constants.js`.
 - No permanent timers, polling or always-on rAF loops. No protocol or queue semantics changes.
@@ -18,7 +19,7 @@ Constraints kept:
 ## 2. Root cause established
 
 1. R135 `ChatRoomAppendChat` reads scroll/layout state (`ElementIsScrolledToEnd`) and appends the message. v1.5.1 retired messages **before** this base append. Detaching first made the base append force another layout, so plain R135 append was fast while BCO append/display/receive were several times slower. This was BCO-internal overhead, not server latency or browser network work.
-2. Chat input coalescing already worked: one base `ChatRoomChatInputChangeHandler` pass per animation frame versus one per input event. The coalescer must still delegate synchronously when another addon hooks the target.
+2. **v1.6.1 correction:** v1.6.0's chat input coalescer reduced base handler passes to one per animation frame, but it delayed visible input by a frame. In the new end-to-end probe v1.6.0 showed 0/24 immediate input updates by first frame and ~17.7–17.9 ms event-to-visible time, while plain R135 and v1.6.1 showed 24/24 immediate updates. The `rendering` input module and `ChatRoomChatInputChangeHandler` hook were removed; R135 runs its synchronous handler for every input event.
 3. Text-wrap caches help repeated draw text calls; unique misses already match plain R135 `measureText` counts within noise. Chat does not call `fragmentText`/`GetWrapTextSize`, so they were kept, not rewritten.
 4. Actions were already helped by the v1.5.1 menu caches. Remaining equip time is mostly required R135 `CharacterRefresh`/canvas work and base `DialogInventoryBuild` DOM creation. `InventoryReplaceAppearance` helper snapshot validation was still rebuilding shared item/asset bookkeeping on hits and was narrowed to one pass.
 5. Networking observation cost on `ServerSend` is small per call, and idle queue pumping is already cheaper than the base pump. Tiny cleanups (reverse `MsgId` scan, empty-pending skip, compat gate only when an empty queue could be skipped) were kept; no new networking mechanism was added.
@@ -40,8 +41,8 @@ Constraints kept:
 
 ### 3.2 Input, runtime and networking
 
-- `ChatRoomChatInputChangeHandler` remains one base pass per animation frame; with any external hook/patch it calls `next(args)` synchronously for every event (seventh gated hook).
-- `ServerSendQueueProcess` skips only a readable empty queue and checks the compatibility gate only when that skip is possible.
+- `ChatRoomChatInputChangeHandler` is **not hooked** since v1.6.1; BCO adds no input hook, listener or animation-frame deferral. R135 runs the synchronous base handler for every event, with immediate visible updates.
+- `ServerSendQueueProcess` skips only a readable empty queue and checks the compatibility gate only when that skip is possible. Production callbacks use the light hook adapter with self-isolated BCO errors; bound monitor/runtime/diagnostics methods avoid repeated lookups on ordinary messages.
 - `ServerSend`/`ChatRoomMessage`/connection hooks remain observation-only. `MsgId` lookup scans the dictionary from the end; pending echo expiry work is skipped when the pending list is empty. Queue order, rate limits and payloads are untouched.
 
 ### 3.3 Menus, actions and preload
@@ -52,6 +53,8 @@ Constraints kept:
 
 ## 4. Rejected or removed
 
+- **rAF chat input coalescing (removed in v1.6.1)** — fewer base handler calls do not mean faster input; it delayed the visible update to the next frame. R135's handler is synchronous and BCO no longer hooks it.
+- **Central defensive wrapper on every production hook** — v1.6.1 uses the light adapter with self-isolating callbacks; the default defensive adapter stays for generic hooks/tests. Base and external addon errors still propagate.
 - **Pre-append pruning (v1.5.1)** — caused an extra layout inside `ChatRoomAppendChat`; replaced.
 - **Batch size 10** — worse p95 bursts than 25; not used.
 - **CSS-hiding excess messages** — keeps DOM nodes and ages them; batch removal is simpler and faster.
@@ -64,6 +67,6 @@ Constraints kept:
 ## 5. Verification
 
 - Unit tests cover post-append batch boundaries, protected collapses, uncollapse grace, pure/leading fast paths, archive/reply/search, input compat delegation, preload genuine-idle stop, helper snapshot fast hits and external-hook fallbacks.
-- Built-artifact integration tests cover 8 modules / 17 hooks, external hook coexistence, batch windows (50–74), addon wrappers, long sessions, chat order/replies and action flows.
-- Final live-page harness: `scripts/benchmark-live-v16.mjs` — headless Chrome, real R135 page, not logged in, synthetic player/room; compares plain R135, v1.2 (`cf895db`), v1.5.1 (`ab4b1a3`) and candidate with fresh profiles. Excludes network/server latency; not logged-in gameplay, real addons or real input hardware.
-- Results and limitations: [`../benchmarks/v1.6-live-results.md`](../benchmarks/v1.6-live-results.md), raw [`../benchmarks/v1.6-live-raw.json`](../benchmarks/v1.6-live-raw.json), live current snapshot [`../AI/CURRENT-STATE.md`](../AI/CURRENT-STATE.md).
+- Built-artifact integration tests cover 7 modules / 16 hooks, no `ChatRoomChatInputChangeHandler` hook, synchronous input with no rAF pending, external hook coexistence, batch windows (50–74), addon wrappers, long sessions, chat order/replies and action flows.
+- Final live-page harness: `scripts/benchmark-live-v161.mjs` — headless Chrome, real R135 page, not logged in, synthetic player/room; compares plain R135, v1.6.0 (`633fee1`) and candidate with fresh profiles, measuring event-to-visible input and action frame timing plus `CharacterRefresh` counts. `BCO_V161_ADDON=1` installs simulated external Mod SDK hooks on fast-path targets (not real addon installs). Excludes network/server latency; not logged-in gameplay, real addons or real input hardware.
+- Results and limitations: [`../benchmarks/v1.6.1-live-results.md`](../benchmarks/v1.6.1-live-results.md), raw main runs `benchmarks/v1.6.1-live-raw.json` through `-5`, simulated-addon runs `benchmarks/v1.6.1-addon-raw.json` through `-4`, summary [`../benchmarks/v1.6.1-aggregate.json`](../benchmarks/v1.6.1-aggregate.json); historical [`../benchmarks/v1.6-live-results.md`](../benchmarks/v1.6-live-results.md); live current snapshot [`../AI/CURRENT-STATE.md`](../AI/CURRENT-STATE.md).

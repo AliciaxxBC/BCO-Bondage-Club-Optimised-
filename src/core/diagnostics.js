@@ -55,13 +55,6 @@ export function createDiagnostics({
     }
   };
 
-  const keyFor = (map, name) => {
-    const key = String(name);
-    if (map.has(key)) return key;
-    if (map.size >= keyLimit) return null;
-    return key;
-  };
-
   return {
     /** @param {string} message */
     info(message) {
@@ -96,10 +89,17 @@ export function createDiagnostics({
      * @param {number} [delta]
      */
     counter(name, delta = 1) {
-      const key = keyFor(counters, name);
-      if (key === null) return;
+      const key = typeof name === 'string' ? name : String(name);
+      // One Map lookup for the common existing-key path. A stored counter is
+      // always a finite number, so `undefined` reliably means a new key.
+      const current = counters.get(key);
       const step = Number.isFinite(delta) ? delta : 1;
-      counters.set(key, (counters.get(key) || 0) + step);
+      if (current !== undefined) {
+        counters.set(key, current + step);
+        return;
+      }
+      if (counters.size >= keyLimit) return;
+      counters.set(key, step);
     },
 
     /**
@@ -107,8 +107,8 @@ export function createDiagnostics({
      * @param {unknown} value
      */
     note(name, value) {
-      const key = keyFor(state, name);
-      if (key === null) return;
+      const key = typeof name === 'string' ? name : String(name);
+      if (!state.has(key) && state.size >= keyLimit) return;
       state.set(key, value);
     },
 

@@ -461,17 +461,38 @@ export function createChatRetention({
   let searchCalls = 0;
   let lastNotedEvicted = 0;
 
+  // Resolve and bind the diagnostics methods once at creation so ordinary
+  // appends do not repeat property/type checks. Diagnostics are isolated.
+  let counterFn = null;
+  let noteFn = null;
+  let errorFn = null;
+  try {
+    if (diagnostics && typeof diagnostics.counter === 'function') {
+      counterFn = diagnostics.counter.bind(diagnostics);
+    }
+    if (diagnostics && typeof diagnostics.note === 'function') {
+      noteFn = diagnostics.note.bind(diagnostics);
+    }
+    if (diagnostics && typeof diagnostics.error === 'function') {
+      errorFn = diagnostics.error.bind(diagnostics);
+    }
+  } catch {
+    // Diagnostics must never break chat.
+  }
+
   function counter(name, delta = 1) {
+    if (counterFn === null) return;
     try {
-      if (typeof diagnostics.counter === 'function') diagnostics.counter(name, delta);
+      counterFn(name, delta);
     } catch {
       /* diagnostics must never break chat */
     }
   }
 
   function note(name, value) {
+    if (noteFn === null) return;
     try {
-      if (typeof diagnostics.note === 'function') diagnostics.note(name, value);
+      noteFn(name, value);
     } catch {
       /* diagnostics must never break chat */
     }
@@ -488,8 +509,9 @@ export function createChatRetention({
   function reportError(message, error) {
     if (reported) return;
     reported = true;
+    if (errorFn === null) return;
     try {
-      if (typeof diagnostics.error === 'function') diagnostics.error(message, error);
+      errorFn(message, error);
     } catch {
       /* diagnostics must never break chat */
     }
@@ -1386,16 +1408,40 @@ export function createChatRetention({
         // Keep the archive bound to the current chat log even in degraded mode.
         ensureOwner(chatLog);
         // A temporary restored message never survives an append.
-        removeRestoredNode();
+        if (restoredNode !== null) removeRestoredNode();
         if (protectedFastPath) {
           wasProtected = protectedShapeMatches(chatLog);
           if (!wasProtected) protectedFastPath = null;
         }
-        try {
-          const activeSep = getActiveSeparator();
-          if (activeSep && isSeparatorCollapsed(activeSep)) collapsedActiveBefore = activeSep;
-        } catch {
-          collapsedActiveBefore = null;
+        // Always resolve the active separator for the uncollapse check, but
+        // skip the per-separator collapse query only when the cached leading
+        // separator is proven expanded and is that active separator. Any other
+        // shape (pure log, new separator, unreadable/missing control) still
+        // runs isSeparatorCollapsed, preserving uncollapse grace.
+        if (!wasProtected) {
+          try {
+            const activeSep = getActiveSeparator();
+            if (activeSep) {
+              const leading = leadingSeparatorState;
+              // The cached leading separator is proven expanded. If it is also
+              // the active separator, it cannot uncollapse during this append,
+              // so the normal DOM collapse check can be skipped. Any other
+              // shape or unreadable control uses the normal check (conservative).
+              if (
+                leading !== null &&
+                activeSep === leading.separator &&
+                leading.button &&
+                leading.button.isConnected !== false &&
+                leading.button.getAttribute('aria-expanded') === 'true'
+              ) {
+                // Expanded leading separator: no uncollapse can occur.
+              } else if (isSeparatorCollapsed(activeSep)) {
+                collapsedActiveBefore = activeSep;
+              }
+            }
+          } catch {
+            collapsedActiveBefore = null;
+          }
         }
       } catch (error) {
         handlePruneFailure(error);
@@ -1417,7 +1463,17 @@ export function createChatRetention({
     counter('chat.appended');
     if (!chatLog) return result;
     try {
-      const currentLog = getChatLog();
+      // The owner element stays valid while it is connected to the same
+      // document; avoid a second document lookup on the common path.
+      let currentLog = null;
+      try {
+        if (owner === chatLog && chatLog.isConnected !== false && chatLog.id === CHAT_LOG_ID) {
+          currentLog = chatLog;
+        }
+      } catch {
+        currentLog = null;
+      }
+      if (currentLog === null) currentLog = getChatLog();
       if (currentLog && currentLog === chatLog && currentLog.isConnected !== false) {
         const appendedEl = args && args.length ? args[0] : null;
         if (collapsedActiveBefore) {

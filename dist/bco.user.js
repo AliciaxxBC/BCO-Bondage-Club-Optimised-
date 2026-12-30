@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         BCO - Bondage Club Optimised
 // @namespace    https://github.com/AliciaxxBC/BCO-Bondage-Club-Optimised-
-// @version      1.6.0
+// @version      1.6.1
 // @description  Makes Bondage Club faster and more stable in long sessions. Same game, same look, same features.
 // @author       AliciaxxBC
 // @homepageURL  https://github.com/AliciaxxBC/BCO-Bondage-Club-Optimised-
@@ -26,7 +26,7 @@
 // License: MIT. Source: https://github.com/AliciaxxBC/BCO-Bondage-Club-Optimised-
 (() => {
   // src/shared/constants.js
-  var BCO_VERSION = "1.6.0";
+  var BCO_VERSION = "1.6.1";
   var BCO_NAME = "BCO";
   var BCO_FULL_NAME = "Bondage Club Optimised";
   var BCO_REPOSITORY = "https://github.com/AliciaxxBC/BCO-Bondage-Club-Optimised-";
@@ -199,12 +199,6 @@
         events.splice(0, events.length - eventLimit);
       }
     };
-    const keyFor = (map, name) => {
-      const key = String(name);
-      if (map.has(key)) return key;
-      if (map.size >= keyLimit) return null;
-      return key;
-    };
     return {
       /** @param {string} message */
       info(message) {
@@ -235,18 +229,23 @@
        * @param {number} [delta]
        */
       counter(name, delta = 1) {
-        const key = keyFor(counters, name);
-        if (key === null) return;
+        const key = typeof name === "string" ? name : String(name);
+        const current = counters.get(key);
         const step = Number.isFinite(delta) ? delta : 1;
-        counters.set(key, (counters.get(key) || 0) + step);
+        if (current !== void 0) {
+          counters.set(key, current + step);
+          return;
+        }
+        if (counters.size >= keyLimit) return;
+        counters.set(key, step);
       },
       /**
        * @param {string} name
        * @param {unknown} value
        */
       note(name, value) {
-        const key = keyFor(state, name);
-        if (key === null) return;
+        const key = typeof name === "string" ? name : String(name);
+        if (!state.has(key) && state.size >= keyLimit) return;
         state.set(key, value);
       },
       /**
@@ -302,11 +301,6 @@
       module: "memory",
       purpose: "Release online characters and clear R135 memo caches when the room is gone",
       dependencies: Object.freeze(["ChatRoomData"])
-    }),
-    ChatRoomChatInputChangeHandler: Object.freeze({
-      module: "rendering",
-      purpose: "Coalesce chat input resize handling to one animation frame",
-      dependencies: Object.freeze([])
     }),
     fragmentText: Object.freeze({
       module: "rendering-text",
@@ -390,7 +384,7 @@
   function isFunctionPath(win, target) {
     return typeof resolvePath(win, target).value === "function";
   }
-  function createHookManager({ win, api, diagnostics }) {
+  function createHookManager({ win, api, diagnostics, lightHooks = false }) {
     const records = [];
     const skippedLogged = /* @__PURE__ */ new Set();
     const callRemover = (record) => {
@@ -447,7 +441,7 @@
         state: "active",
         failure: null
       };
-      const wrapped = function bcoIsolatedHook(args, next) {
+      const isolatedHook = function bcoIsolatedHook(args, next) {
         if (record.state === "disabled") return next(args);
         let nextCalled = false;
         let nextResult;
@@ -476,6 +470,11 @@
           return next(args);
         }
       };
+      const lightHook = function bcoLightHook(args, next) {
+        if (record.state === "disabled") return next(args);
+        return callback.call(this, args, next);
+      };
+      const wrapped = lightHooks === true ? lightHook : isolatedHook;
       try {
         const remover = api.hookFunction(target, priority, wrapped);
         record.remover = typeof remover === "function" ? remover : null;
@@ -1343,7 +1342,7 @@
       const api = registration.api;
       const cacheManager = createCacheManager({ win, now });
       compat = createAddonCompatGate({ win, now });
-      const hookManager = createHookManager({ win, api, diagnostics });
+      const hookManager = createHookManager({ win, api, diagnostics, lightHooks: true });
       const registry = createRegistry({
         win,
         api,
@@ -1811,15 +1810,32 @@
     let restored = 0;
     let searchCalls = 0;
     let lastNotedEvicted = 0;
+    let counterFn = null;
+    let noteFn = null;
+    let errorFn = null;
+    try {
+      if (diagnostics && typeof diagnostics.counter === "function") {
+        counterFn = diagnostics.counter.bind(diagnostics);
+      }
+      if (diagnostics && typeof diagnostics.note === "function") {
+        noteFn = diagnostics.note.bind(diagnostics);
+      }
+      if (diagnostics && typeof diagnostics.error === "function") {
+        errorFn = diagnostics.error.bind(diagnostics);
+      }
+    } catch {
+    }
     function counter(name, delta = 1) {
+      if (counterFn === null) return;
       try {
-        if (typeof diagnostics.counter === "function") diagnostics.counter(name, delta);
+        counterFn(name, delta);
       } catch {
       }
     }
     function note(name, value) {
+      if (noteFn === null) return;
       try {
-        if (typeof diagnostics.note === "function") diagnostics.note(name, value);
+        noteFn(name, value);
       } catch {
       }
     }
@@ -1832,8 +1848,9 @@
     function reportError2(message, error) {
       if (reported) return;
       reported = true;
+      if (errorFn === null) return;
       try {
-        if (typeof diagnostics.error === "function") diagnostics.error(message, error);
+        errorFn(message, error);
       } catch {
       }
     }
@@ -2470,16 +2487,24 @@
       if (chatLog) {
         try {
           ensureOwner(chatLog);
-          removeRestoredNode();
+          if (restoredNode !== null) removeRestoredNode();
           if (protectedFastPath) {
             wasProtected = protectedShapeMatches(chatLog);
             if (!wasProtected) protectedFastPath = null;
           }
-          try {
-            const activeSep = getActiveSeparator();
-            if (activeSep && isSeparatorCollapsed(activeSep)) collapsedActiveBefore = activeSep;
-          } catch {
-            collapsedActiveBefore = null;
+          if (!wasProtected) {
+            try {
+              const activeSep = getActiveSeparator();
+              if (activeSep) {
+                const leading = leadingSeparatorState;
+                if (leading !== null && activeSep === leading.separator && leading.button && leading.button.isConnected !== false && leading.button.getAttribute("aria-expanded") === "true") {
+                } else if (isSeparatorCollapsed(activeSep)) {
+                  collapsedActiveBefore = activeSep;
+                }
+              }
+            } catch {
+              collapsedActiveBefore = null;
+            }
           }
         } catch (error) {
           handlePruneFailure(error);
@@ -2500,7 +2525,15 @@
       counter("chat.appended");
       if (!chatLog) return result;
       try {
-        const currentLog = getChatLog();
+        let currentLog = null;
+        try {
+          if (owner === chatLog && chatLog.isConnected !== false && chatLog.id === CHAT_LOG_ID) {
+            currentLog = chatLog;
+          }
+        } catch {
+          currentLog = null;
+        }
+        if (currentLog === null) currentLog = getChatLog();
         if (currentLog && currentLog === chatLog && currentLog.isConnected !== false) {
           const appendedEl = args && args.length ? args[0] : null;
           if (collapsedActiveBefore) {
@@ -3014,194 +3047,6 @@
     };
   }
   var memoryModules = [createMemoryModule()];
-
-  // src/optimisations/rendering/input-resize.js
-  var TARGET_FUNCTION = "ChatRoomChatInputChangeHandler";
-  var HOOK_PRIORITY = 0;
-  var FRAME_FALLBACK_MS = 16;
-  function createInputResizeCoalescer({
-    win,
-    diagnostics,
-    now = Date.now,
-    compat = null
-  } = {}) {
-    let pendingNext = null;
-    let pendingArgs = null;
-    let scheduled = false;
-    let cancelScheduled = null;
-    let disposed = false;
-    let lastPassAt = 0;
-    const count = (name, delta = 1) => {
-      try {
-        diagnostics?.counter?.(name, delta);
-      } catch {
-      }
-    };
-    const reportError2 = (message, error) => {
-      try {
-        diagnostics?.error?.(message, error);
-      } catch {
-      }
-    };
-    const clearScheduled = () => {
-      if (typeof cancelScheduled === "function") {
-        try {
-          cancelScheduled();
-        } catch {
-        }
-      }
-      cancelScheduled = null;
-      scheduled = false;
-    };
-    function flush() {
-      scheduled = false;
-      cancelScheduled = null;
-      const workNext = pendingNext;
-      const workArgs = pendingArgs;
-      pendingNext = null;
-      pendingArgs = null;
-      if (disposed || workNext === null) {
-        return;
-      }
-      count("rendering.inputPasses");
-      lastPassAt = now();
-      try {
-        workNext(workArgs);
-      } catch (error) {
-        count("rendering.inputErrors");
-        reportError2("Deferred chat input resize pass failed", error);
-      }
-    }
-    function schedule() {
-      scheduled = true;
-      if (win && typeof win.requestAnimationFrame === "function") {
-        try {
-          const id = win.requestAnimationFrame(flush);
-          if (!scheduled) {
-            return;
-          }
-          cancelScheduled = () => {
-            if (typeof win.cancelAnimationFrame === "function") {
-              win.cancelAnimationFrame(id);
-            } else if (typeof win.clearTimeout === "function") {
-              win.clearTimeout(id);
-            }
-          };
-          return;
-        } catch {
-        }
-      }
-      if (win && typeof win.setTimeout === "function") {
-        try {
-          const id = win.setTimeout(flush, FRAME_FALLBACK_MS);
-          if (!scheduled) {
-            return;
-          }
-          cancelScheduled = () => {
-            if (typeof win.clearTimeout === "function") {
-              win.clearTimeout(id);
-            }
-          };
-          return;
-        } catch {
-        }
-      }
-      if (win && typeof win.queueMicrotask === "function") {
-        try {
-          cancelScheduled = null;
-          win.queueMicrotask(flush);
-          return;
-        } catch {
-        }
-      }
-      cancelScheduled = null;
-      flush();
-    }
-    function hook(args, next) {
-      const self = this;
-      if (!self || typeof self !== "object" || disposed) {
-        return next(args);
-      }
-      if (!targetIsExclusive(compat, TARGET_FUNCTION)) {
-        return next(args);
-      }
-      count("rendering.inputEvents");
-      pendingNext = next;
-      pendingArgs = args;
-      if (!scheduled) {
-        schedule();
-      }
-      return void 0;
-    }
-    function dispose() {
-      disposed = true;
-      pendingNext = null;
-      pendingArgs = null;
-      if (scheduled) {
-        clearScheduled();
-      }
-      cancelScheduled = null;
-    }
-    function getStats() {
-      return {
-        pending: pendingNext !== null,
-        scheduled,
-        lastPassAt
-      };
-    }
-    return { hook, dispose, getStats };
-  }
-  function createRenderingModule() {
-    let coalescer = null;
-    let hookRegistered = false;
-    return {
-      id: "rendering",
-      init(ctx) {
-        try {
-          if (coalescer) {
-            coalescer.dispose();
-            coalescer = null;
-          }
-          coalescer = createInputResizeCoalescer({
-            win: ctx.win,
-            diagnostics: ctx.diagnostics,
-            now: typeof ctx.now === "function" ? ctx.now : Date.now,
-            compat: ctx.compat || null
-          });
-          const instance = coalescer;
-          hookRegistered = ctx.hook(TARGET_FUNCTION, HOOK_PRIORITY, instance.hook) === true;
-          if (typeof ctx.onDispose === "function") {
-            ctx.onDispose(() => {
-              instance.dispose();
-            });
-          }
-        } catch (error) {
-          hookRegistered = false;
-          coalescer = null;
-          try {
-            ctx.diagnostics?.error?.("Rendering module failed to initialise", error);
-          } catch {
-          }
-        }
-      },
-      dispose() {
-        hookRegistered = false;
-        if (coalescer) {
-          coalescer.dispose();
-          coalescer = null;
-        }
-      },
-      getStats() {
-        const stats = coalescer ? coalescer.getStats() : { pending: false, scheduled: false, lastPassAt: 0 };
-        return {
-          hookRegistered,
-          pending: stats.pending,
-          scheduled: stats.scheduled,
-          lastPassAt: stats.lastPassAt
-        };
-      }
-    };
-  }
 
   // src/optimisations/rendering/text-wrap.js
   var TEXT_WRAP_TARGET = "fragmentText";
@@ -3840,7 +3685,7 @@
   var renderingTextModules = [createRenderingTextModule()];
 
   // src/optimisations/rendering/index.js
-  var renderingModules = [createRenderingModule(), ...renderingTextModules];
+  var renderingModules = [...renderingTextModules];
 
   // src/shared/server-queue.js
   function readServerSendQueue(win) {
@@ -3866,8 +3711,22 @@
     let skipped = 0;
     let basePumps = 0;
     let disposed = false;
+    let isExclusiveFn = null;
+    try {
+      if (compat && typeof compat.isTargetExclusive === "function") {
+        isExclusiveFn = compat.isTargetExclusive.bind(compat);
+      }
+    } catch {
+      isExclusiveFn = null;
+    }
     function fastPathAllowed() {
-      return targetIsExclusive(compat, SERVER_QUEUE_PROCESS_TARGET);
+      if (compat === null || compat === void 0) return targetIsExclusive(compat, SERVER_QUEUE_PROCESS_TARGET);
+      if (isExclusiveFn === null) return false;
+      try {
+        return isExclusiveFn(SERVER_QUEUE_PROCESS_TARGET) === true;
+      } catch {
+        return false;
+      }
     }
     let counter = null;
     try {
@@ -4022,50 +3881,74 @@
   var CHAT_KIND_EMOTE = "net.outbound.chat.kind.emote";
   function createSendMonitor({ win, diagnostics, now, chatTracker = null }) {
     const clock = typeof now === "function" ? now : () => Date.now();
+    const bind = (name) => {
+      try {
+        if (diagnostics && typeof diagnostics[name] === "function") {
+          return diagnostics[name].bind(diagnostics);
+        }
+      } catch {
+      }
+      return null;
+    };
+    const counter = bind("counter");
+    const note = bind("note");
+    const event = bind("event");
+    const warn = bind("warn");
+    let trackSend = null;
+    try {
+      if (chatTracker && typeof chatTracker.trackSend === "function") {
+        trackSend = chatTracker.trackSend.bind(chatTracker);
+      }
+    } catch {
+    }
     let saturated = false;
     let queueMax = 0;
     let lastQueueSize = -1;
     let lastChatQueuedAt = null;
     function observe(args) {
       const type = args[0];
-      diagnostics.counter("net.outbound.total");
+      if (counter !== null) counter("net.outbound.total");
       if (type === "ChatRoomChat") {
-        diagnostics.counter("net.outbound.chat");
+        if (counter !== null) counter("net.outbound.chat");
         const payload = args[1];
         const kind = payload && typeof payload === "object" ? payload.Type : void 0;
         if (kind === "Chat") {
-          diagnostics.counter(CHAT_KIND_CHAT);
+          if (counter !== null) counter(CHAT_KIND_CHAT);
         } else if (kind === "Whisper") {
-          diagnostics.counter(CHAT_KIND_WHISPER);
+          if (counter !== null) counter(CHAT_KIND_WHISPER);
         } else if (kind === "Emote") {
-          diagnostics.counter(CHAT_KIND_EMOTE);
+          if (counter !== null) counter(CHAT_KIND_EMOTE);
         }
         lastChatQueuedAt = clock();
-        diagnostics.note("net.lastChatQueuedAt", lastChatQueuedAt);
+        if (note !== null) note("net.lastChatQueuedAt", lastChatQueuedAt);
       }
       const queue = readRateLimitQueue(win);
       if (!queue) return;
       const length = queue.length;
       if (length !== lastQueueSize) {
         lastQueueSize = length;
-        diagnostics.note("net.queueSize", length);
+        if (note !== null) note("net.queueSize", length);
       }
       if (length > queueMax) {
         queueMax = length;
-        diagnostics.note("net.queueMax", queueMax);
+        if (note !== null) note("net.queueMax", queueMax);
       }
       if (length > 0) {
         if (saturated) return;
         const limit = readRateLimit(win);
         if (limit === null) return;
         saturated = true;
-        diagnostics.counter("net.rateLimitEpisodes");
-        diagnostics.event(
-          `Outgoing queue is holding ${length} message(s) after a send; the game rate limit (${limit} messages per window) is full.`
-        );
-        diagnostics.warn(
-          `Outgoing message queue is holding ${length} message(s): the game rate limit (${limit} messages per window) is full. BCO leaves queueing to the game and does not resend messages.`
-        );
+        if (counter !== null) counter("net.rateLimitEpisodes");
+        if (event !== null) {
+          event(
+            `Outgoing queue is holding ${length} message(s) after a send; the game rate limit (${limit} messages per window) is full.`
+          );
+        }
+        if (warn !== null) {
+          warn(
+            `Outgoing message queue is holding ${length} message(s): the game rate limit (${limit} messages per window) is full. BCO leaves queueing to the game and does not resend messages.`
+          );
+        }
       } else if (saturated) {
         saturated = false;
       }
@@ -4090,11 +3973,11 @@
           observe(args);
         } catch {
         }
-        try {
-          if (chatTracker && typeof chatTracker.trackSend === "function") {
-            chatTracker.trackSend(args);
+        if (trackSend !== null) {
+          try {
+            trackSend(args);
+          } catch {
           }
-        } catch {
         }
         return result;
       },
@@ -4106,6 +3989,19 @@
 
   // src/optimisations/networking/connection-monitor.js
   function createConnectionMonitor({ win, diagnostics, chatTracker = null }) {
+    const bind = (name) => {
+      try {
+        if (diagnostics && typeof diagnostics[name] === "function") {
+          return diagnostics[name].bind(diagnostics);
+        }
+      } catch {
+      }
+      return null;
+    };
+    const counter = bind("counter");
+    const note = bind("note");
+    const event = bind("event");
+    const warn = bind("warn");
     let connected = null;
     let disconnected = false;
     return {
@@ -4113,14 +4009,14 @@
       onConnect(args, next) {
         const result = next(args);
         try {
-          diagnostics.counter("net.connects");
+          if (counter !== null) counter("net.connects");
           if (disconnected) {
-            diagnostics.counter("net.reconnects");
-            diagnostics.event("Connection restored after a disconnect.");
+            if (counter !== null) counter("net.reconnects");
+            if (event !== null) event("Connection restored after a disconnect.");
           }
           disconnected = false;
           connected = true;
-          diagnostics.note("net.connected", true);
+          if (note !== null) note("net.connected", true);
         } catch {
         }
         return result;
@@ -4141,8 +4037,8 @@
         try {
           disconnected = true;
           connected = false;
-          diagnostics.note("net.connected", false);
-          diagnostics.counter("net.disconnects");
+          if (note !== null) note("net.connected", false);
+          if (counter !== null) counter("net.disconnects");
           const hadQueued = queueKnown && pending > 0;
           let chatPending = 0;
           if (chatTracker && typeof chatTracker.countAtRisk === "function") {
@@ -4153,7 +4049,7 @@
             }
           }
           if (hadQueued) {
-            diagnostics.counter("net.disconnectQueued", pending);
+            if (counter !== null) counter("net.disconnectQueued", pending);
           }
           if (hadQueued || chatPending > 0) {
             const eventParts = [];
@@ -4166,10 +4062,12 @@
               eventParts.push(`${chatPending} chat message(s) awaiting server confirmation`);
               warnParts.push(`${chatPending} chat message(s) were awaiting server confirmation`);
             }
-            diagnostics.event(`Disconnected with ${eventParts.join(" and ")}.`);
-            diagnostics.warn(
-              `Connection lost while ${warnParts.join(" and ")}. BCO does not resend them automatically.`
-            );
+            if (event !== null) event(`Disconnected with ${eventParts.join(" and ")}.`);
+            if (warn !== null) {
+              warn(
+                `Connection lost while ${warnParts.join(" and ")}. BCO does not resend them automatically.`
+              );
+            }
           }
         } catch {
         }
@@ -4179,8 +4077,8 @@
       onReconnecting(args, next) {
         const result = next(args);
         try {
-          diagnostics.counter("net.reconnectAttempts");
-          diagnostics.event("Socket reconnect attempt started.");
+          if (counter !== null) counter("net.reconnectAttempts");
+          if (event !== null) event("Socket reconnect attempt started.");
         } catch {
         }
         return result;
@@ -4237,23 +4135,36 @@
     const pending = [];
     let tracking = true;
     let disposed = false;
-    const counter = (name, delta = 1) => {
+    const bind = (name) => {
       try {
-        if (diagnostics && typeof diagnostics.counter === "function") diagnostics.counter(name, delta);
+        if (diagnostics && typeof diagnostics[name] === "function") {
+          return diagnostics[name].bind(diagnostics);
+        }
+      } catch {
+      }
+      return null;
+    };
+    const counterFn = bind("counter");
+    const eventFn = bind("event");
+    const noteFn = bind("note");
+    const counter = (name, delta = 1) => {
+      if (counterFn === null) return;
+      try {
+        counterFn(name, delta);
       } catch {
       }
     };
     const event = (message) => {
+      if (eventFn === null) return;
       try {
-        if (diagnostics && typeof diagnostics.event === "function") diagnostics.event(message);
+        eventFn(message);
       } catch {
       }
     };
     const notePending = () => {
+      if (noteFn === null) return;
       try {
-        if (diagnostics && typeof diagnostics.note === "function") {
-          diagnostics.note("net.chat.pending", pending.length);
-        }
+        noteFn("net.chat.pending", pending.length);
       } catch {
       }
     };
@@ -4558,31 +4469,6 @@
     }
     return key.length * 2 + 96 + map.size * 24 + references * 8;
   }
-  function readInputs(win, char) {
-    if (!win || !isObject(char)) return null;
-    const assetTable = win.Asset;
-    const currentModule = win.CurrentModule;
-    const currentScreen = win.CurrentScreen;
-    const getSpace = win.ChatSearchGetSpace;
-    const isInChatRoom = win.ServerPlayerIsInChatRoom;
-    if (!Array.isArray(assetTable)) return null;
-    if (typeof char.AssetFamily !== "string" || !Array.isArray(char.Inventory)) return null;
-    if (typeof currentModule !== "string" || typeof currentScreen !== "string") return null;
-    if (typeof getSpace !== "function" || typeof isInChatRoom !== "function") return null;
-    const space = getSpace.call(win);
-    const inChatRoom = isInChatRoom.call(win);
-    const inventory = char.Inventory;
-    return {
-      assetFamily: char.AssetFamily,
-      currentModule,
-      currentScreen,
-      spaceText: String(space),
-      roomFlag: inChatRoom ? "1" : "0",
-      assetTable,
-      inventory,
-      inventoryLength: inventory.length
-    };
-  }
   function inventoryIsValid(inventory) {
     for (let i = 0; i < inventory.length; i++) {
       const item = inventory[i];
@@ -4592,19 +4478,19 @@
     }
     return true;
   }
-  function matchesInputs(entry, inputs) {
-    if (entry.assetTable !== inputs.assetTable || entry.assetLength !== inputs.assetTable.length || entry.assetFamily !== inputs.assetFamily || entry.currentModule !== inputs.currentModule || entry.currentScreen !== inputs.currentScreen || entry.spaceText !== inputs.spaceText || entry.roomFlag !== inputs.roomFlag || entry.inventoryLength !== inputs.inventoryLength) {
-      return false;
-    }
-    const inventory = inputs.inventory;
+  function entryMatchesInventory(entry, inventory) {
+    const groups = entry.groups;
+    const names = entry.names;
     for (let i = 0; i < inventory.length; i++) {
       const item = inventory[i];
-      if (item.Group !== entry.groups[i] || item.Name !== entry.names[i]) return false;
+      if (!isObject(item) || typeof item.Group !== "string" || typeof item.Name !== "string") {
+        return false;
+      }
+      if (item.Group !== groups[i] || item.Name !== names[i]) return false;
     }
     return true;
   }
-  function buildStoredKey(inputs) {
-    const { inventory, inventoryLength } = inputs;
+  function buildStoredKey(assetFamily, currentModule, currentScreen, spaceText, roomFlag, assetTable, inventory, inventoryLength) {
     const groups = new Array(inventoryLength);
     const names = new Array(inventoryLength);
     let inventorySignature = "";
@@ -4616,12 +4502,12 @@
     }
     return {
       key: [
-        inputs.assetFamily,
-        inputs.currentModule,
-        inputs.currentScreen,
-        inputs.spaceText,
-        inputs.roomFlag,
-        String(inputs.assetTable.length),
+        assetFamily,
+        currentModule,
+        currentScreen,
+        spaceText,
+        roomFlag,
+        String(assetTable.length),
         inventorySignature
       ].join(""),
       groups,
@@ -4682,14 +4568,12 @@
         managerHandle = null;
       }
     }
-    function lookup(inputs) {
-      for (let i = 0; i < entries.length; i++) {
-        if (!matchesInputs(entries[i], inputs)) continue;
-        const [entry] = entries.splice(i, 1);
-        entries.push(entry);
-        return entry;
-      }
-      return null;
+    function moveToNewest(index) {
+      const last = entries.length - 1;
+      if (index === last) return;
+      const entry = entries[index];
+      for (let i = index; i < last; i++) entries[i] = entries[i + 1];
+      entries[last] = entry;
     }
     return {
       target: APPEARANCE_MAP_TARGET,
@@ -4706,19 +4590,57 @@
           bypasses += 1;
           return next(args);
         }
-        let inputs = null;
+        let assetTable = null;
+        let assetFamily = "";
+        let currentModule = "";
+        let currentScreen = "";
+        let spaceText = "";
+        let roomFlag = "";
+        let inventory = null;
+        let inventoryLength = 0;
+        let readable = false;
         try {
-          inputs = readInputs(win, args ? args[0] : void 0);
+          const char = args ? args[0] : void 0;
+          if (win && isObject(char)) {
+            assetTable = win.Asset;
+            currentModule = win.CurrentModule;
+            currentScreen = win.CurrentScreen;
+            const getSpace = win.ChatSearchGetSpace;
+            const isInChatRoom = win.ServerPlayerIsInChatRoom;
+            if (Array.isArray(assetTable) && typeof char.AssetFamily === "string" && Array.isArray(char.Inventory) && typeof currentModule === "string" && typeof currentScreen === "string" && typeof getSpace === "function" && typeof isInChatRoom === "function") {
+              inventory = char.Inventory;
+              assetFamily = char.AssetFamily;
+              inventoryLength = inventory.length;
+              spaceText = String(getSpace.call(win));
+              roomFlag = isInChatRoom.call(win) ? "1" : "0";
+              readable = true;
+            }
+          }
         } catch {
-          inputs = null;
+          readable = false;
         }
-        if (inputs === null) {
+        if (!readable) {
           bypasses += 1;
           return next(args);
         }
+        try {
+          const assetLength = assetTable.length;
+          for (let i = 0; i < entries.length; i++) {
+            const entry = entries[i];
+            if (entry.assetTable !== assetTable || entry.assetLength !== assetLength || entry.assetFamily !== assetFamily || entry.currentModule !== currentModule || entry.currentScreen !== currentScreen || entry.spaceText !== spaceText || entry.roomFlag !== roomFlag || entry.inventoryLength !== inventoryLength) {
+              continue;
+            }
+            if (!entryMatchesInventory(entry, inventory)) continue;
+            const copy = copyMap(entry.map);
+            moveToNewest(i);
+            hits += 1;
+            return copy;
+          }
+        } catch {
+        }
         let valid = false;
         try {
-          valid = inventoryIsValid(inputs.inventory);
+          valid = inventoryIsValid(inventory);
         } catch {
           valid = false;
         }
@@ -4726,20 +4648,20 @@
           bypasses += 1;
           return next(args);
         }
-        try {
-          const entry = lookup(inputs);
-          if (entry !== null) {
-            const copy = copyMap(entry.map);
-            hits += 1;
-            return copy;
-          }
-        } catch {
-        }
         const result = next(args);
         misses += 1;
         try {
           if (result instanceof Map) {
-            const stored = buildStoredKey(inputs);
+            const stored = buildStoredKey(
+              assetFamily,
+              currentModule,
+              currentScreen,
+              spaceText,
+              roomFlag,
+              assetTable,
+              inventory,
+              inventoryLength
+            );
             for (let i = entries.length - 1; i >= 0; i--) {
               if (entries[i].key === stored.key) {
                 estimatedBytes -= entries[i].bytes;
@@ -4751,14 +4673,14 @@
               key: stored.key,
               groups: stored.groups,
               names: stored.names,
-              inventoryLength: inputs.inventoryLength,
-              assetTable: inputs.assetTable,
-              assetLength: inputs.assetTable.length,
-              assetFamily: inputs.assetFamily,
-              currentModule: inputs.currentModule,
-              currentScreen: inputs.currentScreen,
-              spaceText: inputs.spaceText,
-              roomFlag: inputs.roomFlag,
+              inventoryLength,
+              assetTable,
+              assetLength: assetTable.length,
+              assetFamily,
+              currentModule,
+              currentScreen,
+              spaceText,
+              roomFlag,
               map: copyMap(result),
               bytes
             });
@@ -4819,6 +4741,9 @@
     let fastSorts = 0;
     let delegated = 0;
     let disposed = false;
+    function compareItems(a, b) {
+      return compare(a.SortOrder, b.SortOrder);
+    }
     function getCompare() {
       if (collatorReady) return compare;
       collatorReady = true;
@@ -4869,7 +4794,7 @@
             if (allStringSortOrders) {
               const activeCompare = getCompare();
               if (activeCompare !== null) {
-                list.sort((a, b) => activeCompare(a.SortOrder, b.SortOrder));
+                list.sort(compareItems);
                 fastSorts += 1;
                 return void 0;
               }
@@ -4913,31 +4838,30 @@
     }
     return true;
   }
-  function isNormalizedItem(item) {
-    return isObject2(item.Property) && Array.isArray(item.Color) && Number.isFinite(item.Difficulty) && (item.Craft === void 0 || isObject2(item.Craft));
-  }
   function snapshotMatchesInput(items, snapshotInput, snapshotAssets) {
-    if (!Array.isArray(items) || items.length !== snapshotInput.length || items.length !== snapshotAssets.length) {
-      return false;
-    }
-    for (let i = 0; i < items.length; i++) {
+    const length = items.length;
+    if (length !== snapshotInput.length || length !== snapshotAssets.length) return false;
+    for (let i = 0; i < length; i++) {
       const item = items[i];
       if (item !== snapshotInput[i]) return false;
       if (item.Asset !== snapshotAssets[i]) return false;
-      if (!isNormalizedItem(item)) return false;
+      if (!isObject2(item.Property) || !Array.isArray(item.Color) || !Number.isFinite(item.Difficulty) || item.Craft !== void 0 && !isObject2(item.Craft)) {
+        return false;
+      }
     }
     return true;
   }
-  function snapshotMatchesOutput(items, snapshotOutput, snapshotOutputAssets, sharedWithInput) {
-    if (!Array.isArray(items) || items.length !== snapshotOutput.length || items.length !== snapshotOutputAssets.length) {
-      return false;
-    }
-    for (let i = 0; i < items.length; i++) {
-      const item = items[i];
+  function snapshotMatchesOutput(appearance, snapshotOutput, snapshotOutputAssets, sharedWithInput) {
+    const length = appearance.length;
+    if (length !== snapshotOutput.length || length !== snapshotOutputAssets.length) return false;
+    for (let i = 0; i < length; i++) {
+      const item = appearance[i];
       if (item !== snapshotOutput[i]) return false;
       if (sharedWithInput[i]) continue;
       if (item.Asset !== snapshotOutputAssets[i]) return false;
-      if (!isNormalizedItem(item)) return false;
+      if (!isObject2(item.Property) || !Array.isArray(item.Color) || !Number.isFinite(item.Difficulty) || item.Craft !== void 0 && !isObject2(item.Craft)) {
+        return false;
+      }
     }
     return true;
   }
@@ -5007,14 +4931,25 @@
        */
       hook(args, next) {
         if (disposed) return next(args);
-        const C = args ? args[0] : void 0;
-        const items = args ? args[1] : void 0;
-        const options = args ? args[2] : void 0;
+        let C;
+        let items;
+        let options;
         let helperCandidate = false;
+        let appearance = null;
         try {
-          helperCandidate = isObject2(C) && C.CharacterID === HELPER_CHARACTER_ID && Array.isArray(C.Appearance) && (options === void 0 || options === null) && Array.isArray(items);
+          C = args ? args[0] : void 0;
+          items = args ? args[1] : void 0;
+          options = args ? args[2] : void 0;
+          if (isObject2(C) && C.CharacterID === HELPER_CHARACTER_ID && (options === void 0 || options === null) && Array.isArray(items)) {
+            appearance = C.Appearance;
+            helperCandidate = Array.isArray(appearance);
+          }
         } catch {
+          C = void 0;
+          items = void 0;
+          options = void 0;
           helperCandidate = false;
+          appearance = null;
         }
         let exclusive = false;
         if (helperCandidate) {
@@ -5032,7 +4967,7 @@
           if (exclusive && Array.isArray(assetTable)) {
             const snapshot = helperSnapshots.get(C);
             if (snapshot && snapshot.assetTable === assetTable && snapshot.assetLength === assetTable.length && snapshot.assetFirst === assetTable[0] && snapshot.assetLast === assetTable[assetTable.length - 1] && snapshotMatchesInput(items, snapshot.input, snapshot.assets) && snapshotMatchesOutput(
-              C.Appearance,
+              appearance,
               snapshot.output,
               snapshot.outputAssets,
               snapshot.sharedWithInput
@@ -5055,17 +4990,18 @@
         const result = next(args);
         if (eligible) {
           try {
-            if (Array.isArray(C.Appearance)) {
+            const output = C.Appearance;
+            if (Array.isArray(output)) {
               const assets = new Array(items.length);
               for (let i = 0; i < items.length; i++) assets[i] = items[i].Asset;
-              const outputAssets = new Array(C.Appearance.length);
-              const sharedWithInput = new Array(C.Appearance.length);
+              const outputAssets = new Array(output.length);
+              const sharedWithInput = new Array(output.length);
               const inputIndexByItem = /* @__PURE__ */ new Map();
               for (let i = 0; i < items.length; i++) {
                 if (!inputIndexByItem.has(items[i])) inputIndexByItem.set(items[i], i);
               }
-              for (let i = 0; i < C.Appearance.length; i++) {
-                const outputItem = C.Appearance[i];
+              for (let i = 0; i < output.length; i++) {
+                const outputItem = output[i];
                 const outputAsset = isObject2(outputItem) ? outputItem.Asset : void 0;
                 outputAssets[i] = outputAsset;
                 const inputIndex = inputIndexByItem.get(outputItem);
@@ -5073,10 +5009,10 @@
               }
               const previous = helperSnapshots.get(C);
               const previousBytes = previous && typeof previous.bytes === "number" ? previous.bytes : 0;
-              const bytes = 256 + (items.length + C.Appearance.length) * 16;
+              const bytes = 256 + (items.length + output.length) * 16;
               helperSnapshots.set(C, {
                 input: items.slice(),
-                output: C.Appearance.slice(),
+                output: output.slice(),
                 assets,
                 outputAssets,
                 sharedWithInput,

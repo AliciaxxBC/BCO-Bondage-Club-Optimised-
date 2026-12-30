@@ -28,6 +28,28 @@ const CHAT_KIND_EMOTE = 'net.outbound.chat.kind.emote';
  */
 export function createSendMonitor({ win, diagnostics, now, chatTracker = null }) {
   const clock = typeof now === 'function' ? now : () => Date.now();
+  const bind = (name) => {
+    try {
+      if (diagnostics && typeof diagnostics[name] === 'function') {
+        return diagnostics[name].bind(diagnostics);
+      }
+    } catch {
+      // Missing or throwing diagnostics access must never affect the game.
+    }
+    return null;
+  };
+  const counter = bind('counter');
+  const note = bind('note');
+  const event = bind('event');
+  const warn = bind('warn');
+  let trackSend = null;
+  try {
+    if (chatTracker && typeof chatTracker.trackSend === 'function') {
+      trackSend = chatTracker.trackSend.bind(chatTracker);
+    }
+  } catch {
+    // Echo observation must never affect the game or the base send.
+  }
   let saturated = false;
   let queueMax = 0;
   let lastQueueSize = -1;
@@ -35,21 +57,21 @@ export function createSendMonitor({ win, diagnostics, now, chatTracker = null })
 
   function observe(args) {
     const type = args[0];
-    diagnostics.counter('net.outbound.total');
+    if (counter !== null) counter('net.outbound.total');
 
     if (type === 'ChatRoomChat') {
-      diagnostics.counter('net.outbound.chat');
+      if (counter !== null) counter('net.outbound.chat');
       const payload = args[1];
       const kind = payload && typeof payload === 'object' ? payload.Type : undefined;
       if (kind === 'Chat') {
-        diagnostics.counter(CHAT_KIND_CHAT);
+        if (counter !== null) counter(CHAT_KIND_CHAT);
       } else if (kind === 'Whisper') {
-        diagnostics.counter(CHAT_KIND_WHISPER);
+        if (counter !== null) counter(CHAT_KIND_WHISPER);
       } else if (kind === 'Emote') {
-        diagnostics.counter(CHAT_KIND_EMOTE);
+        if (counter !== null) counter(CHAT_KIND_EMOTE);
       }
       lastChatQueuedAt = clock();
-      diagnostics.note('net.lastChatQueuedAt', lastChatQueuedAt);
+      if (note !== null) note('net.lastChatQueuedAt', lastChatQueuedAt);
     }
 
     const queue = readRateLimitQueue(win);
@@ -58,11 +80,11 @@ export function createSendMonitor({ win, diagnostics, now, chatTracker = null })
     const length = queue.length;
     if (length !== lastQueueSize) {
       lastQueueSize = length;
-      diagnostics.note('net.queueSize', length);
+      if (note !== null) note('net.queueSize', length);
     }
     if (length > queueMax) {
       queueMax = length;
-      diagnostics.note('net.queueMax', queueMax);
+      if (note !== null) note('net.queueMax', queueMax);
     }
 
     if (length > 0) {
@@ -73,14 +95,18 @@ export function createSendMonitor({ win, diagnostics, now, chatTracker = null })
       const limit = readRateLimit(win);
       if (limit === null) return;
       saturated = true;
-      diagnostics.counter('net.rateLimitEpisodes');
-      diagnostics.event(
-        `Outgoing queue is holding ${length} message(s) after a send; the game rate limit (${limit} messages per window) is full.`
-      );
-      diagnostics.warn(
-        `Outgoing message queue is holding ${length} message(s): the game rate limit (${limit} messages per window) is full. ` +
-        'BCO leaves queueing to the game and does not resend messages.'
-      );
+      if (counter !== null) counter('net.rateLimitEpisodes');
+      if (event !== null) {
+        event(
+          `Outgoing queue is holding ${length} message(s) after a send; the game rate limit (${limit} messages per window) is full.`
+        );
+      }
+      if (warn !== null) {
+        warn(
+          `Outgoing message queue is holding ${length} message(s): the game rate limit (${limit} messages per window) is full. ` +
+            'BCO leaves queueing to the game and does not resend messages.'
+        );
+      }
     } else if (saturated) {
       saturated = false;
     }
@@ -110,12 +136,12 @@ export function createSendMonitor({ win, diagnostics, now, chatTracker = null })
       } catch {
         // Observation must never affect the game or the base send.
       }
-      try {
-        if (chatTracker && typeof chatTracker.trackSend === 'function') {
-          chatTracker.trackSend(args);
+      if (trackSend !== null) {
+        try {
+          trackSend(args);
+        } catch {
+          // Echo observation must never affect the game or the base send.
         }
-      } catch {
-        // Echo observation must never affect the game or the base send.
       }
       return result;
     },

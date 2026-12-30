@@ -17,4 +17,4 @@ Detailed release history is in PROGRESS.md. Benchmarks are in benchmarks/.
 Live numbers belong only in AI/CURRENT-STATE.md and the benchmark reports.
 
 Source, package.json and dist/bco.user.js win over every document.
-Live logged-in gameplay, real desktop interaction feel (v1.5.1 ships no preview warm-up), real addon installs and Violentmonkey installs are NOT TESTED.
+v1.6.1 removed the chat input hook (7 modules / 16 hooks) and uses the light production hook adapter with self-isolating callbacks. Live logged-in gameplay, real desktop interaction feel, real addon installs (CRABS/BCX/BCTweaks) and Violentmonkey installs are NOT TESTED.

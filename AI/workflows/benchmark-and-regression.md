@@ -37,7 +37,7 @@ Check that it:
 - compares the real R135 Appearance equip sequence and dialog item-grid/apply sequence;
 - runs the cold and second-batch scenarios with enough samples (default 12; v1.5.1 has no production warm-up module, so the warm-wait check returns at once);
 - verifies call results and cache/sort output equality;
-- reports startup hook/module counts (v1.5.1: 8 modules / 17 hooks, no `warmup`, no `DialogInventoryBuild` hook); warm-up stats are `null` when the module is not registered;
+- reports startup hook/module counts (v1.6.1: 7 modules / 16 hooks, no `warmup`, no `DialogInventoryBuild` hook, no `ChatRoomChatInputChangeHandler` hook); warm-up stats are `null` when the module is not registered;
 - records cache estimates, heap snapshots separately, long-task counts and rAF proxies;
 - writes raw JSON to the `BCO_V15_LIVE_OUT` path (`benchmarks/v1.5.1-live-raw.json` for v1.5.1);
 - in v1.5.1, starts no preview selection, image load or idle callback during build/input.

@@ -69,30 +69,18 @@ function itemsAreValid(items, assetTable) {
 }
 
 /**
- * True when R135 `InventoryWearItems` would leave every normalized field on
- * this item unchanged (so the base rebuild would not mutate it or log an
- * invalid item).
- *
- * @param {any} item
- * @returns {boolean}
- */
-function isNormalizedItem(item) {
-  return (
-    isObject(item.Property) &&
-    Array.isArray(item.Color) &&
-    Number.isFinite(item.Difficulty) &&
-    (item.Craft === undefined || isObject(item.Craft))
-  );
-}
-
-/**
  * Fast hit check for incoming snapshot items, combining reference comparison
- * and normalization validation in one pass:
+ * and normalization validation in one pass (the same fields R135
+ * `InventoryWearItems` would normalize, checked inline to avoid a per-item
+ * helper call):
  * - every item is the exact same object in the same order as the snapshot;
  * - every item's `Asset` reference is unchanged (so validity against the
  *   unchanged snapshot Asset table still holds without an O(Asset) scan);
  * - every normalization branch in R135 `InventoryWearItems` would be skipped,
  *   so the base would neither mutate an item nor log an invalid-item error.
+ *
+ * The caller has already checked `Array.isArray(items)`; snapshot entries are
+ * validated objects, so an identical reference is also a non-array object.
  *
  * @param {unknown[]} items
  * @param {unknown[]} snapshotInput
@@ -100,20 +88,20 @@ function isNormalizedItem(item) {
  * @returns {boolean}
  */
 function snapshotMatchesInput(items, snapshotInput, snapshotAssets) {
-  if (
-    !Array.isArray(items) ||
-    items.length !== snapshotInput.length ||
-    items.length !== snapshotAssets.length
-  ) {
-    return false;
-  }
-  for (let i = 0; i < items.length; i++) {
+  const length = items.length;
+  if (length !== snapshotInput.length || length !== snapshotAssets.length) return false;
+  for (let i = 0; i < length; i++) {
     const item = items[i];
     if (item !== snapshotInput[i]) return false;
-    // Snapshot entries are validated objects, so an identical reference is
-    // also an object; no separate isObject(item) call is needed.
     if (item.Asset !== snapshotAssets[i]) return false;
-    if (!isNormalizedItem(item)) return false;
+    if (
+      !isObject(item.Property) ||
+      !Array.isArray(item.Color) ||
+      !Number.isFinite(item.Difficulty) ||
+      (item.Craft !== undefined && !isObject(item.Craft))
+    ) {
+      return false;
+    }
   }
   return true;
 }
@@ -130,28 +118,30 @@ function snapshotMatchesInput(items, snapshotInput, snapshotAssets) {
  * the input Asset, so those entries need only the identity check here. Extra
  * output items (for example a constructed mandatory item) get the full check.
  *
- * @param {unknown[]} items
+ * The caller has already checked that the appearance is an array.
+ *
+ * @param {unknown[]} appearance
  * @param {unknown[]} snapshotOutput
  * @param {unknown[]} snapshotOutputAssets
  * @param {boolean[]} sharedWithInput
  * @returns {boolean}
  */
-function snapshotMatchesOutput(items, snapshotOutput, snapshotOutputAssets, sharedWithInput) {
-  if (
-    !Array.isArray(items) ||
-    items.length !== snapshotOutput.length ||
-    items.length !== snapshotOutputAssets.length
-  ) {
-    return false;
-  }
-  for (let i = 0; i < items.length; i++) {
-    const item = items[i];
+function snapshotMatchesOutput(appearance, snapshotOutput, snapshotOutputAssets, sharedWithInput) {
+  const length = appearance.length;
+  if (length !== snapshotOutput.length || length !== snapshotOutputAssets.length) return false;
+  for (let i = 0; i < length; i++) {
+    const item = appearance[i];
     if (item !== snapshotOutput[i]) return false;
     if (sharedWithInput[i]) continue;
-    // Snapshot entries are validated objects, so an identical reference is
-    // also an object; no separate isObject(item) call is needed.
     if (item.Asset !== snapshotOutputAssets[i]) return false;
-    if (!isNormalizedItem(item)) return false;
+    if (
+      !isObject(item.Property) ||
+      !Array.isArray(item.Color) ||
+      !Number.isFinite(item.Difficulty) ||
+      (item.Craft !== undefined && !isObject(item.Craft))
+    ) {
+      return false;
+    }
   }
   return true;
 }
@@ -248,22 +238,35 @@ export function createReplaceAppearanceController({
     hook(args, next) {
       if (disposed) return next(args);
 
-      const C = args ? args[0] : undefined;
-      const items = args ? args[1] : undefined;
-      const options = args ? args[2] : undefined;
-
       // Cheap shape check first: non-helper calls (preview characters, server
       // sync, default appearance) never read win.Asset or query the gate.
+      // Read arguments and helper appearance inside the guard: hostile getters
+      // must never escape before delegation. Read the helper appearance once so
+      // the hit check does not re-read a getter or property twice.
+      let C;
+      let items;
+      let options;
       let helperCandidate = false;
+      let appearance = null;
       try {
-        helperCandidate =
+        C = args ? args[0] : undefined;
+        items = args ? args[1] : undefined;
+        options = args ? args[2] : undefined;
+        if (
           isObject(C) &&
           C.CharacterID === HELPER_CHARACTER_ID &&
-          Array.isArray(C.Appearance) &&
           (options === undefined || options === null) &&
-          Array.isArray(items);
+          Array.isArray(items)
+        ) {
+          appearance = C.Appearance;
+          helperCandidate = Array.isArray(appearance);
+        }
       } catch {
+        C = undefined;
+        items = undefined;
+        options = undefined;
         helperCandidate = false;
+        appearance = null;
       }
 
       // An external hook on the target always delegates. Do no Asset-table or
@@ -298,7 +301,7 @@ export function createReplaceAppearanceController({
             snapshot.assetLast === assetTable[assetTable.length - 1] &&
             snapshotMatchesInput(items, snapshot.input, snapshot.assets) &&
             snapshotMatchesOutput(
-              C.Appearance,
+              appearance,
               snapshot.output,
               snapshot.outputAssets,
               snapshot.sharedWithInput,
@@ -328,17 +331,18 @@ export function createReplaceAppearanceController({
       const result = next(args);
       if (eligible) {
         try {
-          if (Array.isArray(C.Appearance)) {
+          const output = C.Appearance;
+          if (Array.isArray(output)) {
             const assets = new Array(items.length);
             for (let i = 0; i < items.length; i++) assets[i] = items[i].Asset;
-            const outputAssets = new Array(C.Appearance.length);
-            const sharedWithInput = new Array(C.Appearance.length);
+            const outputAssets = new Array(output.length);
+            const sharedWithInput = new Array(output.length);
             const inputIndexByItem = new Map();
             for (let i = 0; i < items.length; i++) {
               if (!inputIndexByItem.has(items[i])) inputIndexByItem.set(items[i], i);
             }
-            for (let i = 0; i < C.Appearance.length; i++) {
-              const outputItem = C.Appearance[i];
+            for (let i = 0; i < output.length; i++) {
+              const outputItem = output[i];
               const outputAsset = isObject(outputItem) ? outputItem.Asset : undefined;
               outputAssets[i] = outputAsset;
               const inputIndex = inputIndexByItem.get(outputItem);
@@ -350,10 +354,10 @@ export function createReplaceAppearanceController({
             }
             const previous = helperSnapshots.get(C);
             const previousBytes = previous && typeof previous.bytes === 'number' ? previous.bytes : 0;
-            const bytes = 256 + (items.length + C.Appearance.length) * 16;
+            const bytes = 256 + (items.length + output.length) * 16;
             helperSnapshots.set(C, {
               input: items.slice(),
-              output: C.Appearance.slice(),
+              output: output.slice(),
               assets,
               outputAssets,
               sharedWithInput,

@@ -9,7 +9,7 @@ Use this skill for any BCO change on the chat path. Keep message content, order,
 
 ## Verified R135 call chain
 
-- Input: `InputChat` input event -> `ChatRoomChatInputChangeHandler`. Base work updates the character label and textarea height. Batching to one base pass per frame is safe; compatibility that is not exclusive must run synchronously.
+- Input: `InputChat` input event -> `ChatRoomChatInputChangeHandler`. Base work updates the character label and textarea height synchronously. BCO does not hook this target since v1.6.1; do not add rAF deferral around it (v1.6.0 delayed visible input by a frame).
 - Send: `ChatRoomSendChat` -> `ChatRoomGenerateChatRoomChatMessage` -> `ServerSend` -> `ServerSendQueueProcess` pumps `ServerSendRateLimitQueue`. The game pumps every frame and after every send. Do not add wake-up timers, retries or protocol changes.
 - Receive: `ChatRoomMessage` -> `ChatRoomMessageDisplay` -> `ChatRoomAppendChat`. `ChatRoomAppendChat` reads scroll/layout state (`ElementIsScrolledToEnd`), appends the node and scrolls to the end when needed. Any BCO DOM removal or scroll mutation before `next()` forces extra layout inside the base call.
 - Rendering is dominated by DOM insertion and browser layout, not by BCO text-wrap caches. `fragmentText`/`GetWrapTextSize` are drawing helpers; chat does not measure with them.
@@ -26,8 +26,7 @@ Use this skill for any BCO change on the chat path. Keep message content, order,
 
 ## Input and send rules
 
-- Coalesce typing to one base `ChatRoomChatInputChangeHandler` pass per animation frame with latest-event-wins semantics. Keep `this`, arguments, return values and base errors.
-- The coalescer defers `next`; gate it with the shared addon compatibility gate so an external hook sees every event synchronously. This is a gated deferral, not a skip.
+- Leave `ChatRoomChatInputChangeHandler` unhooked. The base handler runs synchronously for every input event; tests assert no BCO input hook and no pending rAF after input.
 - Never trim, clamp or reorder `ChatRoomLastMessage`; R135 auto-punish items use its growing length.
 - Networking monitors are observation-only. Keep echo pending lists bounded and lazy; do not read `Dictionary`/`Player` when nothing is pending.
 
@@ -36,10 +35,11 @@ Use this skill for any BCO change on the chat path. Keep message content, order,
 - Unit: `npx vitest run tests/chat tests/rendering tests/networking tests/runtime`.
 - Integration: `tests/integration/bco.integration.test.js`, `tests/integration/v12.integration.test.js`, `tests/integration/v15.integration.test.js`.
 - Check batch boundaries (50, 74, 75 -> 50), collapsed and uncollapsed sections, protected counts, archive eviction, reply restore/dispose, addon wrappers and external hooks.
-- Live-page harness (headless Chrome, real R135, **not logged in**): `BCO_V16_VARIANTS='plain=none;v1.2=git:cf895db;v1.5.1=git:ab4b1a3;candidate=file:dist/bco.user.js' BCO_V16_CHAT_SAMPLES=24 BCO_V16_WRAP_ROUNDS=8 BCO_V16_ACTION_SAMPLES=12 BCO_V16_OUT=benchmarks/v1.6-live-raw.json node scripts/benchmark-live-v16.mjs`. This excludes network/server latency; never present it as logged-in gameplay.
+- Live-page harness (headless Chrome, real R135, **not logged in**): `BCO_V161_VARIANTS='plain=none;v1.6.0=git:633fee1;candidate=file:dist/bco.user.js' BCO_V161_CHAT_SAMPLES=24 BCO_V161_WRAP_ROUNDS=8 BCO_V161_ACTION_SAMPLES=12 BCO_V161_GAP_MS=250 BCO_V161_OUT=benchmarks/v1.6.1-live-raw.json node scripts/benchmark-live-v161.mjs`. It measures event-to-visible input updates, append/display/receive, send/queue overhead and actions. Add `BCO_V161_ADDON=1` for simulated external Mod SDK hooks. This excludes network/server latency; never present it as logged-in gameplay.
 
 ## Rejected approaches
 
+- rAF input coalescing (v1.6.0): fewer handler calls, but event-to-visible input was delayed to the next frame (~17.7 ms vs immediate in the headless probe). Removed with the `rendering` input module in v1.6.1.
 - Pruning before `ChatRoomAppendChat` (v1.5.1): detaches nodes, then the base append forces another layout; measured ~4-5x slower append/display/receive than plain R135.
 - Batch size 10: worse p95 bursts than 25; do not tune below 25 without new measurements.
 - Hiding extra messages in CSS: keeps DOM size and ages nodes; not needed for the layout win.

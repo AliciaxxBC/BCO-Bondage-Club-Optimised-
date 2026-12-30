@@ -28,7 +28,7 @@ Read this file first. For live versions, commit state, test counts and benchmark
 
 ## Architecture and ownership
 
-Eight modules run behind one SDK registration: `chat-retention`, `memory`, `rendering`, `rendering-text`, `runtime`, `networking`, `menu-cache`, `menu-preload`. The optional `warmup`/`images`/`warmup-scheduler` source is **not imported in production since v1.5.1**. Details: [`AI/ARCHITECTURE.md`](AI/ARCHITECTURE.md) and [`docs/INTEGRATION-CONTRACT.md`](docs/INTEGRATION-CONTRACT.md).
+Seven modules run behind one SDK registration: `chat-retention`, `memory`, `rendering-text`, `runtime`, `networking`, `menu-cache`, `menu-preload` (16 SDK hooks). The optional `warmup`/`images`/`warmup-scheduler` source is **not imported in production since v1.5.1**; the `rendering` input module was removed in v1.6.1. Details: [`AI/ARCHITECTURE.md`](AI/ARCHITECTURE.md) and [`docs/INTEGRATION-CONTRACT.md`](docs/INTEGRATION-CONTRACT.md).
 
 | Area | Owns |
 | --- | --- |
@@ -50,11 +50,13 @@ Workers edit only their scope. The lead defines shared interfaces before paralle
 - `ctx` provides `win`, `api`, `caches`, `compat`, `hook(target, priority, callback)`, `onDispose(fn)`, `diagnostics`, `now()`.
 - `ctx.compat.isTargetExclusive(target)` is true only when the SDK metadata shows no external hook or patch on that target. Fast paths must call it and delegate to `next(args)` when false, missing or throwing. Absent `compat` in standalone unit tests keeps the old fast path.
 - Hooks preserve `this`, arguments, return values and base errors. Call `next(args)` once unless a documented, gated fast path explicitly skips it.
+- Production uses the light hook adapter (`lightHooks: true` in `src/core/bootstrap.js`): production callbacks must stay synchronous, catch and isolate their own BCO work errors, and either call `next(args)` once or take an internally guarded fast path. Base and external addon errors must propagate. The default defensive adapter remains for generic hooks/tests. Never add a production callback that relies on the central wrapper for error isolation.
 - One owner per target is declared in `src/core/hooks.js` (`HOOK_POLICIES`). Update that map and the hook table when ownership changes.
 - Unit tests use a fake `ctx` and never import `src/core/`. Bounds live only in `src/shared/constants.js`.
 
 ## Performance and responsiveness rules
 
+- **Chat input runs vanilla since v1.6.1.** BCO does not hook `ChatRoomChatInputChangeHandler`; R135 runs its synchronous handler for every input event. Never add an animation-frame deferral around input: v1.6.0's coalescer delayed visible input by a frame in the headless probe even though it reduced handler calls.
 - **Chat retention runs after the base append and prunes in batches.** `ChatRoomAppendChat` must call `next(args)` before retiring messages; removing DOM before the game append forces extra browser layout. Batch size is `CHAT_PRUNE_BATCH_MESSAGES` (25), so the unprotected active log holds 50–74 messages and is exactly 50 at batch boundaries. Never prune a collapsed section; skipped pruning after an uncollapse append is intentional. See `chat-performance`.
 - **Production has no preview warm-up since v1.5.1.** R135 `ImageCache` marks characters wearing a newly loaded asset `MustDraw = true`; background preview loads can therefore add redraw work during play. Do not import or register the optional `warmup` module without new live interaction evidence and a design that avoids that redraw churn. Never do preview-path, hidden-check, URL or queue work synchronously inside an interaction hook such as `DialogInventoryBuild`. `menu-preload` yields permanently when the browser offers no genuine idle (timeout-only callback); do not add retry timers for it.
 - The optional disabled warm-up experiment uses `src/shared/warmup-scheduler.js`: one handle, target 2–4 ms per slice (`WARMUP_TASK_BUDGET_MS`), adaptive selection batches, pause during active input (`WARMUP_INTERACTION_QUIET_MS`), screen loading, hidden documents and when the browser gives no genuine idle time; timeout callbacks defer with no work or retry timer. If ever re-enabled, cancel stale work on context change, room leave and dispose.
@@ -84,7 +86,8 @@ npm run verify                # distribution checks (node scripts/verify-dist.mj
 npm run benchmark:browser     # headless Chromium layout proxy -> benchmarks/browser-results.md
 node --expose-gc scripts/benchmark.mjs
 node scripts/benchmark-v15.mjs            # synthetic v1.5 microbenchmarks (historical helper surface)
-BCO_V16_VARIANTS='plain=none;v1.2=git:cf895db;v1.5.1=git:ab4b1a3;candidate=file:dist/bco.user.js' BCO_V16_CHAT_SAMPLES=24 BCO_V16_WRAP_ROUNDS=8 BCO_V16_ACTION_SAMPLES=12 BCO_V16_GAP_MS=250 BCO_V16_OUT=benchmarks/v1.6-live-raw.json node scripts/benchmark-live-v16.mjs  # headless live R135 chat/action comparison (not logged in)
+BCO_V16_VARIANTS='plain=none;v1.2=git:cf895db;v1.5.1=git:ab4b1a3;candidate=file:dist/bco.user.js' BCO_V16_CHAT_SAMPLES=24 BCO_V16_WRAP_ROUNDS=8 BCO_V16_ACTION_SAMPLES=12 BCO_V16_GAP_MS=250 BCO_V16_OUT=benchmarks/v1.6-live-raw.json node scripts/benchmark-live-v16.mjs  # historical v1.6.0 comparison
+BCO_V161_VARIANTS='plain=none;v1.6.0=git:633fee1;candidate=file:dist/bco.user.js' BCO_V161_CHAT_SAMPLES=24 BCO_V161_WRAP_ROUNDS=8 BCO_V161_ACTION_SAMPLES=12 BCO_V161_GAP_MS=250 BCO_V161_OUT=benchmarks/v1.6.1-live-raw.json node scripts/benchmark-live-v161.mjs  # headless live R135 end-to-end chat/action (not logged in); add BCO_V161_ADDON=1 for simulated Mod SDK addon mode
 node scripts/check-ai-infra.js            # AI knowledge-base validator
 ```
 

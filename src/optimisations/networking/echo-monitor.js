@@ -125,27 +125,42 @@ export function createChatEchoTracker({ win, diagnostics, now, ttlMs } = {}) {
   let tracking = true;
   let disposed = false;
 
-  const counter = (name, delta = 1) => {
+  const bind = (name) => {
     try {
-      if (diagnostics && typeof diagnostics.counter === 'function') diagnostics.counter(name, delta);
+      if (diagnostics && typeof diagnostics[name] === 'function') {
+        return diagnostics[name].bind(diagnostics);
+      }
+    } catch {
+      // Diagnostics must never affect chat or networking.
+    }
+    return null;
+  };
+  const counterFn = bind('counter');
+  const eventFn = bind('event');
+  const noteFn = bind('note');
+
+  const counter = (name, delta = 1) => {
+    if (counterFn === null) return;
+    try {
+      counterFn(name, delta);
     } catch {
       // Diagnostics must never affect chat or networking.
     }
   };
 
   const event = (message) => {
+    if (eventFn === null) return;
     try {
-      if (diagnostics && typeof diagnostics.event === 'function') diagnostics.event(message);
+      eventFn(message);
     } catch {
       // Diagnostics must never affect chat or networking.
     }
   };
 
   const notePending = () => {
+    if (noteFn === null) return;
     try {
-      if (diagnostics && typeof diagnostics.note === 'function') {
-        diagnostics.note('net.chat.pending', pending.length);
-      }
+      noteFn('net.chat.pending', pending.length);
     } catch {
       // Diagnostics must never affect chat or networking.
     }

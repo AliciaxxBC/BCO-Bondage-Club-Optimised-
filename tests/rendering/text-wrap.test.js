@@ -1024,8 +1024,8 @@ describe('rendering-text module', () => {
     expect(env.errors).toHaveLength(1);
   });
 
-  it('is included in the rendering area module list after the input module', () => {
-    expect(renderingModules.map((module) => module.id)).toEqual(['rendering', 'rendering-text']);
+  it('is the only production module in the rendering area module list', () => {
+    expect(renderingModules.map((module) => module.id)).toEqual(['rendering-text']);
   });
 });
 

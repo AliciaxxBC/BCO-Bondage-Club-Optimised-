@@ -10,10 +10,10 @@ BCO is a standalone Violentmonkey userscript for Bondage Club R135. It reduces w
    https://raw.githubusercontent.com/AliciaxxBC/BCO-Bondage-Club-Optimised-/main/dist/bco.user.js
 
 3. Confirm the install in Violentmonkey.
-4. Open Bondage Club R135. BCO registers itself once with the game's official Mod SDK v1.2.0 and starts all eight modules automatically. The console shows:
+4. Open Bondage Club R135. BCO registers itself once with the game's official Mod SDK v1.2.0 and starts all seven modules automatically. The console shows:
 
    ```text
-   [BCO] v1.6.0 active: 8/8 modules.
+   [BCO] v1.6.1 active: 7/7 modules.
    ```
 
 Check status with `BCO.status`, `BCO.getDiagnostics()` and `BCO.searchChat('text')` in the console. `BCO.dispose()` unloads BCO.
@@ -44,28 +44,28 @@ Focused tests: `npx vitest run tests/menus` (or any `tests/<area>` folder). Neve
 npm run benchmark:browser                    # headless Chromium layout proxy -> benchmarks/browser-results.md
 node --expose-gc scripts/benchmark.mjs       # JSDOM append/lookup/heap -> benchmarks/results.md
 node scripts/benchmark-v15.mjs               # synthetic v1.5 microbenchmarks -> benchmarks/v1.5-synthetic-results.md
-BCO_V16_VARIANTS='plain=none;v1.2=git:cf895db;v1.5.1=git:ab4b1a3;candidate=file:dist/bco.user.js' BCO_V16_CHAT_SAMPLES=24 BCO_V16_WRAP_ROUNDS=8 BCO_V16_ACTION_SAMPLES=12 BCO_V16_GAP_MS=250 BCO_V16_OUT=benchmarks/v1.6-live-raw.json node scripts/benchmark-live-v16.mjs
-# headless live R135 chat/action comparison: plain, v1.2, v1.5.1 and candidate (not logged in)
+BCO_V161_VARIANTS='plain=none;v1.6.0=git:633fee1;candidate=file:dist/bco.user.js' BCO_V161_CHAT_SAMPLES=24 BCO_V161_WRAP_ROUNDS=8 BCO_V161_ACTION_SAMPLES=12 BCO_V161_GAP_MS=250 BCO_V161_OUT=benchmarks/v1.6.1-live-raw.json node scripts/benchmark-live-v161.mjs
+# headless live R135 end-to-end chat/action comparison: plain, v1.6.0 and candidate (not logged in)
+# add BCO_V161_ADDON=1 for simulated external Mod SDK hooks on fast-path targets
 ```
 
-See [`benchmarks/methodology.md`](benchmarks/methodology.md) for env options and scope. The current harness is `scripts/benchmark-live-v16.mjs` (`BCO_V16_VARIANTS`, `BCO_V16_CHAT_SAMPLES`, `BCO_V16_WRAP_ROUNDS`, `BCO_V16_ACTION_SAMPLES`, `BCO_V16_GAP_MS`, `BCO_V16_OUT`, `BCO_V16_SKIP_CHAT`, `BCO_V16_SKIP_ACTION`). Final v1.6 results live in [`benchmarks/v1.6-live-results.md`](benchmarks/v1.6-live-results.md); historical v1.5.1 results remain in [`benchmarks/v1.5.1-live-results.md`](benchmarks/v1.5.1-live-results.md). Historical scripts and reports remain for their own versions; do not overwrite historical reports with a newer build.
+See [`benchmarks/methodology.md`](benchmarks/methodology.md) for env options and scope. The current harness is `scripts/benchmark-live-v161.mjs` (`BCO_V161_VARIANTS`, `BCO_V161_CHAT_SAMPLES`, `BCO_V161_WRAP_ROUNDS`, `BCO_V161_ACTION_SAMPLES`, `BCO_V161_GAP_MS`, `BCO_V161_OUT`, `BCO_V161_ADDON`, `BCO_V161_SKIP_CHAT`, `BCO_V161_SKIP_ACTION`). Final v1.6.1 results live in [`benchmarks/v1.6.1-live-results.md`](benchmarks/v1.6.1-live-results.md); historical v1.6.0 and v1.5.1 reports remain for their own versions. Historical scripts and reports remain for their own versions; do not overwrite historical reports with a newer build.
 
 ## Modules
 
-Production startup order (8 modules, 17 SDK hooks):
+Production startup order (7 modules, 16 SDK hooks):
 
 | Module | Area | Main work |
 | --- | --- | --- |
 | `chat-retention` | Chat | Bounded active window (50–74 messages, batch-pruned to 50 after the base append), 300-record ring archive, pure-log and collapsed-section fast paths, collapsed-section protection, archived reply lookup/restore, indicator-scoped reply click capture, `searchChat` |
 | `memory` | Memory | R135 memo-cache cleanup on room leave/dispose, online-character cleanup, room-scoped BCO cache cleanup. `ChatRoomLastMessage` is game-owned and never trimmed |
-| `rendering` | Rendering | One input-resize update per animation frame; delegates synchronously when another addon hooks the handler |
 | `rendering-text` | Rendering | Bounded 2,048-entry `fragmentText` and `GetWrapTextSize` caches keyed by font/text/width (and maxLine), with estimated-byte accounting; compat-gated |
 | `runtime` | Runtime | Skip `ServerSendQueueProcess` base pump when the send queue is empty; compat-gated |
 | `networking` | Networking | Read-only send/connection counters, bounded echo confirmation with lazy 30 s TTL for emitted entries, disconnect warning |
 | `menu-cache` | Menus | Bounded 16-entry `AssetGetAllAppearanceForCharacter` cache, reused/bound `Intl.Collator` for `DialogInventorySort`, single-pass narrow `InventoryAllow` helper fast path for `InventoryReplaceAppearance`; compat-gated; caches report estimated bytes |
 | `menu-preload` | Menus | Idle-time prefetch of 11 verified Character/asset CSV text files after startup; pauses while a screen loads; stops permanently on timeout-only idle or dispose |
 
-**Not registered in production:** `warmup` (`DialogInventoryBuild` hook, preview-image warming) and its scheduler. v1.5.1 removes preview warm-up because background game image loads can mark wearing characters `MustDraw = true` and cause extra redraws. The warm-up source and tests remain in the repository as an optional, disabled experiment.
+**Removed or not registered in production:** `warmup` (`DialogInventoryBuild` hook, preview-image warming) and its scheduler since v1.5.1; the `rendering` input module and `ChatRoomChatInputChangeHandler` hook since v1.6.1. R135 runs chat input synchronously with no BCO hook. The warm-up source and tests remain in the repository as an optional, disabled experiment.
 
 All BCO recomputable caches register with the central cache-budget manager (`src/shared/cache-manager.js`, `ctx.caches`, `BCO.getDiagnostics().caches`): 300 MiB configured soft headroom across menu/appearance/text/images/warmup categories, approximate byte accounting, priority/recency eviction only over budget, room-scope clearing on real room leave, and disposal. Production providers use the text, appearance and session caches; images/warmup category budgets exist for the optional disabled module. The budget is never allocated as dummy data.
 

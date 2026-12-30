@@ -14,7 +14,7 @@ Use this skill for any change that aims to make Bondage Club faster or smoother.
 3. Fix at the correct layer. Do not add a cache to hide repeated expensive game work without source proof.
 4. A fast path must be cheap on a hit and safe on every miss. If validation costs more than the work it saves, remove it.
 5. Interaction beats speculation. **Production has no preview warm-up since v1.5.1:** R135 `ImageCache` marks characters wearing a newly loaded asset `MustDraw = true`, so background preview loads add redraw work. Do not re-enable it without live interaction evidence and a design that avoids that redraw cost. **Chat retention runs after the base append** in batches of 25; do not move DOM removal before `ChatRoomAppendChat` again. `menu-preload` stops on timeout-only idle instead of competing with play.
-6. Prefer removing work or changing order to adding machinery: v1.6 removed the double-layout chat prune and document-wide click listener; it added no timer, cache, module or hook.
+6. Prefer removing work or changing order to adding machinery: v1.6 removed the double-layout chat prune and document-wide click listener; v1.6.1 removed the input hook entirely and introduced a light production hook adapter with self-isolating callbacks. No timer, cache, module or hook was added.
 
 ## Safety checks before editing
 
@@ -24,7 +24,7 @@ Use this skill for any change that aims to make Bondage Club faster or smoother.
 - Does it allocate or scan proportional to inventory/character size? Bound it.
 - Does it touch game-owned data or caches? Do not mutate queues, histories, `ChatRoomLastMessage`, images or characters.
 - Does it need a new limit? Add it to `src/shared/constants.js` (lead-owned); never hard-code a second value.
-- Did you keep `this`, arguments, return values and base errors unchanged?
+- Did you keep `this`, arguments, return values and base errors unchanged? Production callbacks run under `lightHooks: true`: catch and isolate your own BCO work errors; do not rely on the central defensive wrapper.
 
 ## Warm-up pattern (optional disabled source only)
 
@@ -41,8 +41,8 @@ Production `src/entry/userscript.js` does **not** import `warmup`; there is no `
 ## Verification
 
 - Focused unit tests for hit/miss/invalidation/cancel/budget/no duplicates.
-- Integration tests through `tests/helpers/bc-chat-sim.js` for call order and lifecycle. Production tests assert 8 modules / 17 hooks and no `warmup` module or `DialogInventoryBuild` hook.
-- Benchmarks on the final build: `scripts/benchmark-live-v16.mjs` with `plain`, `v1.2` (`cf895db`), `v1.5.1` (`ab4b1a3`) and `file:dist/bco.user.js` variants (headless live R135, not logged in); `scripts/benchmark-v15.mjs` for retained v1.5 helper microbenchmarks; `npm run check`.
+- Integration tests through `tests/helpers/bc-chat-sim.js` for call order and lifecycle. Production tests assert 7 modules / 16 hooks, no `warmup` module, no `DialogInventoryBuild` hook and no `ChatRoomChatInputChangeHandler` hook.
+- Benchmarks on the final build: `scripts/benchmark-live-v161.mjs` with `plain`, `v1.6.0` (`633fee1`) and `file:dist/bco.user.js` variants (headless live R135, not logged in), including event-to-visible input and action frame timing; add `BCO_V161_ADDON=1` for simulated external hooks. `scripts/benchmark-live-v16.mjs` is the historical v1.6.0 harness; `scripts/benchmark-v15.mjs` holds retained helper microbenchmarks; run `npm run check`.
 - Report n, median, spread, environment and evidence level. Mark unobserved items **NOT TESTED**.
 
 ## Anti-patterns

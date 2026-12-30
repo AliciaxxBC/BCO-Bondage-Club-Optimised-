@@ -731,6 +731,27 @@ describe('InventoryReplaceAppearance addon compatibility gate', () => {
     expect(controller.getStats()).toMatchObject({ fastPathHits: 0, baseCalls: 1, estimatedBytes: 0 });
   });
 
+  it('delegates when reading hook arguments throws', () => {
+    const { assetTable } = setup();
+    const controller = createReplaceAppearanceController({
+      win: { Asset: assetTable },
+      compat: { isTargetExclusive: vi.fn(() => true) },
+    });
+    const hostileArgs = [];
+    Object.defineProperty(hostileArgs, 0, {
+      get() {
+        throw new Error('args getter failed');
+      },
+    });
+    const next = vi.fn(() => 'base-result');
+
+    // BCO must not touch args outside its guard; next receives the same array once.
+    expect(controller.hook(hostileArgs, next)).toBe('base-result');
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(next).toHaveBeenCalledWith(hostileArgs);
+    expect(controller.getStats()).toMatchObject({ fastPathHits: 0, baseCalls: 1, estimatedBytes: 0 });
+  });
+
   it('skips the compat query for non-helper calls', () => {
     const { helper, items, base, assetTable } = setup();
     helper.CharacterID = 'Player';

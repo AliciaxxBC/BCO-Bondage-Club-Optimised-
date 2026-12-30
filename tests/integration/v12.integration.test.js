@@ -69,7 +69,7 @@ function sendFrom(sim, sender, text, msgId, extra = {}) {
 }
 
 describe('BCO v1.2 - hook registry and startup', () => {
-  it('keeps eight modules and the expected hook set, without hooking ChatRoomSendChat or DialogInventoryBuild', async () => {
+  it('keeps seven modules and the expected hook set, without hooking ChatRoomSendChat or DialogInventoryBuild', async () => {
     const sim = track(await bootSim());
     const { window: win } = sim;
     const diag = win.BCO.getDiagnostics();
@@ -78,7 +78,6 @@ describe('BCO v1.2 - hook registry and startup', () => {
     expect(diag.modules.map((m) => m.id)).toEqual([
       'chat-retention',
       'memory',
-      'rendering',
       'rendering-text',
       'runtime',
       'networking',
@@ -93,7 +92,6 @@ describe('BCO v1.2 - hook registry and startup', () => {
       'ChatRoomScrollToReplyID',
       'ChatRoomClearAllElements',
       'ChatRoomLeave',
-      'ChatRoomChatInputChangeHandler',
       'fragmentText',
       'GetWrapTextSize',
       'ServerSendQueueProcess',
@@ -108,7 +106,7 @@ describe('BCO v1.2 - hook registry and startup', () => {
     ];
     const hooks = Array.isArray(diag.hooks) ? diag.hooks : [];
     const targets = hooks.map((h) => h.target);
-    expect(hooks).toHaveLength(17);
+    expect(hooks).toHaveLength(16);
     expect(new Set(targets).size).toBe(targets.length);
     for (const target of requiredTargets) expect(targets).toContain(target);
     expect(targets).not.toContain('ChatRoomSendChat');
@@ -144,7 +142,7 @@ describe('BCO v1.2 - hook registry and startup', () => {
     // One concise startup line and no BCO errors.
     const infoLines = sim.capture.info.filter((line) => line.includes('[BCO]'));
     expect(infoLines).toHaveLength(1);
-    expect(infoLines[0]).toContain(`v${BCO_VERSION} active: 8/8 modules.`);
+    expect(infoLines[0]).toContain(`v${BCO_VERSION} active: 7/7 modules.`);
     expect(bcoErrors(sim)).toEqual([]);
     expect(sim.capture.windowErrors).toEqual([]);
 

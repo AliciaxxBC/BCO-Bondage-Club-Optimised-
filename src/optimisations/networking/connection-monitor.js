@@ -13,6 +13,20 @@ import { readRateLimitQueue } from './server-state.js';
  * @param {{ win: any, diagnostics: any, chatTracker?: any }} deps
  */
 export function createConnectionMonitor({ win, diagnostics, chatTracker = null }) {
+  const bind = (name) => {
+    try {
+      if (diagnostics && typeof diagnostics[name] === 'function') {
+        return diagnostics[name].bind(diagnostics);
+      }
+    } catch {
+      // Missing or throwing diagnostics access must never affect the game.
+    }
+    return null;
+  };
+  const counter = bind('counter');
+  const note = bind('note');
+  const event = bind('event');
+  const warn = bind('warn');
   /** @type {boolean | null} */
   let connected = null;
   let disconnected = false;
@@ -22,14 +36,14 @@ export function createConnectionMonitor({ win, diagnostics, chatTracker = null }
     onConnect(args, next) {
       const result = next(args);
       try {
-        diagnostics.counter('net.connects');
+        if (counter !== null) counter('net.connects');
         if (disconnected) {
-          diagnostics.counter('net.reconnects');
-          diagnostics.event('Connection restored after a disconnect.');
+          if (counter !== null) counter('net.reconnects');
+          if (event !== null) event('Connection restored after a disconnect.');
         }
         disconnected = false;
         connected = true;
-        diagnostics.note('net.connected', true);
+        if (note !== null) note('net.connected', true);
       } catch {
         // Observation must never affect the game.
       }
@@ -55,8 +69,8 @@ export function createConnectionMonitor({ win, diagnostics, chatTracker = null }
       try {
         disconnected = true;
         connected = false;
-        diagnostics.note('net.connected', false);
-        diagnostics.counter('net.disconnects');
+        if (note !== null) note('net.connected', false);
+        if (counter !== null) counter('net.disconnects');
         const hadQueued = queueKnown && pending > 0;
         let chatPending = 0;
         if (chatTracker && typeof chatTracker.countAtRisk === 'function') {
@@ -67,7 +81,7 @@ export function createConnectionMonitor({ win, diagnostics, chatTracker = null }
           }
         }
         if (hadQueued) {
-          diagnostics.counter('net.disconnectQueued', pending);
+          if (counter !== null) counter('net.disconnectQueued', pending);
         }
         if (hadQueued || chatPending > 0) {
           const eventParts = [];
@@ -80,11 +94,13 @@ export function createConnectionMonitor({ win, diagnostics, chatTracker = null }
             eventParts.push(`${chatPending} chat message(s) awaiting server confirmation`);
             warnParts.push(`${chatPending} chat message(s) were awaiting server confirmation`);
           }
-          diagnostics.event(`Disconnected with ${eventParts.join(' and ')}.`);
-          diagnostics.warn(
-            `Connection lost while ${warnParts.join(' and ')}. ` +
-            'BCO does not resend them automatically.'
-          );
+          if (event !== null) event(`Disconnected with ${eventParts.join(' and ')}.`);
+          if (warn !== null) {
+            warn(
+              `Connection lost while ${warnParts.join(' and ')}. ` +
+                'BCO does not resend them automatically.'
+            );
+          }
         }
       } catch {
         // Observation must never affect the game.
@@ -96,8 +112,8 @@ export function createConnectionMonitor({ win, diagnostics, chatTracker = null }
     onReconnecting(args, next) {
       const result = next(args);
       try {
-        diagnostics.counter('net.reconnectAttempts');
-        diagnostics.event('Socket reconnect attempt started.');
+        if (counter !== null) counter('net.reconnectAttempts');
+        if (event !== null) event('Socket reconnect attempt started.');
       } catch {
         // Observation must never affect the game.
       }

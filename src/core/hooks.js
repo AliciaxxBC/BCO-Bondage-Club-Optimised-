@@ -8,8 +8,13 @@
  *   rejected (`hooks.conflicts`) instead of installing a conflicting wrapper.
  * - Each hook record tracks owner, target, module, priority, purpose,
  *   dependencies, lifecycle/state, failure and cleanup.
- * - A failing BCO callback is reported once and disabled; the base game call
- *   still runs. Base game errors propagate unchanged.
+ * - The default defensive adapter reports and disables a failing BCO callback
+ *   once; the base game call still runs. Base game errors propagate unchanged.
+ * - Production modules opt into the light adapter (`lightHooks: true`). Its
+ *   callbacks are audited to isolate their own BCO work errors and delegate to
+ *   `next(args)` exactly once (or take an internally guarded fast path), so the
+ *   adapter needs no per-call tracking closure or try/catch. Base and external
+ *   hook-chain errors still propagate unchanged.
  */
 
 /**
@@ -42,11 +47,6 @@ export const HOOK_POLICIES = Object.freeze({
     module: 'memory',
     purpose: 'Release online characters and clear R135 memo caches when the room is gone',
     dependencies: Object.freeze(['ChatRoomData']),
-  }),
-  ChatRoomChatInputChangeHandler: Object.freeze({
-    module: 'rendering',
-    purpose: 'Coalesce chat input resize handling to one animation frame',
-    dependencies: Object.freeze([]),
   }),
   fragmentText: Object.freeze({
     module: 'rendering-text',
@@ -148,9 +148,19 @@ export function isFunctionPath(win, target) {
 }
 
 /**
- * @param {{ win: Window, api: object, diagnostics: ReturnType<typeof import('./diagnostics.js').createDiagnostics> }} options
+ * @param {{
+ *   win: Window,
+ *   api: object,
+ *   diagnostics: ReturnType<typeof import('./diagnostics.js').createDiagnostics>,
+ *   lightHooks?: boolean,
+ * }} options
+ *
+ * `lightHooks` defaults to false (defensive adapter). Production bootstrap sets
+ * it to true for the audited module hooks. A light callback must be synchronous,
+ * isolate its own BCO work errors, preserve `this`/arguments/return values and
+ * call `next(args)` once unless it takes an internally guarded fast path.
  */
-export function createHookManager({ win, api, diagnostics }) {
+export function createHookManager({ win, api, diagnostics, lightHooks = false }) {
   /**
    * @typedef {{
    *   owner: string,
@@ -240,13 +250,15 @@ export function createHookManager({ win, api, diagnostics }) {
 
     /**
      * Error-isolating hook adapter. It mirrors the Mod SDK hook signature and
-     * preserves `this`, arguments, `next`, and the return value.
+     * preserves `this`, arguments, `next`, and the return value. This is the
+     * default for generic callers and tests, and is kept for hooks that may
+     * throw or need central failure isolation.
      *
      * @this {unknown}
      * @param {unknown[]} args
      * @param {(args: unknown[]) => unknown} next
      */
-    const wrapped = function bcoIsolatedHook(args, next) {
+    const isolatedHook = function bcoIsolatedHook(args, next) {
       if (record.state === 'disabled') return next(args);
 
       let nextCalled = false;
@@ -278,6 +290,24 @@ export function createHookManager({ win, api, diagnostics }) {
         return next(args);
       }
     };
+
+    /**
+     * Allocation-free light hook adapter for audited production callbacks.
+     * No tracking closure, state flags or try/catch are added per call. The
+     * callback owns its BCO error isolation and always delegates `next(args)`
+     * once (or returns through an internally guarded fast path), so base and
+     * external-chain exceptions pass through unchanged.
+     *
+     * @this {unknown}
+     * @param {unknown[]} args
+     * @param {(args: unknown[]) => unknown} next
+     */
+    const lightHook = function bcoLightHook(args, next) {
+      if (record.state === 'disabled') return next(args);
+      return callback.call(this, args, next);
+    };
+
+    const wrapped = lightHooks === true ? lightHook : isolatedHook;
 
     try {
       const remover = api.hookFunction(target, priority, wrapped);

@@ -1,0 +1,3304 @@
+{
+  "meta": {
+    "main": [
+      {
+        "startedAt": "2026-12-30T20:28:58.244Z",
+        "addonMode": false,
+        "variantsSpec": "plain=none;v1.6.0=git:633fee1;candidate=file:dist/bco.user.js",
+        "candidate": {
+          "bytes": 186148,
+          "sha256": "766bd2f35297dc0e33fb87a672d26b176481fff8dc0d298e744d95dcf8182081",
+          "ok": true,
+          "errors": 0,
+          "warnings": 0,
+          "startup": {
+            "status": "active",
+            "modules": 7,
+            "hooks": 16,
+            "patches": 0,
+            "registrations": 1,
+            "preload": 11
+          },
+          "integrity": {
+            "chat": {
+              "historyValue": "second history entry",
+              "historyFirst": "first history entry",
+              "historyBack": "second history entry",
+              "historyOk": true,
+              "senderKnown": true
+            },
+            "input": {
+              "labelOk": true,
+              "longHeightOk": true,
+              "singleApplied": 24,
+              "singleSamples": 24,
+              "burstApplied": 24,
+              "burstSamples": 24,
+              "singleImmediateApplied": 24,
+              "burstImmediateApplied": 24,
+              "singleVisibleByFirstFrame": 24,
+              "burstVisibleByFirstFrame": 24,
+              "singleValueImmediate": 24,
+              "burstValueImmediate": 24,
+              "singleNeverVisible": 0,
+              "burstNeverVisible": 0,
+              "longImmediateLabel": "50",
+              "longImmediateLabelOk": true
+            },
+            "chatFlow": {
+              "displayFailed": 0,
+              "displayOldLookupOk": true,
+              "displayLastLookupOk": true,
+              "displayLongRendered": true,
+              "receiveErrors": 0,
+              "receiveOldLookupOk": true,
+              "receiveLastLookupOk": true,
+              "appendPureLastConnected": true,
+              "appendSepOk": true,
+              "historyOk": true
+            },
+            "actions": {
+              "equipVerified": true,
+              "equipAllowAllTrue": true,
+              "equipRefreshCalls": [
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1
+              ],
+              "equipVisibleVerified": true,
+              "equipVisibleRefreshCalls": [
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1
+              ],
+              "restraintVerified": true,
+              "restraintRefreshCalls": [
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1
+              ],
+              "dialogBuildOrdered": true,
+              "directAllowAllTrue": true,
+              "appearanceMapEqual": true,
+              "appearanceMapFreshMap": true,
+              "appearanceMapFreshArray": true,
+              "sortEqual": true,
+              "sortReturnUndefined": true,
+              "dialogGridVerified": true,
+              "dialogGridRefreshCalls": [
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1
+              ]
+            }
+          },
+          "cacheBytes": 419298
+        },
+        "plainHeap": 56409400,
+        "oldHeap": 59415136
+      },
+      {
+        "startedAt": "2026-12-30T20:31:08.490Z",
+        "addonMode": false,
+        "variantsSpec": "plain=none;v1.6.0=git:633fee1;candidate=file:dist/bco.user.js",
+        "candidate": {
+          "bytes": 186148,
+          "sha256": "766bd2f35297dc0e33fb87a672d26b176481fff8dc0d298e744d95dcf8182081",
+          "ok": true,
+          "errors": 0,
+          "warnings": 0,
+          "startup": {
+            "status": "active",
+            "modules": 7,
+            "hooks": 16,
+            "patches": 0,
+            "registrations": 1,
+            "preload": 11
+          },
+          "integrity": {
+            "chat": {
+              "historyValue": "second history entry",
+              "historyFirst": "first history entry",
+              "historyBack": "second history entry",
+              "historyOk": true,
+              "senderKnown": true
+            },
+            "input": {
+              "labelOk": true,
+              "longHeightOk": true,
+              "singleApplied": 24,
+              "singleSamples": 24,
+              "burstApplied": 24,
+              "burstSamples": 24,
+              "singleImmediateApplied": 24,
+              "burstImmediateApplied": 24,
+              "singleVisibleByFirstFrame": 24,
+              "burstVisibleByFirstFrame": 24,
+              "singleValueImmediate": 24,
+              "burstValueImmediate": 24,
+              "singleNeverVisible": 0,
+              "burstNeverVisible": 0,
+              "longImmediateLabel": "50",
+              "longImmediateLabelOk": true
+            },
+            "chatFlow": {
+              "displayFailed": 0,
+              "displayOldLookupOk": true,
+              "displayLastLookupOk": true,
+              "displayLongRendered": true,
+              "receiveErrors": 0,
+              "receiveOldLookupOk": true,
+              "receiveLastLookupOk": true,
+              "appendPureLastConnected": true,
+              "appendSepOk": true,
+              "historyOk": true
+            },
+            "actions": {
+              "equipVerified": true,
+              "equipAllowAllTrue": true,
+              "equipRefreshCalls": [
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1
+              ],
+              "equipVisibleVerified": true,
+              "equipVisibleRefreshCalls": [
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1
+              ],
+              "restraintVerified": true,
+              "restraintRefreshCalls": [
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1
+              ],
+              "dialogBuildOrdered": true,
+              "directAllowAllTrue": true,
+              "appearanceMapEqual": true,
+              "appearanceMapFreshMap": true,
+              "appearanceMapFreshArray": true,
+              "sortEqual": true,
+              "sortReturnUndefined": true,
+              "dialogGridVerified": true,
+              "dialogGridRefreshCalls": [
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1
+              ]
+            }
+          },
+          "cacheBytes": 419298
+        },
+        "plainHeap": 57456872,
+        "oldHeap": 55248244
+      },
+      {
+        "startedAt": "2026-12-30T20:33:17.794Z",
+        "addonMode": false,
+        "variantsSpec": "plain=none;v1.6.0=git:633fee1;candidate=file:dist/bco.user.js",
+        "candidate": {
+          "bytes": 186148,
+          "sha256": "766bd2f35297dc0e33fb87a672d26b176481fff8dc0d298e744d95dcf8182081",
+          "ok": true,
+          "errors": 0,
+          "warnings": 0,
+          "startup": {
+            "status": "active",
+            "modules": 7,
+            "hooks": 16,
+            "patches": 0,
+            "registrations": 1,
+            "preload": 11
+          },
+          "integrity": {
+            "chat": {
+              "historyValue": "second history entry",
+              "historyFirst": "first history entry",
+              "historyBack": "second history entry",
+              "historyOk": true,
+              "senderKnown": true
+            },
+            "input": {
+              "labelOk": true,
+              "longHeightOk": true,
+              "singleApplied": 24,
+              "singleSamples": 24,
+              "burstApplied": 24,
+              "burstSamples": 24,
+              "singleImmediateApplied": 24,
+              "burstImmediateApplied": 24,
+              "singleVisibleByFirstFrame": 24,
+              "burstVisibleByFirstFrame": 24,
+              "singleValueImmediate": 24,
+              "burstValueImmediate": 24,
+              "singleNeverVisible": 0,
+              "burstNeverVisible": 0,
+              "longImmediateLabel": "50",
+              "longImmediateLabelOk": true
+            },
+            "chatFlow": {
+              "displayFailed": 0,
+              "displayOldLookupOk": true,
+              "displayLastLookupOk": true,
+              "displayLongRendered": true,
+              "receiveErrors": 0,
+              "receiveOldLookupOk": true,
+              "receiveLastLookupOk": true,
+              "appendPureLastConnected": true,
+              "appendSepOk": true,
+              "historyOk": true
+            },
+            "actions": {
+              "equipVerified": true,
+              "equipAllowAllTrue": true,
+              "equipRefreshCalls": [
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1
+              ],
+              "equipVisibleVerified": true,
+              "equipVisibleRefreshCalls": [
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1
+              ],
+              "restraintVerified": true,
+              "restraintRefreshCalls": [
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1
+              ],
+              "dialogBuildOrdered": true,
+              "directAllowAllTrue": true,
+              "appearanceMapEqual": true,
+              "appearanceMapFreshMap": true,
+              "appearanceMapFreshArray": true,
+              "sortEqual": true,
+              "sortReturnUndefined": true,
+              "dialogGridVerified": true,
+              "dialogGridRefreshCalls": [
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1
+              ]
+            }
+          },
+          "cacheBytes": 419298
+        },
+        "plainHeap": 57431456,
+        "oldHeap": 61627236
+      },
+      {
+        "startedAt": "2026-12-30T20:43:57.549Z",
+        "addonMode": false,
+        "variantsSpec": "candidate=file:dist/bco.user.js;v1.6.0=git:633fee1;plain=none",
+        "candidate": {
+          "bytes": 186148,
+          "sha256": "766bd2f35297dc0e33fb87a672d26b176481fff8dc0d298e744d95dcf8182081",
+          "ok": true,
+          "errors": 0,
+          "warnings": 0,
+          "startup": {
+            "status": "active",
+            "modules": 7,
+            "hooks": 16,
+            "patches": 0,
+            "registrations": 1,
+            "preload": 11
+          },
+          "integrity": {
+            "chat": {
+              "historyValue": "second history entry",
+              "historyFirst": "first history entry",
+              "historyBack": "second history entry",
+              "historyOk": true,
+              "senderKnown": true
+            },
+            "input": {
+              "labelOk": true,
+              "longHeightOk": true,
+              "singleApplied": 24,
+              "singleSamples": 24,
+              "burstApplied": 24,
+              "burstSamples": 24,
+              "singleImmediateApplied": 24,
+              "burstImmediateApplied": 24,
+              "singleVisibleByFirstFrame": 24,
+              "burstVisibleByFirstFrame": 24,
+              "singleValueImmediate": 24,
+              "burstValueImmediate": 24,
+              "singleNeverVisible": 0,
+              "burstNeverVisible": 0,
+              "longImmediateLabel": "50",
+              "longImmediateLabelOk": true
+            },
+            "chatFlow": {
+              "displayFailed": 0,
+              "displayOldLookupOk": true,
+              "displayLastLookupOk": true,
+              "displayLongRendered": true,
+              "receiveErrors": 0,
+              "receiveOldLookupOk": true,
+              "receiveLastLookupOk": true,
+              "appendPureLastConnected": true,
+              "appendSepOk": true,
+              "historyOk": true
+            },
+            "actions": {
+              "equipVerified": true,
+              "equipAllowAllTrue": true,
+              "equipRefreshCalls": [
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1
+              ],
+              "equipVisibleVerified": true,
+              "equipVisibleRefreshCalls": [
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1
+              ],
+              "restraintVerified": true,
+              "restraintRefreshCalls": [
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1
+              ],
+              "dialogBuildOrdered": true,
+              "directAllowAllTrue": true,
+              "appearanceMapEqual": true,
+              "appearanceMapFreshMap": true,
+              "appearanceMapFreshArray": true,
+              "sortEqual": true,
+              "sortReturnUndefined": true,
+              "dialogGridVerified": true,
+              "dialogGridRefreshCalls": [
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1
+              ]
+            }
+          },
+          "cacheBytes": 419298
+        },
+        "plainHeap": 53213872,
+        "oldHeap": 62218244
+      },
+      {
+        "startedAt": "2026-12-30T20:46:01.238Z",
+        "addonMode": false,
+        "variantsSpec": "v1.6.0=git:633fee1;plain=none;candidate=file:dist/bco.user.js",
+        "candidate": {
+          "bytes": 186148,
+          "sha256": "766bd2f35297dc0e33fb87a672d26b176481fff8dc0d298e744d95dcf8182081",
+          "ok": true,
+          "errors": 0,
+          "warnings": 0,
+          "startup": {
+            "status": "active",
+            "modules": 7,
+            "hooks": 16,
+            "patches": 0,
+            "registrations": 1,
+            "preload": 11
+          },
+          "integrity": {
+            "chat": {
+              "historyValue": "second history entry",
+              "historyFirst": "first history entry",
+              "historyBack": "second history entry",
+              "historyOk": true,
+              "senderKnown": true
+            },
+            "input": {
+              "labelOk": true,
+              "longHeightOk": true,
+              "singleApplied": 24,
+              "singleSamples": 24,
+              "burstApplied": 24,
+              "burstSamples": 24,
+              "singleImmediateApplied": 24,
+              "burstImmediateApplied": 24,
+              "singleVisibleByFirstFrame": 24,
+              "burstVisibleByFirstFrame": 24,
+              "singleValueImmediate": 24,
+              "burstValueImmediate": 24,
+              "singleNeverVisible": 0,
+              "burstNeverVisible": 0,
+              "longImmediateLabel": "50",
+              "longImmediateLabelOk": true
+            },
+            "chatFlow": {
+              "displayFailed": 0,
+              "displayOldLookupOk": true,
+              "displayLastLookupOk": true,
+              "displayLongRendered": true,
+              "receiveErrors": 0,
+              "receiveOldLookupOk": true,
+              "receiveLastLookupOk": true,
+              "appendPureLastConnected": true,
+              "appendSepOk": true,
+              "historyOk": true
+            },
+            "actions": {
+              "equipVerified": true,
+              "equipAllowAllTrue": true,
+              "equipRefreshCalls": [
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1
+              ],
+              "equipVisibleVerified": true,
+              "equipVisibleRefreshCalls": [
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1
+              ],
+              "restraintVerified": true,
+              "restraintRefreshCalls": [
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1
+              ],
+              "dialogBuildOrdered": true,
+              "directAllowAllTrue": true,
+              "appearanceMapEqual": true,
+              "appearanceMapFreshMap": true,
+              "appearanceMapFreshArray": true,
+              "sortEqual": true,
+              "sortReturnUndefined": true,
+              "dialogGridVerified": true,
+              "dialogGridRefreshCalls": [
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1
+              ]
+            }
+          },
+          "cacheBytes": 419298
+        },
+        "plainHeap": 58608448,
+        "oldHeap": 44776748
+      }
+    ],
+    "addon": [
+      {
+        "startedAt": "2026-12-30T20:35:33.898Z",
+        "addonMode": true,
+        "variantsSpec": "plain=none;v1.6.0=git:633fee1;candidate=file:dist/bco.user.js",
+        "candidate": {
+          "bytes": 186148,
+          "sha256": "766bd2f35297dc0e33fb87a672d26b176481fff8dc0d298e744d95dcf8182081",
+          "ok": true,
+          "errors": 0,
+          "warnings": 0,
+          "addonCheck": true,
+          "addonTargetsOk": 9,
+          "startupModules": 7,
+          "startupHooks": 16,
+          "externalTargets": 9,
+          "inputImmediateSingle": 24,
+          "inputImmediateBurst": 24
+        }
+      },
+      {
+        "startedAt": "2026-12-30T20:37:43.654Z",
+        "addonMode": true,
+        "variantsSpec": "plain=none;v1.6.0=git:633fee1;candidate=file:dist/bco.user.js",
+        "candidate": {
+          "bytes": 186148,
+          "sha256": "766bd2f35297dc0e33fb87a672d26b176481fff8dc0d298e744d95dcf8182081",
+          "ok": true,
+          "errors": 0,
+          "warnings": 0,
+          "addonCheck": true,
+          "addonTargetsOk": 9,
+          "startupModules": 7,
+          "startupHooks": 16,
+          "externalTargets": 9,
+          "inputImmediateSingle": 24,
+          "inputImmediateBurst": 24
+        }
+      },
+      {
+        "startedAt": "2026-12-30T20:39:49.609Z",
+        "addonMode": true,
+        "variantsSpec": "plain=none;v1.6.0=git:633fee1;candidate=file:dist/bco.user.js",
+        "candidate": {
+          "bytes": 186148,
+          "sha256": "766bd2f35297dc0e33fb87a672d26b176481fff8dc0d298e744d95dcf8182081",
+          "ok": true,
+          "errors": 0,
+          "warnings": 0,
+          "addonCheck": true,
+          "addonTargetsOk": 9,
+          "startupModules": 7,
+          "startupHooks": 16,
+          "externalTargets": 9,
+          "inputImmediateSingle": 24,
+          "inputImmediateBurst": 24
+        }
+      },
+      {
+        "startedAt": "2026-12-30T20:48:06.055Z",
+        "addonMode": true,
+        "variantsSpec": "candidate=file:dist/bco.user.js;v1.6.0=git:633fee1;plain=none",
+        "candidate": {
+          "bytes": 186148,
+          "sha256": "766bd2f35297dc0e33fb87a672d26b176481fff8dc0d298e744d95dcf8182081",
+          "ok": true,
+          "errors": 0,
+          "warnings": 0,
+          "addonCheck": true,
+          "addonTargetsOk": 9,
+          "startupModules": 7,
+          "startupHooks": 16,
+          "externalTargets": 9,
+          "inputImmediateSingle": 24,
+          "inputImmediateBurst": 24
+        }
+      }
+    ]
+  },
+  "main": {
+    "plain": {
+      "input immediate single": "120/120",
+      "input immediate burst": "120/120",
+      "input ttv single": {
+        "runMedians": [
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "meanOfRunMedians": 0,
+        "min": 0,
+        "max": 0,
+        "runP95s": [
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "meanOfRunP95": 0,
+        "p95Min": 0,
+        "p95Max": 0
+      },
+      "input ttv burst": {
+        "runMedians": [
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "meanOfRunMedians": 0,
+        "min": 0,
+        "max": 0,
+        "runP95s": [
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "meanOfRunP95": 0,
+        "p95Min": 0,
+        "p95Max": 0
+      },
+      "input sync single": {
+        "runMedians": [
+          1.7,
+          1.6,
+          1.6,
+          1.6,
+          1.6
+        ],
+        "meanOfRunMedians": 1.62,
+        "min": 1.6,
+        "max": 1.7,
+        "runP95s": [
+          2.3,
+          3.5,
+          2.5,
+          2.7,
+          4.3
+        ],
+        "meanOfRunP95": 3.06,
+        "p95Min": 2.3,
+        "p95Max": 4.3
+      },
+      "input sync burst": {
+        "runMedians": [
+          9,
+          9.7,
+          8,
+          8.2,
+          9.5
+        ],
+        "meanOfRunMedians": 8.88,
+        "min": 8,
+        "max": 9.7,
+        "runP95s": [
+          12,
+          12.5,
+          18,
+          11.7,
+          13.2
+        ],
+        "meanOfRunP95": 13.48,
+        "p95Min": 11.7,
+        "p95Max": 18
+      },
+      "append pure": {
+        "runMedians": [
+          0.4,
+          0.4,
+          0.4,
+          0.4,
+          0.4
+        ],
+        "meanOfRunMedians": 0.4,
+        "min": 0.4,
+        "max": 0.4,
+        "runP95s": [
+          0.6,
+          0.8,
+          0.7,
+          0.6,
+          0.5
+        ],
+        "meanOfRunP95": 0.64,
+        "p95Min": 0.5,
+        "p95Max": 0.8
+      },
+      "append lead sep": {
+        "runMedians": [
+          0.4,
+          0.4,
+          0.4,
+          0.4,
+          0.4
+        ],
+        "meanOfRunMedians": 0.4,
+        "min": 0.4,
+        "max": 0.4,
+        "runP95s": [
+          0.7,
+          0.8,
+          0.6,
+          0.7,
+          0.5
+        ],
+        "meanOfRunP95": 0.66,
+        "p95Min": 0.5,
+        "p95Max": 0.8
+      },
+      "message display": {
+        "runMedians": [
+          1.3,
+          1.1,
+          1.2,
+          1.2,
+          1.6
+        ],
+        "meanOfRunMedians": 1.28,
+        "min": 1.1,
+        "max": 1.6,
+        "runP95s": [
+          2,
+          2,
+          1.5,
+          2,
+          2.1
+        ],
+        "meanOfRunP95": 1.92,
+        "p95Min": 1.5,
+        "p95Max": 2.1
+      },
+      "message receive": {
+        "runMedians": [
+          1.6,
+          1.4,
+          1.6,
+          1.4,
+          1.5
+        ],
+        "meanOfRunMedians": 1.5,
+        "min": 1.4,
+        "max": 1.6,
+        "runP95s": [
+          7.2,
+          6.5,
+          2.4,
+          2.5,
+          2.7
+        ],
+        "meanOfRunP95": 4.26,
+        "p95Min": 2.4,
+        "p95Max": 7.2
+      },
+      "queue pump empty x2000": {
+        "runMedians": [
+          2.5,
+          2.4,
+          3.1,
+          2.7,
+          2.8
+        ],
+        "meanOfRunMedians": 2.7,
+        "min": 2.4,
+        "max": 3.1,
+        "runP95s": [
+          3.1,
+          3.1,
+          3.5,
+          2.9,
+          3.1
+        ],
+        "meanOfRunP95": 3.14,
+        "p95Min": 2.9,
+        "p95Max": 3.5
+      },
+      "ServerSend idle x2000": {
+        "runMedians": [
+          2,
+          2.2,
+          2.8,
+          2,
+          1.9
+        ],
+        "meanOfRunMedians": 2.18,
+        "min": 1.9,
+        "max": 2.8,
+        "runP95s": [
+          3.2,
+          3.1,
+          3.5,
+          2.7,
+          3.4
+        ],
+        "meanOfRunP95": 3.18,
+        "p95Min": 2.7,
+        "p95Max": 3.5
+      },
+      "equip total": {
+        "runMedians": [
+          88.2,
+          85.9,
+          88.9,
+          89.2,
+          91
+        ],
+        "meanOfRunMedians": 88.64,
+        "min": 85.9,
+        "max": 91,
+        "runP95s": [
+          97.6,
+          104,
+          110.7,
+          111.9,
+          110.1
+        ],
+        "meanOfRunP95": 106.86,
+        "p95Min": 97.6,
+        "p95Max": 111.9
+      },
+      "equip sync+frame": {
+        "runMedians": [
+          95.5,
+          90.6,
+          93.3,
+          103,
+          95.9
+        ],
+        "meanOfRunMedians": 95.66,
+        "min": 90.6,
+        "max": 103,
+        "runP95s": [
+          104.5,
+          97.2,
+          99.3,
+          116.9,
+          108.8
+        ],
+        "meanOfRunP95": 105.34,
+        "p95Min": 97.2,
+        "p95Max": 116.9
+      },
+      "equip CharacterRefresh": {
+        "runMedians": [
+          56.2,
+          56,
+          55.8,
+          58.3,
+          57.8
+        ],
+        "meanOfRunMedians": 56.82,
+        "min": 55.8,
+        "max": 58.3,
+        "runP95s": [
+          65.5,
+          57.6,
+          65.4,
+          64.4,
+          64.8
+        ],
+        "meanOfRunP95": 63.54,
+        "p95Min": 57.6,
+        "p95Max": 65.5
+      },
+      "equip DialogInventoryBuild": {
+        "runMedians": [
+          30.4,
+          29.8,
+          34.7,
+          33.3,
+          32.8
+        ],
+        "meanOfRunMedians": 32.2,
+        "min": 29.8,
+        "max": 34.7,
+        "runP95s": [
+          42.2,
+          46.4,
+          46.4,
+          48.7,
+          46
+        ],
+        "meanOfRunP95": 45.94,
+        "p95Min": 42.2,
+        "p95Max": 48.7
+      },
+      "dialog build repeat": {
+        "runMedians": [
+          32.9,
+          31.5,
+          32.4,
+          33.5,
+          32.1
+        ],
+        "meanOfRunMedians": 32.48,
+        "min": 31.5,
+        "max": 33.5,
+        "runP95s": [
+          35.8,
+          38.4,
+          41.1,
+          46.6,
+          41.3
+        ],
+        "meanOfRunP95": 40.64,
+        "p95Min": 35.8,
+        "p95Max": 46.6
+      },
+      "appearance map": {
+        "runMedians": [
+          27,
+          27.3,
+          29.8,
+          35.3,
+          32.9
+        ],
+        "meanOfRunMedians": 30.46,
+        "min": 27,
+        "max": 35.3,
+        "runP95s": [
+          31.4,
+          32.7,
+          35.1,
+          65,
+          43.6
+        ],
+        "meanOfRunP95": 41.56,
+        "p95Min": 31.4,
+        "p95Max": 65
+      },
+      "inventory sort": {
+        "runMedians": [
+          6.1,
+          6.9,
+          5.9,
+          6.5,
+          5.9
+        ],
+        "meanOfRunMedians": 6.26,
+        "min": 5.9,
+        "max": 6.9,
+        "runP95s": [
+          9.3,
+          8.5,
+          8.2,
+          9,
+          9.5
+        ],
+        "meanOfRunP95": 8.9,
+        "p95Min": 8.2,
+        "p95Max": 9.5
+      },
+      "selection total": {
+        "runMedians": [
+          35.1,
+          42,
+          34,
+          34.5,
+          35
+        ],
+        "meanOfRunMedians": 36.12,
+        "min": 34,
+        "max": 42,
+        "runP95s": [
+          42.1,
+          50.6,
+          36.5,
+          47.9,
+          53.1
+        ],
+        "meanOfRunP95": 46.04,
+        "p95Min": 36.5,
+        "p95Max": 53.1
+      },
+      "dialog grid total": {
+        "runMedians": [
+          122.3,
+          147.9,
+          117.4,
+          119.9,
+          124.2
+        ],
+        "meanOfRunMedians": 126.34,
+        "min": 117.4,
+        "max": 147.9,
+        "runP95s": [
+          135.8,
+          163.9,
+          133.2,
+          133.4,
+          153.6
+        ],
+        "meanOfRunP95": 143.98,
+        "p95Min": 133.2,
+        "p95Max": 163.9
+      },
+      "restraint approx total": {
+        "runMedians": [
+          130.7,
+          122.3,
+          141.3,
+          124.5,
+          118.3
+        ],
+        "meanOfRunMedians": 127.42,
+        "min": 118.3,
+        "max": 141.3,
+        "runP95s": [
+          154.9,
+          179.6,
+          176.2,
+          144.6,
+          134.9
+        ],
+        "meanOfRunP95": 158.04,
+        "p95Min": 134.9,
+        "p95Max": 179.6
+      },
+      "equip refresh calls": "min 1 max 1 (60 samples)",
+      "restraint refresh calls": "min 1 max 1 (60 samples)"
+    },
+    "v1.6.0": {
+      "input immediate single": "0/120",
+      "input immediate burst": "0/120",
+      "input ttv single": {
+        "runMedians": [
+          17.9,
+          18,
+          18.8,
+          18.7,
+          17.6
+        ],
+        "meanOfRunMedians": 18.2,
+        "min": 17.6,
+        "max": 18.8,
+        "runP95s": [
+          25.6,
+          60.5,
+          75.2,
+          20.8,
+          75.6
+        ],
+        "meanOfRunP95": 51.54,
+        "p95Min": 20.8,
+        "p95Max": 75.6
+      },
+      "input ttv burst": {
+        "runMedians": [
+          17.6,
+          17.9,
+          18.7,
+          18.1,
+          17.9
+        ],
+        "meanOfRunMedians": 18.04,
+        "min": 17.6,
+        "max": 18.7,
+        "runP95s": [
+          18.6,
+          65,
+          79.2,
+          20.9,
+          21.6
+        ],
+        "meanOfRunP95": 41.06,
+        "p95Min": 18.6,
+        "p95Max": 79.2
+      },
+      "input sync single": {
+        "runMedians": [
+          0,
+          0,
+          0.1,
+          0.1,
+          0
+        ],
+        "meanOfRunMedians": 0.04,
+        "min": 0,
+        "max": 0.1,
+        "runP95s": [
+          0.1,
+          0.1,
+          0.1,
+          0.2,
+          0.1
+        ],
+        "meanOfRunP95": 0.12,
+        "p95Min": 0.1,
+        "p95Max": 0.2
+      },
+      "input sync burst": {
+        "runMedians": [
+          0.3,
+          0.3,
+          0.3,
+          0.2,
+          0.3
+        ],
+        "meanOfRunMedians": 0.28,
+        "min": 0.2,
+        "max": 0.3,
+        "runP95s": [
+          0.3,
+          0.5,
+          0.4,
+          0.4,
+          0.3
+        ],
+        "meanOfRunP95": 0.38,
+        "p95Min": 0.3,
+        "p95Max": 0.5
+      },
+      "append pure": {
+        "runMedians": [
+          0.4,
+          0.4,
+          0.7,
+          0.4,
+          0.5
+        ],
+        "meanOfRunMedians": 0.48,
+        "min": 0.4,
+        "max": 0.7,
+        "runP95s": [
+          1,
+          1,
+          1.2,
+          0.9,
+          0.9
+        ],
+        "meanOfRunP95": 1,
+        "p95Min": 0.9,
+        "p95Max": 1.2
+      },
+      "append lead sep": {
+        "runMedians": [
+          0.4,
+          0.4,
+          0.6,
+          0.5,
+          0.5
+        ],
+        "meanOfRunMedians": 0.48,
+        "min": 0.4,
+        "max": 0.6,
+        "runP95s": [
+          0.8,
+          1,
+          1.3,
+          0.8,
+          1.1
+        ],
+        "meanOfRunP95": 1,
+        "p95Min": 0.8,
+        "p95Max": 1.3
+      },
+      "message display": {
+        "runMedians": [
+          1.9,
+          1.5,
+          2.2,
+          1.1,
+          1.2
+        ],
+        "meanOfRunMedians": 1.58,
+        "min": 1.1,
+        "max": 2.2,
+        "runP95s": [
+          6.6,
+          3.1,
+          4,
+          2.6,
+          2.7
+        ],
+        "meanOfRunP95": 3.8,
+        "p95Min": 2.6,
+        "p95Max": 6.6
+      },
+      "message receive": {
+        "runMedians": [
+          1.7,
+          1.7,
+          1.8,
+          1.5,
+          1.8
+        ],
+        "meanOfRunMedians": 1.7,
+        "min": 1.5,
+        "max": 1.8,
+        "runP95s": [
+          4.6,
+          4.7,
+          5,
+          4.3,
+          4.6
+        ],
+        "meanOfRunP95": 4.64,
+        "p95Min": 4.3,
+        "p95Max": 5
+      },
+      "queue pump empty x2000": {
+        "runMedians": [
+          2,
+          1.9,
+          2,
+          1.3,
+          1.7
+        ],
+        "meanOfRunMedians": 1.78,
+        "min": 1.3,
+        "max": 2,
+        "runP95s": [
+          2.7,
+          2.4,
+          2.6,
+          2.3,
+          2.1
+        ],
+        "meanOfRunP95": 2.42,
+        "p95Min": 2.1,
+        "p95Max": 2.7
+      },
+      "ServerSend idle x2000": {
+        "runMedians": [
+          5.8,
+          5.9,
+          7.3,
+          6.2,
+          6
+        ],
+        "meanOfRunMedians": 6.24,
+        "min": 5.8,
+        "max": 7.3,
+        "runP95s": [
+          12.9,
+          9.9,
+          8.8,
+          8.8,
+          8.7
+        ],
+        "meanOfRunP95": 9.82,
+        "p95Min": 8.7,
+        "p95Max": 12.9
+      },
+      "equip total": {
+        "runMedians": [
+          78.3,
+          74.7,
+          89.4,
+          76.5,
+          74.5
+        ],
+        "meanOfRunMedians": 78.68,
+        "min": 74.5,
+        "max": 89.4,
+        "runP95s": [
+          93.5,
+          78.9,
+          97.5,
+          99.5,
+          97.7
+        ],
+        "meanOfRunP95": 93.42,
+        "p95Min": 78.9,
+        "p95Max": 99.5
+      },
+      "equip sync+frame": {
+        "runMedians": [
+          80.7,
+          93.9,
+          90.1,
+          80.1,
+          85.3
+        ],
+        "meanOfRunMedians": 86.02,
+        "min": 80.1,
+        "max": 93.9,
+        "runP95s": [
+          87.2,
+          121.1,
+          119.9,
+          95.2,
+          114.7
+        ],
+        "meanOfRunP95": 107.62,
+        "p95Min": 87.2,
+        "p95Max": 121.1
+      },
+      "equip CharacterRefresh": {
+        "runMedians": [
+          59.5,
+          56.9,
+          63,
+          57.4,
+          57.5
+        ],
+        "meanOfRunMedians": 58.86,
+        "min": 56.9,
+        "max": 63,
+        "runP95s": [
+          62.5,
+          60.8,
+          68.7,
+          65.6,
+          67.6
+        ],
+        "meanOfRunP95": 65.04,
+        "p95Min": 60.8,
+        "p95Max": 68.7
+      },
+      "equip DialogInventoryBuild": {
+        "runMedians": [
+          21.6,
+          16.9,
+          23.9,
+          17.8,
+          16.3
+        ],
+        "meanOfRunMedians": 19.3,
+        "min": 16.3,
+        "max": 23.9,
+        "runP95s": [
+          32,
+          25.1,
+          28.6,
+          33.7,
+          29.6
+        ],
+        "meanOfRunP95": 29.8,
+        "p95Min": 25.1,
+        "p95Max": 33.7
+      },
+      "dialog build repeat": {
+        "runMedians": [
+          21.7,
+          20.4,
+          27.1,
+          21,
+          19.6
+        ],
+        "meanOfRunMedians": 21.96,
+        "min": 19.6,
+        "max": 27.1,
+        "runP95s": [
+          24.2,
+          20.9,
+          29.2,
+          24,
+          37
+        ],
+        "meanOfRunP95": 27.06,
+        "p95Min": 20.9,
+        "p95Max": 37
+      },
+      "appearance map": {
+        "runMedians": [
+          0.2,
+          0.3,
+          0.3,
+          0.2,
+          0.3
+        ],
+        "meanOfRunMedians": 0.26,
+        "min": 0.2,
+        "max": 0.3,
+        "runP95s": [
+          0.4,
+          0.4,
+          0.5,
+          0.4,
+          1.7
+        ],
+        "meanOfRunP95": 0.68,
+        "p95Min": 0.4,
+        "p95Max": 1.7
+      },
+      "inventory sort": {
+        "runMedians": [
+          0.3,
+          0.3,
+          0.4,
+          0.3,
+          0.3
+        ],
+        "meanOfRunMedians": 0.32,
+        "min": 0.3,
+        "max": 0.4,
+        "runP95s": [
+          0.4,
+          0.5,
+          0.6,
+          0.5,
+          0.4
+        ],
+        "meanOfRunP95": 0.48,
+        "p95Min": 0.4,
+        "p95Max": 0.6
+      },
+      "selection total": {
+        "runMedians": [
+          17.1,
+          20.6,
+          26.4,
+          21.3,
+          21.5
+        ],
+        "meanOfRunMedians": 21.38,
+        "min": 17.1,
+        "max": 26.4,
+        "runP95s": [
+          24.6,
+          24.3,
+          33.2,
+          25.8,
+          26.4
+        ],
+        "meanOfRunP95": 26.86,
+        "p95Min": 24.3,
+        "p95Max": 33.2
+      },
+      "dialog grid total": {
+        "runMedians": [
+          89,
+          93.8,
+          110.7,
+          92,
+          96.4
+        ],
+        "meanOfRunMedians": 96.38,
+        "min": 89,
+        "max": 110.7,
+        "runP95s": [
+          103.5,
+          148.6,
+          120,
+          108,
+          142.7
+        ],
+        "meanOfRunP95": 124.56,
+        "p95Min": 103.5,
+        "p95Max": 148.6
+      },
+      "restraint approx total": {
+        "runMedians": [
+          102.2,
+          100.9,
+          95.3,
+          95.8,
+          104.7
+        ],
+        "meanOfRunMedians": 99.78,
+        "min": 95.3,
+        "max": 104.7,
+        "runP95s": [
+          108.5,
+          112.5,
+          156.5,
+          119.1,
+          157.5
+        ],
+        "meanOfRunP95": 130.82,
+        "p95Min": 108.5,
+        "p95Max": 157.5
+      },
+      "equip refresh calls": "min 1 max 1 (60 samples)",
+      "restraint refresh calls": "min 1 max 1 (60 samples)"
+    },
+    "candidate": {
+      "input immediate single": "120/120",
+      "input immediate burst": "120/120",
+      "input ttv single": {
+        "runMedians": [
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "meanOfRunMedians": 0,
+        "min": 0,
+        "max": 0,
+        "runP95s": [
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "meanOfRunP95": 0,
+        "p95Min": 0,
+        "p95Max": 0
+      },
+      "input ttv burst": {
+        "runMedians": [
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "meanOfRunMedians": 0,
+        "min": 0,
+        "max": 0,
+        "runP95s": [
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "meanOfRunP95": 0,
+        "p95Min": 0,
+        "p95Max": 0
+      },
+      "input sync single": {
+        "runMedians": [
+          1.4,
+          1.6,
+          3,
+          1.8,
+          2.2
+        ],
+        "meanOfRunMedians": 2,
+        "min": 1.4,
+        "max": 3,
+        "runP95s": [
+          3,
+          2.3,
+          5.2,
+          3.7,
+          3.2
+        ],
+        "meanOfRunP95": 3.48,
+        "p95Min": 2.3,
+        "p95Max": 5.2
+      },
+      "input sync burst": {
+        "runMedians": [
+          9.3,
+          8.3,
+          10.8,
+          9.7,
+          9.4
+        ],
+        "meanOfRunMedians": 9.5,
+        "min": 8.3,
+        "max": 10.8,
+        "runP95s": [
+          12.7,
+          10.2,
+          25.8,
+          13.9,
+          13.6
+        ],
+        "meanOfRunP95": 15.24,
+        "p95Min": 10.2,
+        "p95Max": 25.8
+      },
+      "append pure": {
+        "runMedians": [
+          0.5,
+          0.4,
+          0.7,
+          0.4,
+          0.5
+        ],
+        "meanOfRunMedians": 0.5,
+        "min": 0.4,
+        "max": 0.7,
+        "runP95s": [
+          0.8,
+          1,
+          1.3,
+          1,
+          0.9
+        ],
+        "meanOfRunP95": 1,
+        "p95Min": 0.8,
+        "p95Max": 1.3
+      },
+      "append lead sep": {
+        "runMedians": [
+          0.5,
+          0.5,
+          0.7,
+          0.5,
+          0.5
+        ],
+        "meanOfRunMedians": 0.54,
+        "min": 0.5,
+        "max": 0.7,
+        "runP95s": [
+          0.9,
+          1.4,
+          0.9,
+          1.3,
+          0.8
+        ],
+        "meanOfRunP95": 1.06,
+        "p95Min": 0.8,
+        "p95Max": 1.4
+      },
+      "message display": {
+        "runMedians": [
+          1.2,
+          1.1,
+          2,
+          1.1,
+          1.5
+        ],
+        "meanOfRunMedians": 1.38,
+        "min": 1.1,
+        "max": 2,
+        "runP95s": [
+          3,
+          2.5,
+          5.1,
+          2.2,
+          3.1
+        ],
+        "meanOfRunP95": 3.18,
+        "p95Min": 2.2,
+        "p95Max": 5.1
+      },
+      "message receive": {
+        "runMedians": [
+          2.1,
+          1.3,
+          2.6,
+          1.6,
+          1.4
+        ],
+        "meanOfRunMedians": 1.8,
+        "min": 1.3,
+        "max": 2.6,
+        "runP95s": [
+          5,
+          5.8,
+          6.7,
+          4.7,
+          4.8
+        ],
+        "meanOfRunP95": 5.4,
+        "p95Min": 4.7,
+        "p95Max": 6.7
+      },
+      "queue pump empty x2000": {
+        "runMedians": [
+          1.7,
+          1.8,
+          1.7,
+          1.8,
+          1.8
+        ],
+        "meanOfRunMedians": 1.76,
+        "min": 1.7,
+        "max": 1.8,
+        "runP95s": [
+          2.2,
+          2.3,
+          2.2,
+          2.1,
+          2
+        ],
+        "meanOfRunP95": 2.16,
+        "p95Min": 2,
+        "p95Max": 2.3
+      },
+      "ServerSend idle x2000": {
+        "runMedians": [
+          6.9,
+          6,
+          7.7,
+          6.1,
+          6.1
+        ],
+        "meanOfRunMedians": 6.56,
+        "min": 6,
+        "max": 7.7,
+        "runP95s": [
+          9.4,
+          7.8,
+          11.2,
+          8.1,
+          9.8
+        ],
+        "meanOfRunP95": 9.26,
+        "p95Min": 7.8,
+        "p95Max": 11.2
+      },
+      "equip total": {
+        "runMedians": [
+          78.9,
+          75.6,
+          100.3,
+          80.5,
+          76.4
+        ],
+        "meanOfRunMedians": 82.34,
+        "min": 75.6,
+        "max": 100.3,
+        "runP95s": [
+          100.8,
+          80.4,
+          150.5,
+          90.4,
+          107.1
+        ],
+        "meanOfRunP95": 105.84,
+        "p95Min": 80.4,
+        "p95Max": 150.5
+      },
+      "equip sync+frame": {
+        "runMedians": [
+          94.7,
+          104,
+          96.8,
+          80.5,
+          84
+        ],
+        "meanOfRunMedians": 92,
+        "min": 80.5,
+        "max": 104,
+        "runP95s": [
+          107,
+          152.3,
+          114.2,
+          112.6,
+          112.1
+        ],
+        "meanOfRunP95": 119.64,
+        "p95Min": 107,
+        "p95Max": 152.3
+      },
+      "equip CharacterRefresh": {
+        "runMedians": [
+          56.6,
+          57.4,
+          70,
+          60,
+          57
+        ],
+        "meanOfRunMedians": 60.2,
+        "min": 56.6,
+        "max": 70,
+        "runP95s": [
+          63.7,
+          64.9,
+          92.6,
+          64.7,
+          75.6
+        ],
+        "meanOfRunP95": 72.3,
+        "p95Min": 63.7,
+        "p95Max": 92.6
+      },
+      "equip DialogInventoryBuild": {
+        "runMedians": [
+          20.2,
+          18.4,
+          29.2,
+          20.1,
+          18.7
+        ],
+        "meanOfRunMedians": 21.32,
+        "min": 18.4,
+        "max": 29.2,
+        "runP95s": [
+          43.7,
+          23.4,
+          56.5,
+          29.5,
+          30.7
+        ],
+        "meanOfRunP95": 36.76,
+        "p95Min": 23.4,
+        "p95Max": 56.5
+      },
+      "dialog build repeat": {
+        "runMedians": [
+          20.5,
+          20.9,
+          23.4,
+          20.1,
+          20.7
+        ],
+        "meanOfRunMedians": 21.12,
+        "min": 20.1,
+        "max": 23.4,
+        "runP95s": [
+          34,
+          25.8,
+          28,
+          38.2,
+          26.4
+        ],
+        "meanOfRunP95": 30.48,
+        "p95Min": 25.8,
+        "p95Max": 38.2
+      },
+      "appearance map": {
+        "runMedians": [
+          0.2,
+          0.3,
+          0.2,
+          0.2,
+          0.3
+        ],
+        "meanOfRunMedians": 0.24,
+        "min": 0.2,
+        "max": 0.3,
+        "runP95s": [
+          0.6,
+          0.4,
+          0.3,
+          0.4,
+          0.5
+        ],
+        "meanOfRunP95": 0.44,
+        "p95Min": 0.3,
+        "p95Max": 0.6
+      },
+      "inventory sort": {
+        "runMedians": [
+          0.6,
+          0.3,
+          0.5,
+          0.3,
+          0.3
+        ],
+        "meanOfRunMedians": 0.4,
+        "min": 0.3,
+        "max": 0.6,
+        "runP95s": [
+          0.9,
+          0.5,
+          0.6,
+          0.4,
+          0.4
+        ],
+        "meanOfRunP95": 0.56,
+        "p95Min": 0.4,
+        "p95Max": 0.9
+      },
+      "selection total": {
+        "runMedians": [
+          20.5,
+          24.8,
+          22.2,
+          21.4,
+          20.7
+        ],
+        "meanOfRunMedians": 21.92,
+        "min": 20.5,
+        "max": 24.8,
+        "runP95s": [
+          23.3,
+          30.1,
+          27.6,
+          26.5,
+          22.1
+        ],
+        "meanOfRunP95": 25.92,
+        "p95Min": 22.1,
+        "p95Max": 30.1
+      },
+      "dialog grid total": {
+        "runMedians": [
+          109,
+          117.3,
+          105.6,
+          91.8,
+          95.2
+        ],
+        "meanOfRunMedians": 103.78,
+        "min": 91.8,
+        "max": 117.3,
+        "runP95s": [
+          142.9,
+          184.6,
+          124.3,
+          99.2,
+          116.5
+        ],
+        "meanOfRunP95": 133.5,
+        "p95Min": 99.2,
+        "p95Max": 184.6
+      },
+      "restraint approx total": {
+        "runMedians": [
+          119.2,
+          107.7,
+          107.2,
+          103.6,
+          97.1
+        ],
+        "meanOfRunMedians": 106.96,
+        "min": 97.1,
+        "max": 119.2,
+        "runP95s": [
+          181.8,
+          172.9,
+          147.1,
+          144.6,
+          103.3
+        ],
+        "meanOfRunP95": 149.94,
+        "p95Min": 103.3,
+        "p95Max": 181.8
+      },
+      "equip refresh calls": "min 1 max 1 (60 samples)",
+      "restraint refresh calls": "min 1 max 1 (60 samples)"
+    }
+  },
+  "addon": {
+    "plain": {
+      "input immediate single": "96/96",
+      "input immediate burst": "96/96",
+      "input ttv single": {
+        "runMedians": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "meanOfRunMedians": 0,
+        "min": 0,
+        "max": 0,
+        "runP95s": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "meanOfRunP95": 0,
+        "p95Min": 0,
+        "p95Max": 0
+      },
+      "input ttv burst": {
+        "runMedians": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "meanOfRunMedians": 0,
+        "min": 0,
+        "max": 0,
+        "runP95s": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "meanOfRunP95": 0,
+        "p95Min": 0,
+        "p95Max": 0
+      },
+      "input sync single": {
+        "runMedians": [
+          1.7,
+          1.5,
+          1.6,
+          1.7
+        ],
+        "meanOfRunMedians": 1.63,
+        "min": 1.5,
+        "max": 1.7,
+        "runP95s": [
+          2.3,
+          2.2,
+          2.9,
+          2.4
+        ],
+        "meanOfRunP95": 2.45,
+        "p95Min": 2.2,
+        "p95Max": 2.9
+      },
+      "input sync burst": {
+        "runMedians": [
+          8.3,
+          8.2,
+          7.9,
+          8.2
+        ],
+        "meanOfRunMedians": 8.15,
+        "min": 7.9,
+        "max": 8.3,
+        "runP95s": [
+          11,
+          10.1,
+          15.4,
+          9
+        ],
+        "meanOfRunP95": 11.38,
+        "p95Min": 9,
+        "p95Max": 15.4
+      },
+      "append pure": {
+        "runMedians": [
+          0.4,
+          0.3,
+          0.4,
+          0.5
+        ],
+        "meanOfRunMedians": 0.4,
+        "min": 0.3,
+        "max": 0.5,
+        "runP95s": [
+          0.4,
+          0.5,
+          0.4,
+          0.7
+        ],
+        "meanOfRunP95": 0.5,
+        "p95Min": 0.4,
+        "p95Max": 0.7
+      },
+      "append lead sep": {
+        "runMedians": [
+          0.4,
+          0.4,
+          0.4,
+          0.6
+        ],
+        "meanOfRunMedians": 0.45,
+        "min": 0.4,
+        "max": 0.6,
+        "runP95s": [
+          0.5,
+          0.4,
+          0.5,
+          0.7
+        ],
+        "meanOfRunP95": 0.52,
+        "p95Min": 0.4,
+        "p95Max": 0.7
+      },
+      "message display": {
+        "runMedians": [
+          1,
+          0.9,
+          1,
+          1.2
+        ],
+        "meanOfRunMedians": 1.02,
+        "min": 0.9,
+        "max": 1.2,
+        "runP95s": [
+          2.1,
+          1.1,
+          1.1,
+          2.2
+        ],
+        "meanOfRunP95": 1.63,
+        "p95Min": 1.1,
+        "p95Max": 2.2
+      },
+      "message receive": {
+        "runMedians": [
+          1.2,
+          1.1,
+          1.6,
+          1.2
+        ],
+        "meanOfRunMedians": 1.27,
+        "min": 1.1,
+        "max": 1.6,
+        "runP95s": [
+          2.3,
+          1.8,
+          2.4,
+          2
+        ],
+        "meanOfRunP95": 2.13,
+        "p95Min": 1.8,
+        "p95Max": 2.4
+      },
+      "queue pump empty x2000": {
+        "runMedians": [
+          3.2,
+          2.8,
+          2.5,
+          3.4
+        ],
+        "meanOfRunMedians": 2.98,
+        "min": 2.5,
+        "max": 3.4,
+        "runP95s": [
+          4.1,
+          3.8,
+          3.6,
+          4.3
+        ],
+        "meanOfRunP95": 3.95,
+        "p95Min": 3.6,
+        "p95Max": 4.3
+      },
+      "ServerSend idle x2000": {
+        "runMedians": [
+          2.5,
+          1.8,
+          1.8,
+          1.9
+        ],
+        "meanOfRunMedians": 2,
+        "min": 1.8,
+        "max": 2.5,
+        "runP95s": [
+          3.2,
+          2.1,
+          2.3,
+          2.2
+        ],
+        "meanOfRunP95": 2.45,
+        "p95Min": 2.1,
+        "p95Max": 3.2
+      },
+      "equip total": {
+        "runMedians": [
+          87.7,
+          83.6,
+          83.8,
+          87.2
+        ],
+        "meanOfRunMedians": 85.58,
+        "min": 83.6,
+        "max": 87.7,
+        "runP95s": [
+          107.4,
+          95.1,
+          108.1,
+          104.7
+        ],
+        "meanOfRunP95": 103.83,
+        "p95Min": 95.1,
+        "p95Max": 108.1
+      },
+      "equip sync+frame": {
+        "runMedians": [
+          90.5,
+          94.9,
+          85.9,
+          92.3
+        ],
+        "meanOfRunMedians": 90.9,
+        "min": 85.9,
+        "max": 94.9,
+        "runP95s": [
+          100.9,
+          106.2,
+          98,
+          110.8
+        ],
+        "meanOfRunP95": 103.98,
+        "p95Min": 98,
+        "p95Max": 110.8
+      },
+      "equip CharacterRefresh": {
+        "runMedians": [
+          56.6,
+          52.8,
+          53.2,
+          55.4
+        ],
+        "meanOfRunMedians": 54.5,
+        "min": 52.8,
+        "max": 56.6,
+        "runP95s": [
+          65.8,
+          54.9,
+          61.1,
+          59.1
+        ],
+        "meanOfRunP95": 60.22,
+        "p95Min": 54.9,
+        "p95Max": 65.8
+      },
+      "equip DialogInventoryBuild": {
+        "runMedians": [
+          33.8,
+          30.3,
+          30.5,
+          32.2
+        ],
+        "meanOfRunMedians": 31.7,
+        "min": 30.3,
+        "max": 33.8,
+        "runP95s": [
+          41.3,
+          41.6,
+          52.1,
+          45.3
+        ],
+        "meanOfRunP95": 45.08,
+        "p95Min": 41.3,
+        "p95Max": 52.1
+      },
+      "dialog build repeat": {
+        "runMedians": [
+          36.3,
+          35.6,
+          26.5,
+          31.9
+        ],
+        "meanOfRunMedians": 32.58,
+        "min": 26.5,
+        "max": 36.3,
+        "runP95s": [
+          48.8,
+          50.6,
+          38.2,
+          42.9
+        ],
+        "meanOfRunP95": 45.13,
+        "p95Min": 38.2,
+        "p95Max": 50.6
+      },
+      "appearance map": {
+        "runMedians": [
+          36.1,
+          44.5,
+          31.9,
+          33
+        ],
+        "meanOfRunMedians": 36.38,
+        "min": 31.9,
+        "max": 44.5,
+        "runP95s": [
+          47.3,
+          54,
+          44.1,
+          39.9
+        ],
+        "meanOfRunP95": 46.33,
+        "p95Min": 39.9,
+        "p95Max": 54
+      },
+      "inventory sort": {
+        "runMedians": [
+          6.8,
+          8.6,
+          5.6,
+          5.9
+        ],
+        "meanOfRunMedians": 6.73,
+        "min": 5.6,
+        "max": 8.6,
+        "runP95s": [
+          7.9,
+          10.3,
+          7.6,
+          6.4
+        ],
+        "meanOfRunP95": 8.05,
+        "p95Min": 6.4,
+        "p95Max": 10.3
+      },
+      "selection total": {
+        "runMedians": [
+          34.6,
+          34.6,
+          28.5,
+          32.4
+        ],
+        "meanOfRunMedians": 32.53,
+        "min": 28.5,
+        "max": 34.6,
+        "runP95s": [
+          39.6,
+          51.7,
+          33.5,
+          44.2
+        ],
+        "meanOfRunP95": 42.25,
+        "p95Min": 33.5,
+        "p95Max": 51.7
+      },
+      "dialog grid total": {
+        "runMedians": [
+          116.8,
+          132.3,
+          106.5,
+          120
+        ],
+        "meanOfRunMedians": 118.9,
+        "min": 106.5,
+        "max": 132.3,
+        "runP95s": [
+          140.7,
+          156,
+          117.9,
+          149.6
+        ],
+        "meanOfRunP95": 141.05,
+        "p95Min": 117.9,
+        "p95Max": 156
+      },
+      "restraint approx total": {
+        "runMedians": [
+          127.7,
+          113.2,
+          115.4,
+          126.7
+        ],
+        "meanOfRunMedians": 120.75,
+        "min": 113.2,
+        "max": 127.7,
+        "runP95s": [
+          162.2,
+          136.6,
+          127,
+          165
+        ],
+        "meanOfRunP95": 147.7,
+        "p95Min": 127,
+        "p95Max": 165
+      },
+      "equip refresh calls": "min 1 max 1 (48 samples)",
+      "restraint refresh calls": "min 1 max 1 (48 samples)"
+    },
+    "v1.6.0": {
+      "input immediate single": "96/96",
+      "input immediate burst": "96/96",
+      "input ttv single": {
+        "runMedians": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "meanOfRunMedians": 0,
+        "min": 0,
+        "max": 0,
+        "runP95s": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "meanOfRunP95": 0,
+        "p95Min": 0,
+        "p95Max": 0
+      },
+      "input ttv burst": {
+        "runMedians": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "meanOfRunMedians": 0,
+        "min": 0,
+        "max": 0,
+        "runP95s": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "meanOfRunP95": 0,
+        "p95Min": 0,
+        "p95Max": 0
+      },
+      "input sync single": {
+        "runMedians": [
+          1.5,
+          1.5,
+          1.8,
+          1.6
+        ],
+        "meanOfRunMedians": 1.6,
+        "min": 1.5,
+        "max": 1.8,
+        "runP95s": [
+          2.2,
+          2.8,
+          3.9,
+          3.4
+        ],
+        "meanOfRunP95": 3.08,
+        "p95Min": 2.2,
+        "p95Max": 3.9
+      },
+      "input sync burst": {
+        "runMedians": [
+          8.6,
+          9.2,
+          8.1,
+          8.3
+        ],
+        "meanOfRunMedians": 8.55,
+        "min": 8.1,
+        "max": 9.2,
+        "runP95s": [
+          9.7,
+          14.1,
+          16.3,
+          18.4
+        ],
+        "meanOfRunP95": 14.62,
+        "p95Min": 9.7,
+        "p95Max": 18.4
+      },
+      "append pure": {
+        "runMedians": [
+          0.4,
+          0.4,
+          0.4,
+          0.5
+        ],
+        "meanOfRunMedians": 0.43,
+        "min": 0.4,
+        "max": 0.5,
+        "runP95s": [
+          0.7,
+          0.7,
+          0.9,
+          1.1
+        ],
+        "meanOfRunP95": 0.85,
+        "p95Min": 0.7,
+        "p95Max": 1.1
+      },
+      "append lead sep": {
+        "runMedians": [
+          0.4,
+          0.4,
+          0.4,
+          0.4
+        ],
+        "meanOfRunMedians": 0.4,
+        "min": 0.4,
+        "max": 0.4,
+        "runP95s": [
+          0.7,
+          0.5,
+          0.5,
+          1
+        ],
+        "meanOfRunP95": 0.68,
+        "p95Min": 0.5,
+        "p95Max": 1
+      },
+      "message display": {
+        "runMedians": [
+          1.3,
+          2.1,
+          1,
+          1.4
+        ],
+        "meanOfRunMedians": 1.45,
+        "min": 1,
+        "max": 2.1,
+        "runP95s": [
+          2.4,
+          4.3,
+          2.1,
+          2.7
+        ],
+        "meanOfRunP95": 2.88,
+        "p95Min": 2.1,
+        "p95Max": 4.3
+      },
+      "message receive": {
+        "runMedians": [
+          1.9,
+          1.3,
+          1.2,
+          1.9
+        ],
+        "meanOfRunMedians": 1.58,
+        "min": 1.2,
+        "max": 1.9,
+        "runP95s": [
+          5.4,
+          4.4,
+          4.5,
+          4.7
+        ],
+        "meanOfRunP95": 4.75,
+        "p95Min": 4.4,
+        "p95Max": 5.4
+      },
+      "queue pump empty x2000": {
+        "runMedians": [
+          3.8,
+          3.7,
+          4.9,
+          5.5
+        ],
+        "meanOfRunMedians": 4.47,
+        "min": 3.7,
+        "max": 5.5,
+        "runP95s": [
+          5.4,
+          5.6,
+          6.3,
+          6.5
+        ],
+        "meanOfRunP95": 5.95,
+        "p95Min": 5.4,
+        "p95Max": 6.5
+      },
+      "ServerSend idle x2000": {
+        "runMedians": [
+          6.9,
+          5.8,
+          5.3,
+          6.6
+        ],
+        "meanOfRunMedians": 6.15,
+        "min": 5.3,
+        "max": 6.9,
+        "runP95s": [
+          9,
+          10.6,
+          9.9,
+          10.7
+        ],
+        "meanOfRunP95": 10.05,
+        "p95Min": 9,
+        "p95Max": 10.7
+      },
+      "equip total": {
+        "runMedians": [
+          84.5,
+          84.3,
+          82.4,
+          89.9
+        ],
+        "meanOfRunMedians": 85.28,
+        "min": 82.4,
+        "max": 89.9,
+        "runP95s": [
+          112.8,
+          104.5,
+          105.4,
+          106.3
+        ],
+        "meanOfRunP95": 107.25,
+        "p95Min": 104.5,
+        "p95Max": 112.8
+      },
+      "equip sync+frame": {
+        "runMedians": [
+          96.3,
+          88,
+          110,
+          92.2
+        ],
+        "meanOfRunMedians": 96.63,
+        "min": 88,
+        "max": 110,
+        "runP95s": [
+          108.7,
+          98.4,
+          153.8,
+          104.7
+        ],
+        "meanOfRunP95": 116.4,
+        "p95Min": 98.4,
+        "p95Max": 153.8
+      },
+      "equip CharacterRefresh": {
+        "runMedians": [
+          54.4,
+          52.9,
+          52.8,
+          58.9
+        ],
+        "meanOfRunMedians": 54.75,
+        "min": 52.8,
+        "max": 58.9,
+        "runP95s": [
+          66.7,
+          55.6,
+          57.8,
+          65.7
+        ],
+        "meanOfRunP95": 61.45,
+        "p95Min": 55.6,
+        "p95Max": 66.7
+      },
+      "equip DialogInventoryBuild": {
+        "runMedians": [
+          30.5,
+          31,
+          28.8,
+          31.6
+        ],
+        "meanOfRunMedians": 30.48,
+        "min": 28.8,
+        "max": 31.6,
+        "runP95s": [
+          45.6,
+          49.5,
+          51.7,
+          44.8
+        ],
+        "meanOfRunP95": 47.9,
+        "p95Min": 44.8,
+        "p95Max": 51.7
+      },
+      "dialog build repeat": {
+        "runMedians": [
+          29.4,
+          29.5,
+          31.9,
+          32.3
+        ],
+        "meanOfRunMedians": 30.78,
+        "min": 29.4,
+        "max": 32.3,
+        "runP95s": [
+          61.3,
+          37,
+          39.3,
+          47.3
+        ],
+        "meanOfRunP95": 46.22,
+        "p95Min": 37,
+        "p95Max": 61.3
+      },
+      "appearance map": {
+        "runMedians": [
+          34,
+          35.9,
+          31.1,
+          34.1
+        ],
+        "meanOfRunMedians": 33.78,
+        "min": 31.1,
+        "max": 35.9,
+        "runP95s": [
+          38.6,
+          42.6,
+          44,
+          39.7
+        ],
+        "meanOfRunP95": 41.23,
+        "p95Min": 38.6,
+        "p95Max": 44
+      },
+      "inventory sort": {
+        "runMedians": [
+          5.6,
+          5.6,
+          5.7,
+          6
+        ],
+        "meanOfRunMedians": 5.73,
+        "min": 5.6,
+        "max": 6,
+        "runP95s": [
+          7.3,
+          6.4,
+          5.9,
+          7.2
+        ],
+        "meanOfRunP95": 6.7,
+        "p95Min": 5.9,
+        "p95Max": 7.3
+      },
+      "selection total": {
+        "runMedians": [
+          34,
+          33.4,
+          31,
+          34
+        ],
+        "meanOfRunMedians": 33.1,
+        "min": 31,
+        "max": 34,
+        "runP95s": [
+          38.1,
+          45.8,
+          34.6,
+          38.6
+        ],
+        "meanOfRunP95": 39.28,
+        "p95Min": 34.6,
+        "p95Max": 45.8
+      },
+      "dialog grid total": {
+        "runMedians": [
+          118.4,
+          114.8,
+          110.8,
+          125.2
+        ],
+        "meanOfRunMedians": 117.3,
+        "min": 110.8,
+        "max": 125.2,
+        "runP95s": [
+          140.9,
+          134.6,
+          126.6,
+          150.6
+        ],
+        "meanOfRunP95": 138.18,
+        "p95Min": 126.6,
+        "p95Max": 150.6
+      },
+      "restraint approx total": {
+        "runMedians": [
+          127.8,
+          111.7,
+          158.8,
+          128.9
+        ],
+        "meanOfRunMedians": 131.8,
+        "min": 111.7,
+        "max": 158.8,
+        "runP95s": [
+          136.2,
+          133.1,
+          166.6,
+          153.5
+        ],
+        "meanOfRunP95": 147.35,
+        "p95Min": 133.1,
+        "p95Max": 166.6
+      },
+      "equip refresh calls": "min 1 max 1 (48 samples)",
+      "restraint refresh calls": "min 1 max 1 (48 samples)"
+    },
+    "candidate": {
+      "input immediate single": "96/96",
+      "input immediate burst": "96/96",
+      "input ttv single": {
+        "runMedians": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "meanOfRunMedians": 0,
+        "min": 0,
+        "max": 0,
+        "runP95s": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "meanOfRunP95": 0,
+        "p95Min": 0,
+        "p95Max": 0
+      },
+      "input ttv burst": {
+        "runMedians": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "meanOfRunMedians": 0,
+        "min": 0,
+        "max": 0,
+        "runP95s": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "meanOfRunP95": 0,
+        "p95Min": 0,
+        "p95Max": 0
+      },
+      "input sync single": {
+        "runMedians": [
+          1.5,
+          1.7,
+          2.5,
+          1.5
+        ],
+        "meanOfRunMedians": 1.8,
+        "min": 1.5,
+        "max": 2.5,
+        "runP95s": [
+          2.6,
+          4.2,
+          3.2,
+          2.9
+        ],
+        "meanOfRunP95": 3.23,
+        "p95Min": 2.6,
+        "p95Max": 4.2
+      },
+      "input sync burst": {
+        "runMedians": [
+          8,
+          8.1,
+          9.1,
+          8.5
+        ],
+        "meanOfRunMedians": 8.43,
+        "min": 8,
+        "max": 9.1,
+        "runP95s": [
+          9.3,
+          13.3,
+          13.4,
+          16
+        ],
+        "meanOfRunP95": 13,
+        "p95Min": 9.3,
+        "p95Max": 16
+      },
+      "append pure": {
+        "runMedians": [
+          0.4,
+          0.4,
+          0.4,
+          0.4
+        ],
+        "meanOfRunMedians": 0.4,
+        "min": 0.4,
+        "max": 0.4,
+        "runP95s": [
+          0.6,
+          0.6,
+          1.1,
+          0.6
+        ],
+        "meanOfRunP95": 0.73,
+        "p95Min": 0.6,
+        "p95Max": 1.1
+      },
+      "append lead sep": {
+        "runMedians": [
+          0.4,
+          0.4,
+          0.4,
+          0.4
+        ],
+        "meanOfRunMedians": 0.4,
+        "min": 0.4,
+        "max": 0.4,
+        "runP95s": [
+          0.5,
+          0.6,
+          1,
+          0.8
+        ],
+        "meanOfRunP95": 0.73,
+        "p95Min": 0.5,
+        "p95Max": 1
+      },
+      "message display": {
+        "runMedians": [
+          1,
+          0.9,
+          1.1,
+          1
+        ],
+        "meanOfRunMedians": 1,
+        "min": 0.9,
+        "max": 1.1,
+        "runP95s": [
+          2.3,
+          2.2,
+          2.7,
+          2.2
+        ],
+        "meanOfRunP95": 2.35,
+        "p95Min": 2.2,
+        "p95Max": 2.7
+      },
+      "message receive": {
+        "runMedians": [
+          1.2,
+          1.3,
+          1.5,
+          1.2
+        ],
+        "meanOfRunMedians": 1.3,
+        "min": 1.2,
+        "max": 1.5,
+        "runP95s": [
+          5.6,
+          5.3,
+          5.4,
+          5.4
+        ],
+        "meanOfRunP95": 5.42,
+        "p95Min": 5.3,
+        "p95Max": 5.6
+      },
+      "queue pump empty x2000": {
+        "runMedians": [
+          4.3,
+          3.6,
+          5.3,
+          7.1
+        ],
+        "meanOfRunMedians": 5.07,
+        "min": 3.6,
+        "max": 7.1,
+        "runP95s": [
+          5.3,
+          4.9,
+          6.4,
+          17.9
+        ],
+        "meanOfRunP95": 8.63,
+        "p95Min": 4.9,
+        "p95Max": 17.9
+      },
+      "ServerSend idle x2000": {
+        "runMedians": [
+          5.2,
+          5.1,
+          5.5,
+          7.9
+        ],
+        "meanOfRunMedians": 5.93,
+        "min": 5.1,
+        "max": 7.9,
+        "runP95s": [
+          7.6,
+          8.4,
+          7,
+          14.1
+        ],
+        "meanOfRunP95": 9.28,
+        "p95Min": 7,
+        "p95Max": 14.1
+      },
+      "equip total": {
+        "runMedians": [
+          83.2,
+          81.2,
+          90.1,
+          93.9
+        ],
+        "meanOfRunMedians": 87.1,
+        "min": 81.2,
+        "max": 93.9,
+        "runP95s": [
+          108.5,
+          97,
+          111.7,
+          104.5
+        ],
+        "meanOfRunP95": 105.43,
+        "p95Min": 97,
+        "p95Max": 111.7
+      },
+      "equip sync+frame": {
+        "runMedians": [
+          84.3,
+          83.7,
+          94.3,
+          89.1
+        ],
+        "meanOfRunMedians": 87.85,
+        "min": 83.7,
+        "max": 94.3,
+        "runP95s": [
+          94.6,
+          94.2,
+          108.7,
+          100
+        ],
+        "meanOfRunP95": 99.38,
+        "p95Min": 94.2,
+        "p95Max": 108.7
+      },
+      "equip CharacterRefresh": {
+        "runMedians": [
+          52.8,
+          52.4,
+          55.4,
+          56.1
+        ],
+        "meanOfRunMedians": 54.18,
+        "min": 52.4,
+        "max": 56.1,
+        "runP95s": [
+          59.2,
+          54.8,
+          61.2,
+          60.5
+        ],
+        "meanOfRunP95": 58.93,
+        "p95Min": 54.8,
+        "p95Max": 61.2
+      },
+      "equip DialogInventoryBuild": {
+        "runMedians": [
+          28.6,
+          28.4,
+          33.6,
+          37.5
+        ],
+        "meanOfRunMedians": 32.03,
+        "min": 28.4,
+        "max": 37.5,
+        "runP95s": [
+          53.1,
+          42.2,
+          51.3,
+          51.6
+        ],
+        "meanOfRunP95": 49.55,
+        "p95Min": 42.2,
+        "p95Max": 53.1
+      },
+      "dialog build repeat": {
+        "runMedians": [
+          28.7,
+          29.6,
+          31.5,
+          38.5
+        ],
+        "meanOfRunMedians": 32.08,
+        "min": 28.7,
+        "max": 38.5,
+        "runP95s": [
+          34.5,
+          47.4,
+          44.7,
+          49.2
+        ],
+        "meanOfRunP95": 43.95,
+        "p95Min": 34.5,
+        "p95Max": 49.2
+      },
+      "appearance map": {
+        "runMedians": [
+          31.4,
+          31.8,
+          33.8,
+          35.5
+        ],
+        "meanOfRunMedians": 33.13,
+        "min": 31.4,
+        "max": 35.5,
+        "runP95s": [
+          58,
+          42.6,
+          44.2,
+          49.5
+        ],
+        "meanOfRunP95": 48.58,
+        "p95Min": 42.6,
+        "p95Max": 58
+      },
+      "inventory sort": {
+        "runMedians": [
+          5.7,
+          5.5,
+          5.8,
+          5.6
+        ],
+        "meanOfRunMedians": 5.65,
+        "min": 5.5,
+        "max": 5.8,
+        "runP95s": [
+          6.8,
+          5.7,
+          7.1,
+          6.9
+        ],
+        "meanOfRunP95": 6.63,
+        "p95Min": 5.7,
+        "p95Max": 7.1
+      },
+      "selection total": {
+        "runMedians": [
+          29.6,
+          28.2,
+          32.5,
+          30.2
+        ],
+        "meanOfRunMedians": 30.13,
+        "min": 28.2,
+        "max": 32.5,
+        "runP95s": [
+          33.7,
+          30.8,
+          38.2,
+          35.5
+        ],
+        "meanOfRunP95": 34.55,
+        "p95Min": 30.8,
+        "p95Max": 38.2
+      },
+      "dialog grid total": {
+        "runMedians": [
+          108.7,
+          109.6,
+          116.1,
+          108.8
+        ],
+        "meanOfRunMedians": 110.8,
+        "min": 108.7,
+        "max": 116.1,
+        "runP95s": [
+          131.4,
+          143.7,
+          125,
+          120.5
+        ],
+        "meanOfRunP95": 130.15,
+        "p95Min": 120.5,
+        "p95Max": 143.7
+      },
+      "restraint approx total": {
+        "runMedians": [
+          115.7,
+          116.3,
+          126.8,
+          119.1
+        ],
+        "meanOfRunMedians": 119.48,
+        "min": 115.7,
+        "max": 126.8,
+        "runP95s": [
+          124.1,
+          148.2,
+          146.1,
+          124.6
+        ],
+        "meanOfRunP95": 135.75,
+        "p95Min": 124.1,
+        "p95Max": 148.2
+      },
+      "equip refresh calls": "min 1 max 1 (48 samples)",
+      "restraint refresh calls": "min 1 max 1 (48 samples)"
+    }
+  }
+}

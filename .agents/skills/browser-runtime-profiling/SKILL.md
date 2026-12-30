@@ -11,19 +11,22 @@ Use this skill for live-page timing, long-task observation and interaction check
 
 - Chrome/Edge headless via raw CDP: `--headless=new --disable-gpu`, fresh browser profile per variant.
 - Live page: `https://www.bondageprojects.elementfx.com/R135/BondageClub/` — **not logged in**, seeded synthetic player (fixed `Math.random` seed, 420 owned appearance items, 8 outfits). This is not logged-in gameplay, not real addons, not real user hardware.
-- Compare against plain R135, v1.2.0 (`cf895db`) and v1.5.1 (`ab4b1a3`) in the same run, each from its committed artifact (`git:<sha>:dist/bco.user.js`) with a fresh browser profile. The current harness is `scripts/benchmark-live-v16.mjs`; `benchmark-live-v15.mjs` remains historical.
+- Compare against plain R135 and v1.6.0 (`633fee1`) in the same run, each from its committed artifact (`git:<sha>:dist/bco.user.js`) with a fresh browser profile. The current harness is `scripts/benchmark-live-v161.mjs` (event-to-visible input, chat/action timings, simulated-addon mode); `benchmark-live-v16.mjs` and `benchmark-live-v15.mjs` remain historical.
 
 ## Main harness (v1.6)
 
 ```bash
 node scripts/build.mjs
-BCO_V16_VARIANTS='plain=none;v1.2=git:cf895db;v1.5.1=git:ab4b1a3;candidate=file:dist/bco.user.js' \
-BCO_V16_CHAT_SAMPLES=24 BCO_V16_WRAP_ROUNDS=8 BCO_V16_ACTION_SAMPLES=12 \
-BCO_V16_GAP_MS=250 BCO_V16_OUT=benchmarks/v1.6-live-raw.json \
-  node scripts/benchmark-live-v16.mjs
+BCO_V161_VARIANTS='plain=none;v1.6.0=git:633fee1;candidate=file:dist/bco.user.js' \
+BCO_V161_CHAT_SAMPLES=24 BCO_V161_WRAP_ROUNDS=8 BCO_V161_ACTION_SAMPLES=12 \
+BCO_V161_GAP_MS=250 BCO_V161_OUT=benchmarks/v1.6.1-live-raw.json \
+  node scripts/benchmark-live-v161.mjs
+
+BCO_V161_ADDON=1 BCO_V161_VARIANTS='plain=none;v1.6.0=git:633fee1;candidate=file:dist/bco.user.js' \
+BCO_V161_OUT=benchmarks/v1.6.1-addon-raw.json node scripts/benchmark-live-v161.mjs
 ```
 
-Env: `BCO_V16_VARIANTS` (`label=kind:value` entries; kind `none`, `git` or `file`), `BCO_V16_CHAT_SAMPLES` (default 24), `BCO_V16_WRAP_ROUNDS` (default 8), `BCO_V16_ACTION_SAMPLES` (default 12), `BCO_V16_GAP_MS` (default 250), `BCO_V16_OUT`, `BCO_V16_SKIP_CHAT`, `BCO_V16_SKIP_ACTION`, `BCO_BROWSER`. Details and limitations are in `benchmarks/methodology.md`.
+Env: `BCO_V161_VARIANTS` (`label=kind:value` entries; kind `none`, `git` or `file`), `BCO_V161_CHAT_SAMPLES` (default 24), `BCO_V161_WRAP_ROUNDS` (default 8), `BCO_V161_ACTION_SAMPLES` (default 12), `BCO_V161_GAP_MS` (default 250), `BCO_V161_OUT`, `BCO_V161_ADDON=1` (simulated external Mod SDK hooks on fast-path targets), `BCO_V161_SKIP_CHAT`, `BCO_V161_SKIP_ACTION`, `BCO_BROWSER`. Details and limitations are in `benchmarks/methodology.md`.
 
 The harness measures on the real R135 page with a seeded synthetic player (420 owned appearance items, 8 outfits, 27 appearance entries), synthetic room/sender and a fixed chat layout box:
 - chat input single/burst dispatch, base-handler pass counts and frame waits;
@@ -45,7 +48,7 @@ The older `scripts/benchmark-live-v15.mjs` (menus, long tasks, optional warm-up 
 ## Reading results
 
 - In v1.6, `ChatRoomAppendChat`/`ChatRoomMessageDisplay`/`ChatRoomMessage` should be close to plain R135 medians; a return to multiple milliseconds means retention is detaching before the base append or another main-thread layout was added.
-- `ServerSend` early-return medians show hook overhead only; they do not measure network sends. Input frame waits include display refresh (~16–17 ms); use sync dispatch and base-pass counts for main-thread work.
+- `ServerSend` early-return medians show hook overhead only; they do not measure network sends. Input frame waits include display refresh (~16–17 ms); the v1.6.1 harness records event-to-handler-completion and event-to-visible-frame timing so rAF deferral is visible in the result.
 - Action harness uses a scripted approximation of struggle-success apply, not the real `DialogStruggleStop` minigame. `CharacterRefresh` is required base work; compare it against plain before blaming BCO.
 
 - Report n, median, min, max/mean and spread. A single sample is not evidence.

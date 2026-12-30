@@ -19,7 +19,7 @@ compatibility specialist and linked from `AGENTS.md`. Verified game/addon facts 
   The SDK rebuilds this data after every hook/patch change and after `api.unload()`.
 - `api.unload()` removes all hooks of that mod. External hooks on other targets are unaffected.
 
-## 2. BCO hook ownership table (17 hooks, 8 modules in production)
+## 2. BCO hook ownership table (16 hooks, 7 modules in production)
 
 | # | Module | Target | Priority | Can skip `next`? | Notes |
 | --- | --- | --- | ---: | --- | --- |
@@ -28,22 +28,29 @@ compatibility specialist and linked from `AGENTS.md`. Verified game/addon facts 
 | 3 | `chat-retention` | `ChatRoomScrollToReplyID` | 0 | No | Restores archived node, then calls base scroll. |
 | 4 | `chat-retention` | `ChatRoomClearAllElements` | 0 | No | Resets archive state around base call. |
 | 5 | `memory` | `ChatRoomLeave` | -100 | No | Cleanup only after base leave when `ChatRoomData == null`. |
-| 6 | `rendering` | `ChatRoomChatInputChangeHandler` | 0 | **Defers** (one rAF) | Delegates synchronously for every event when an external hook/patch exists. |
-| 7 | `rendering-text` | `fragmentText` | 0 | **Yes** (cache hit) | Delegates when an external hook/patch exists. |
-| 8 | `rendering-text` | `GetWrapTextSize` | 0 | **Yes** (cache hit) | Delegates when an external hook/patch exists. |
-| 9 | `runtime` | `ServerSendQueueProcess` | -10000 | **Yes** (empty queue) | Delegates when an external hook/patch exists. |
-| 10 | `networking` | `ServerSend` | 0 | No | Observation only, after base. |
-| 11 | `networking` | `ChatRoomMessage` | 0 | No | Read-only echo observation around base. |
-| 12 | `networking` | `ServerConnect` | 0 | No | Observation only. |
-| 13 | `networking` | `ServerDisconnect` | 0 | No | Counts at-risk pending chat after base; one warning. |
-| 14 | `networking` | `ServerReconnecting` | 0 | No | Counts reconnect attempts only. |
-| 15 | `menu-cache` | `AssetGetAllAppearanceForCharacter` | 0 | **Yes** (cache hit) | Fresh Map/arrays returned; delegates when an external hook/patch exists. |
-| 16 | `menu-cache` | `DialogInventorySort` | 0 | **Yes** (fast sort) | Same order; same `undefined` return; delegates on external hooks. |
-| 17 | `menu-cache` | `InventoryReplaceAppearance` | 0 | **Yes** (helper fast path) | Narrow `InventoryAllow` helper snapshot; delegates otherwise. |
+| 6 | `rendering-text` | `fragmentText` | 0 | **Yes** (cache hit) | Delegates when an external hook/patch exists. |
+| 7 | `rendering-text` | `GetWrapTextSize` | 0 | **Yes** (cache hit) | Delegates when an external hook/patch exists. |
+| 8 | `runtime` | `ServerSendQueueProcess` | -10000 | **Yes** (empty queue) | Delegates when an external hook/patch exists. |
+| 9 | `networking` | `ServerSend` | 0 | No | Observation only, after base. |
+| 10 | `networking` | `ChatRoomMessage` | 0 | No | Read-only echo observation around base. |
+| 11 | `networking` | `ServerConnect` | 0 | No | Observation only. |
+| 12 | `networking` | `ServerDisconnect` | 0 | No | Counts at-risk pending chat after base; one warning. |
+| 13 | `networking` | `ServerReconnecting` | 0 | No | Counts reconnect attempts only. |
+| 14 | `menu-cache` | `AssetGetAllAppearanceForCharacter` | 0 | **Yes** (cache hit) | Fresh Map/arrays returned; delegates when an external hook/patch exists. |
+| 15 | `menu-cache` | `DialogInventorySort` | 0 | **Yes** (fast sort) | Same order; same `undefined` return; delegates on external hooks. |
+| 16 | `menu-cache` | `InventoryReplaceAppearance` | 0 | **Yes** (helper fast path) | Narrow `InventoryAllow` helper snapshot; delegates otherwise. |
 
-`DialogInventoryBuild` is **not hooked** in production since v1.5.1. The optional, disabled
-`warmup` source and its policy entry remain in the repository for future experiments only;
-importing it would add one module and hook. Production has 8 modules / 17 hooks.
+`DialogInventoryBuild` is **not hooked** in production since v1.5.1. `ChatRoomChatInputChangeHandler`
+is **not hooked** since v1.6.1; R135 runs its synchronous handler directly, so there is no BCO
+input hook to defer or gate. The optional, disabled `warmup` source and its policy entry remain
+in the repository for future experiments only; importing it would add one module and hook.
+Production has 7 modules / 16 hooks.
+
+Production hooks use the light hook adapter (`lightHooks: true`). Each audited callback catches
+and isolates its own BCO work errors, preserves `this`/arguments/return values, calls
+`next(args)` once or takes a compat-gated fast path, and lets base/addon errors propagate.
+The default defensive adapter (central isolation/disable/report) remains for generic hooks
+and tests; new production callbacks must not depend on it for error isolation.
 
 Non-SDK listeners: `chat-retention` installs one passive click capture listener and removes it
 on dispose; it never stops/prepends the event. It moves from temporary `document` capture to
@@ -66,10 +73,9 @@ returns `{ isTargetExclusive, hasExternalHooks, refresh, snapshot, dispose }`.
   injected clock. Only a fast-path hook call triggers a read; there are no timers or listeners.
 - `snapshot()` returns a detached `{ available, checkedAt, externalTargets }` for diagnostics.
   `dispose()` clears cached metadata and later calls stay conservative.
-- Fast-path controllers (`rendering-text`, `menu-cache`, `runtime`, and the `rendering` input
-  coalescer) check the gate before skipping or deferring `next`. If the gate is absent
-  (standalone unit tests) or returns `false`, they call `next(args)` once and return its result;
-  the input coalescer then runs every event synchronously. Base errors propagate unchanged.
+- Fast-path controllers (`rendering-text`, `menu-cache`, `runtime`) check the gate before
+  skipping `next`. If the gate is absent (standalone unit tests) or returns `false`, they call
+  `next(args)` once and return its result. Base errors propagate unchanged.
 
 ## 4. Compatibility matrix
 
@@ -107,8 +113,10 @@ with a synthetic player and no addons.
   malformed/missing metadata, snapshots and dispose.
 - Integration simulation: `tests/integration/v15-addon-compat.test.js` covers delegated fast
   paths with internal/external hooks, external hook errors, late addons, dispose and no-addon
-  fast paths. It also verifies that production does not register the optional `warmup` module
-  or a `DialogInventoryBuild` hook.
+  fast paths. It also verifies that production does not register the optional `warmup` module,
+  a `DialogInventoryBuild` hook or a `ChatRoomChatInputChangeHandler` hook. The v1.6.1 live
+  harness has a simulated Mod SDK addon mode (`BCO_V161_ADDON=1`) that installs external hooks
+  on fast-path targets and checks equality/delegation (headless simulation, not a real addon).
 - **Remaining risk:** a hook added by another mod is seen only after the next lazy refresh
   (at most `ADDON_COMPAT_REFRESH_MS` = 2000 ms). An addon that registers a hook and calls the
   target in that short window could have its hook skipped once. BCO does not scan on every

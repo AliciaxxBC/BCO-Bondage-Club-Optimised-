@@ -226,6 +226,41 @@ describe('startBco', () => {
     expect(logger.error).not.toHaveBeenCalled();
   });
 
+  it('registers production module hooks through the light adapter', async () => {
+    defineGameFunctions();
+    const { sdk, api } = makeFakeSdk();
+    window.bcModSdk = sdk;
+    let receivedNext = null;
+    const moduleWithHook = {
+      id: 'light-hook-user',
+      init(ctx) {
+        expect(
+          ctx.hook('ChatRoomMessageDisplay', -10000, (args, next) => {
+            receivedNext = next;
+            return next(args);
+          }),
+        ).toBe(true);
+      },
+    };
+    const controller = await startBco({
+      win: window,
+      modules: [moduleWithHook],
+      logger: makeLogger(),
+      readyTimeoutMs: 20,
+      readyIntervalMs: 5,
+    });
+    expect(controller.status).toBe('active');
+    const call = api.hookFunction.mock.calls.find((entry) => entry[0] === 'ChatRoomMessageDisplay');
+    expect(call).toBeTruthy();
+    const wrapped = call[2];
+    const next = vi.fn(() => 'base-result');
+    expect(wrapped.call(null, ['x'], next)).toBe('base-result');
+    // Light adapter passes the original next through (no trackedNext closure).
+    expect(receivedNext).toBe(next);
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(next).toHaveBeenCalledWith(['x']);
+  });
+
   it('returns null without throwing when there is no window', async () => {
     await expect(startBco({ win: null, modules: [], logger: makeLogger() })).resolves.toBeNull();
   });

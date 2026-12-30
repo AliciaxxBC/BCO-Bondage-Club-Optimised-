@@ -54,17 +54,16 @@ function clothGroup(win) {
 }
 
 describe('BCO v1.4 - startup, registry and cache-budget manager', () => {
-  it('starts 8/8 modules with 17 hooks, no production warm-up hook and a five-category cache snapshot', async () => {
+  it('starts 7/7 modules with 16 hooks, no production warm-up hook and a five-category cache snapshot', async () => {
     const sim = track(await bootSim());
     const { window: win } = sim;
     expect(win.BCO.version).toBe(BCO_VERSION);
-    expect(BCO_VERSION).toBe('1.6.0');
+    expect(BCO_VERSION).toBe('1.6.1');
 
     const diag = win.BCO.getDiagnostics();
     expect(diag.modules.map((m) => m.id)).toEqual([
       'chat-retention',
       'memory',
-      'rendering',
       'rendering-text',
       'runtime',
       'networking',
@@ -73,7 +72,7 @@ describe('BCO v1.4 - startup, registry and cache-budget manager', () => {
     ]);
     expect(diag.modules.filter((m) => m.status !== 'active')).toEqual([]);
     expect(diag.modules.find((m) => m.id === 'warmup')).toBeUndefined();
-    expect(diag.hooks).toHaveLength(17);
+    expect(diag.hooks).toHaveLength(16);
     const byTarget = Object.fromEntries(diag.hooks.map((hook) => [hook.target, hook]));
     expect(byTarget.DialogInventoryBuild).toBeUndefined();
 
@@ -86,7 +85,7 @@ describe('BCO v1.4 - startup, registry and cache-budget manager', () => {
     expect(buildInfo ? buildInfo.hookedByMods.includes('BCO') : false).toBe(false);
     const infoLines = sim.capture.info.filter((line) => line.includes('[BCO]'));
     expect(infoLines).toHaveLength(1);
-    expect(infoLines[0]).toContain('v1.6.0 active: 8/8 modules.');
+    expect(infoLines[0]).toContain('v1.6.1 active: 7/7 modules.');
 
     // Central cache manager snapshot shape and category budgets.
     expect(diag.caches).toBeTruthy();

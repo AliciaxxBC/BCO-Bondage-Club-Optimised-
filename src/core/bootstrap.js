@@ -183,7 +183,11 @@ export async function startBco(options = {}) {
     const api = registration.api;
     const cacheManager = createCacheManager({ win, now });
     compat = createAddonCompatGate({ win, now });
-    const hookManager = createHookManager({ win, api, diagnostics });
+    // Production module callbacks are audited to isolate their own BCO work
+    // errors and delegate to next(args) once (or take an internally guarded
+    // fast path). The light adapter avoids a per-call trackedNext closure while
+    // preserving this, arguments, return values and base/external exceptions.
+    const hookManager = createHookManager({ win, api, diagnostics, lightHooks: true });
     const registry = createRegistry({
       win,
       api,

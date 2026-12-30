@@ -75,8 +75,26 @@ export function createQueuePumpSkipper({ win, diagnostics, compat = null }) {
    *
    * @returns {boolean}
    */
+  // Bind the compatibility check once: this runs on every idle frame. The
+  // shared helper's conservative rules are preserved (missing service means
+  // historical fast path; malformed/throwing service delegates).
+  let isExclusiveFn = null;
+  try {
+    if (compat && typeof compat.isTargetExclusive === 'function') {
+      isExclusiveFn = compat.isTargetExclusive.bind(compat);
+    }
+  } catch {
+    isExclusiveFn = null;
+  }
+
   function fastPathAllowed() {
-    return targetIsExclusive(compat, SERVER_QUEUE_PROCESS_TARGET);
+    if (compat === null || compat === undefined) return targetIsExclusive(compat, SERVER_QUEUE_PROCESS_TARGET);
+    if (isExclusiveFn === null) return false;
+    try {
+      return isExclusiveFn(SERVER_QUEUE_PROCESS_TARGET) === true;
+    } catch {
+      return false;
+    }
   }
 
   /** Bound once; null when diagnostics has no counter. */

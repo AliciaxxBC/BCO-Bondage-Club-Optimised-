@@ -4,9 +4,9 @@ This is the maintained architecture map. Source, `package.json` and the built ar
 
 ## Entry and startup
 
-`src/entry/userscript.js` imports the **eight** production modules from `src/optimisations/*/index.js` in a fixed order and calls `startBco({ modules })` from `src/core/bootstrap.js`.
+`src/entry/userscript.js` imports the **seven** production modules from `src/optimisations/*/index.js` in a fixed order and calls `startBco({ modules })` from `src/core/bootstrap.js`.
 
-Production order: `chat-retention`, `memory`, `rendering`, `rendering-text`, `runtime`, `networking`, `menu-cache`, `menu-preload`.
+Production order: `chat-retention`, `memory`, `rendering-text`, `runtime`, `networking`, `menu-cache`, `menu-preload`. The v1.6.0 `rendering` input module was removed in v1.6.1.
 
 The `warmup` module (`src/optimisations/warmup/`, `src/optimisations/images/`, `src/shared/warmup-scheduler.js`) is **not imported or registered** since v1.5.1. Its source and unit tests remain as an optional, disabled experiment. Importing it would add one module and one `DialogInventoryBuild` hook.
 
@@ -16,7 +16,7 @@ Bootstrap flow:
 2. Resolve official `window.bcModSdk` v1.2.0 (`apiVersion === 1`). Missing SDK: one warning, status `skipped`.
 3. `waitForGame` waits for the game's core chat functions with DOM events and one bounded retry timer.
 4. Register the single `BCO` mod with `registerMod` (never `allowReplace`).
-5. Create diagnostics, the cache manager (`src/shared/cache-manager.js`), the addon compatibility gate (`src/shared/addon-compat.js`) and the hook manager (`src/core/hooks.js`).
+5. Create diagnostics, the cache manager (`src/shared/cache-manager.js`), the addon compatibility gate (`src/shared/addon-compat.js`) and the hook manager (`src/core/hooks.js`, with `lightHooks: true` in production).
 6. Create the registry (`src/core/registry.js`), register modules, call `initAll()`.
 7. Expose frozen `window.BCO` (`version`, live `status`, `dispose()`, `getDiagnostics()`, active-module `publicApi`).
 8. Log one startup line.
@@ -27,7 +27,7 @@ Bootstrap flow:
 { win, api, caches, compat, hook(target, priority, callback), onDispose(fn), diagnostics, now }
 ```
 
-`ctx.hook` checks the target exists, registers through `api.hookFunction`, isolates callback errors (disables that hook, base still runs) and lets base errors propagate. Missing targets are skipped. Unit tests use fake `ctx`; unit tests never import `src/core/`.
+`ctx.hook` checks the target exists, registers through `api.hookFunction` and lets base/addon errors propagate. Production uses the light hook adapter (`lightHooks: true`): each audited module callback isolates its own BCO work errors, calls `next(args)` once or takes a guarded fast path, keeps `this`/arguments/return values, and lets base/addon exceptions propagate. The default defensive adapter (isolates callback errors, disables that hook, base still runs) remains for generic callbacks and tests. Missing targets are skipped. Unit tests use fake `ctx`; unit tests never import `src/core/`.
 
 ## Core files (`src/core/`, lead-owned)
 
@@ -56,18 +56,17 @@ Shared services (`src/shared/`):
 | --- | --- | --- | --- |
 | `chat-retention` | `src/optimisations/chat/` | `ChatRoomAppendChat` (-10000, prune after base append), `ChatRoomMessageGetById` (0), `ChatRoomScrollToReplyID` (0), `ChatRoomClearAllElements` (0) | One passive click capture listener scoped to `#chat-room-reply-indicator` once the chat UI exists (temporary document capture before that); one optional 6 s restore timeout; WeakMap separator controls |
 | `memory` | `src/optimisations/memory/` | `ChatRoomLeave` (-100) | Clears game memo caches and room-scoped BCO caches after base leave when `ChatRoomData == null` |
-| `rendering` | `src/optimisations/rendering/` | `ChatRoomChatInputChangeHandler` (0) | One pending rAF handle |
 | `rendering-text` | `src/optimisations/rendering/text-wrap.js` | `fragmentText` (0), `GetWrapTextSize` (0) | Two bounded nested-Map caches (2,048 entries each), cache-manager ids `rendering-text.wrap` and `rendering-text.wrapSize` |
 | `runtime` | `src/optimisations/runtime/` | `ServerSendQueueProcess` (-10000) | None |
 | `networking` | `src/optimisations/networking/` | `ServerSend` (0), `ChatRoomMessage` (0), `ServerConnect` (0), `ServerDisconnect` (0), `ServerReconnecting` (0) | Bounded 32-entry pending chat list with lazy TTL for emitted entries |
 | `menu-cache` | `src/optimisations/menus/` | `AssetGetAllAppearanceForCharacter` (0), `DialogInventorySort` (0), `InventoryReplaceAppearance` (0) | 16-entry LRU appearance map (`scope: room`), WeakMap helper snapshots (`scope: session`), one reused collator |
 | `menu-preload` | `src/optimisations/preload/` | None | Fixed 11-entry prefetch queue, one idle/timeout handle |
 
-Total in production: **8 modules, 17 SDK hooks**. `src/core/hooks.js` owns the authoritative policy table; it also retains a policy entry for the optional disabled `DialogInventoryBuild` warm-up hook.
+Total in production: **7 modules, 16 SDK hooks**. `src/core/hooks.js` owns the authoritative policy table; it also retains a policy entry for the optional disabled `DialogInventoryBuild` warm-up hook. `ChatRoomChatInputChangeHandler` is not hooked in v1.6.1; R135 runs its synchronous handler directly.
 
 ### Fast-path compatibility gate
 
-Seven hooks may skip or defer `next(args)`: `fragmentText` cache hit, `GetWrapTextSize` cache hit, `ServerSendQueueProcess` empty-queue skip, `AssetGetAllAppearanceForCharacter` cache hit, `DialogInventorySort` fast sort, `InventoryReplaceAppearance` helper fast path, and `ChatRoomChatInputChangeHandler` rAF coalescing deferral.
+Six hooks may skip `next(args)`: `fragmentText` cache hit, `GetWrapTextSize` cache hit, `ServerSendQueueProcess` empty-queue skip, `AssetGetAllAppearanceForCharacter` cache hit, `DialogInventorySort` fast sort, and `InventoryReplaceAppearance` helper fast path.
 
 Each controller receives `ctx.compat`. Before skipping, it calls `compat.isTargetExclusive(target)`:
 
@@ -78,9 +77,9 @@ Each controller receives `ctx.compat`. Before skipping, it calls `compat.isTarge
 
 All other hooks always call `next(args)` once. See [`HOOK-COMPATIBILITY.md`](HOOK-COMPATIBILITY.md).
 
-## v1.6 chat retention (post-append batches)
+## v1.6 chat retention (post-append batches, v1.6.1 lighter append)
 
-R135 `ChatRoomAppendChat` reads scroll state before appending, so BCO now calls `next(args)` first and prunes after the base append. Pruning triggers when unprotected excess reaches `CHAT_PRUNE_BATCH_MESSAGES` (25) and retires 25 oldest unprotected messages; the active log holds 50–74 messages and is exactly 50 at batch boundaries. Collapsed sections remain protected and never counted. If the append uncollapses the active separator, that append's temporary excess is kept and the next append trims it. Cache shapes validate the appended node, count and anchors, or fall back to one full scan. See [`../docs/V16-CONTRACT.md`](../docs/V16-CONTRACT.md).
+R135 `ChatRoomAppendChat` reads scroll state before appending, so BCO calls `next(args)` first and prunes after the base append. Pruning triggers when unprotected excess reaches `CHAT_PRUNE_BATCH_MESSAGES` (25) and retires 25 oldest unprotected messages; the active log holds 50–74 messages and is exactly 50 at batch boundaries. Collapsed sections remain protected and never counted. If the append uncollapses the active separator, that append's temporary excess is kept and the next append trims it. v1.6.1 skips the duplicate active-separator DOM collapse check only when the cached leading separator is proven expanded (`aria-expanded === 'true'`) and is the active separator; every other shape still reads the active separator and checks collapse. Ordinary appends avoid redundant lookups and DOM work. See [`../docs/V16-CONTRACT.md`](../docs/V16-CONTRACT.md).
 
 ## Appearance equip flow (no production warm-up)
 
@@ -88,7 +87,7 @@ R135 Appearance equip click (`Screens/Character/Appearance/Appearance.js:1541-15
 
 `InventoryAllow` → `InventoryDisallow` (`InventoryReplaceAppearance`, `CharacterLoadEffect`, `PoseRefresh`) → `CharacterAppearanceSetItem` → `CharacterRefresh` → `DialogInventoryBuild` → `AppearancePreviewBuild` → `AppearanceMenuBuild`.
 
-BCO does **not** hook `DialogInventoryBuild`. That function runs the base game implementation, which calls `DialogInventorySort` (a gated BCO fast path); BCO schedules no preview selection, preview path lookup, hidden-item check, image request or idle callback from it or from input events. The only main-thread BCO work on the equip path is the narrow `InventoryReplaceAppearance` helper snapshot, the collator sort and the appearance map cache.
+BCO does **not** hook `DialogInventoryBuild`. That function runs the base game implementation, which calls `DialogInventorySort` (a gated BCO fast path); BCO schedules no preview selection, preview path lookup, hidden-item check, image request or idle callback from it or from input events. The only main-thread BCO work on the equip path is the narrow `InventoryReplaceAppearance` helper snapshot, the reused-comparator sort and the single-pass appearance map cache. `CharacterRefresh` is required base work: BCO does not hook or duplicate it (one base call per ordinary item action in the v1.6.1 headless probe).
 
 ### Optional disabled warm-up experiment
 

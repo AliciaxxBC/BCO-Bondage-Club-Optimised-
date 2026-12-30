@@ -311,6 +311,31 @@ describe('appearance map cache', () => {
     });
   });
 
+  it('never serves a stale hit after the cached inventory becomes malformed', () => {
+    const win = makeWin();
+    const char = makeChar();
+    const cache = createAppearanceMapCache({ win });
+    const expected = new Map([['Cloth', [{ Name: 'Shirt' }]]]);
+    const base = vi.fn(() => expected);
+    const args = [char];
+
+    invokeHook(cache.hook, base, args);
+    expect(invokeHook(cache.hook, base, args)).not.toBe(expected);
+    expect(base).toHaveBeenCalledTimes(1);
+
+    // The cached entry has the same header/length, but the hit validation
+    // must reject malformed items and delegate to the base without a hit.
+    char.Inventory[1] = { Group: 'Cloth' };
+    expect(invokeHook(cache.hook, base, args)).toBe(expected);
+    expect(base).toHaveBeenCalledTimes(2);
+    expect(cache.getStats()).toMatchObject({ hits: 1, misses: 1, bypasses: 1 });
+
+    char.Inventory[1] = null;
+    expect(invokeHook(cache.hook, base, args)).toBe(expected);
+    expect(base).toHaveBeenCalledTimes(3);
+    expect(cache.getStats()).toMatchObject({ hits: 1, misses: 1, bypasses: 2 });
+  });
+
   it('bypasses when window getters throw', () => {
     const win = {};
     Object.defineProperty(win, 'Asset', {

@@ -2,6 +2,89 @@
 
 Detailed historical record. The current verified snapshot lives in [`AI/CURRENT-STATE.md`](AI/CURRENT-STATE.md); benchmark evidence and raw data live in `benchmarks/`. This file is historical and is not the source of current facts.
 
+## v1.6.1 — 2026-12-30 — VANILLA-BEATING PERFORMANCE CORRECTION: chat input, actions and interaction speed
+
+### Root causes found
+
+- **Chat input was delayed by BCO.** v1.6.0's `ChatRoomChatInputChangeHandler` rAF coalescer reduced base
+passes to one per frame, but the user saw the update only on the next frame. The new end-to-end
+headless probe measured 0/24 immediate visible updates and 17.7–17.9 ms median event-to-visible
+(vs plain and v1.6.1: 24/24 immediate, 0 ms). Fewer handler calls did not mean faster input.
+- **Central defensive hook wrapper overhead.** Every production hook paid the generic
+`trackedNext` closure/state/try-catch bookkeeping; production callbacks already have simple,
+known delegation or gated fast paths.
+- **Ordinary chat append validation.** Retention still did a duplicate active-separator DOM
+collapse check, repeated diagnostics binding/lookups and an extra `getChatLog()` lookup on every
+append. Post-append batching itself was already fast (0.4 ms vs plain 0.4 ms).
+- **Action/appearance bookkeeping.** Appearance-map cache hits rebuilt validation state/LRU
+entries in temporary arrays; sort created a comparator per call; helper normalization had extra
+branching. `CharacterRefresh` remains required base work and dominates equip (~53.6 ms, one base
+call per ordinary action; BCO adds none).
+- **Networking/runtime diagnostics.** Monitors/runtime made repeated unbound calls and state
+lookups per message; no protocol, rate-limit or ordering change was needed or made.
+
+### Delivered
+
+- **Removed the input hook:** deleted `src/optimisations/rendering/input-resize.js` and its test;
+`renderingModules` exports only `rendering-text`. R135 `ChatRoomChatInputChangeHandler` runs
+synchronously on every input event. Production is now **7 modules / 16 SDK hooks**.
+- **Light production hook adapter:** `src/core/hooks.js` supports `lightHooks`; bootstrap passes
+`lightHooks: true`. Audited module callbacks self-isolate BCO work errors, preserve `this`,
+arguments, return values and hook order, call `next(args)` once or take a guarded fast path, and
+let base/external errors propagate. Default defensive wrapper remains for generic hooks/tests.
+- **Chat retention fast path tightened:** always reads `getActiveSeparator()`; skips
+`isSeparatorCollapsed` only when the cached leading separator is proven expanded
+(`aria-expanded === 'true'`, connected control) and is the active separator. Other shapes still
+check collapse so uncollapse grace is preserved. Bound diagnostics, skip null restore cleanup,
+removed duplicate log lookup.
+- **Menus/actions:** appearance-map cache hit validates/compares stored inputs in one pass with
+in-place LRU move and no temporary arrays; one reused `Intl.Collator` comparator bound per sort
+call; inlined helper normalization; malformed-inventory regression test. No `CharacterRefresh`
+hook, cache or skip.
+- **Monitors/runtime/diagnostics:** bound callbacks, `trackSend`, compat check, cheaper counter
+lookup and fewer repeated reads; protocol/order/rate limits untouched.
+- **New harness/report:** `scripts/benchmark-live-v161.mjs` measures event-to-visible input,
+append/display/receive, send/queue, equip/remove/restraint/refresh/build, frame waits and a
+simulated Mod SDK addon mode (`BCO_V161_ADDON=1`). Results in
+[`benchmarks/v1.6.1-live-results.md`](benchmarks/v1.6.1-live-results.md), raw
+`benchmarks/v1.6.1-live-raw.json` and `benchmarks/v1.6.1-addon-raw.json`.
+
+### Verification
+
+- Final `npm run check`: build + **41 test files / 711 tests passed** + **19/19 distribution
+checks passed**. Artifact 186,148 bytes (36,354 bytes gzip, 5,506 lines), sha256
+`766bd2f35297dc0e33fb87a672d26b176481fff8dc0d298e744d95dcf8182081`; `node scripts/check-ai-infra.js`
+passes.
+- Final headless R135 benchmark (not logged in, synthetic player/room, network/server excluded):
+**5 main runs + 4 simulated-addon runs** on the final artifact, with rotated variant order in the
+last runs; raw JSON, aggregate and report in `benchmarks/v1.6.1-*`. Chat input immediate
+**120/120 vs v1.6.0 0/120** and time-to-visible **0 ms vs 18.2 ms** median (p95 ~51.5 ms). Append
+pure 0.50 ms (plain 0.40, v1.6.0 0.48); leading separator 0.54 (0.40 / 0.48); display 1.38
+(1.28 / 1.58); receive 1.80 (1.50 / 1.70; mixed small noise); queue pump 1.76 (2.70 / 1.78).
+Actions (mean med / p95): equip 82.34 / 105.84 ms (v1.6.0 78.68 / 93.42, plain 88.64 / 106.86);
+equip+first-frame 92.00 / 119.64 (86.02 / 107.62, 95.66 / 105.34); dialog-grid flow 103.78 / 133.50
+(96.38 / 124.56, 126.34 / 143.98); restraint approximation 106.96 / 149.94 (99.78 / 130.82,
+127.42 / 158.04); appearance map 0.24 ms, sort 0.40 ms; `CharacterRefresh` exactly 1 per action in
+60/60 samples for all variants. Candidate is faster than plain on every action median, close to
+v1.6.0 with overlapping run ranges, and faster on repeated dialog build; occasional p95 outliers
+need real-hardware confirmation. Simulated addon runs: 9/9 targets delegated per run, immediate
+input 96/96 for all variants, 0 errors/warnings; cache estimate 419,298 bytes constant.
+- **NOT TESTED:** live logged-in gameplay, real desktop interaction feel/hardware, real
+CRABS/BCX/BCTweaks and combinations, Violentmonkey install/update, real network/server latency
+and GPU/canvas timing. Action paths are scripted approximations; simulated addon is not a real
+addon install.
+
+### Independent audit (one read-only pass)
+
+No P0/P1 findings. Fixed worthwhile P2s: added a guard around hook argument reads in
+`replace-appearance.js` plus a hostile-getter test; repeated the live benchmark with 5 main and 4
+addon runs with rotated order to resolve single-run noise. Remaining honest gaps: real addon
+combinations remain **NOT TESTED**; no exhaustive per-callback light-hook matrix (module tests
+cover hostile getters/diagnostics and light-adapter tests cover `this`/args/result/base-error
+propagation); live addon check covers one call per target at startup with repeated delegation
+covered by JSDOM integrations; P3 helper duplication left. Audit details are in
+`benchmarks/v1.6.1-live-results.md` section 5.
+
 ## v1.6.0 — 2026-12-30 — PERFORMANCE EXTREME: chat, actions and interaction responsiveness
 
 ### Bottlenecks found

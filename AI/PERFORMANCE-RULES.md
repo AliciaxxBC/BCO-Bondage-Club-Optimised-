@@ -49,8 +49,10 @@ A cache is allowed only when it is expensive to compute, frequently reused, chea
 
 ## 5. Addon and hook rules
 
-- Fast paths that skip or defer `next(args)` (including the chat input rAF coalescer) must first verify `ctx.compat.isTargetExclusive(target)` and delegate otherwise. This check must be cheap and lazy (throttled metadata read), never a per-interaction scan.
-- Preserve `this`, arguments, return values and base errors. Call `next(args)` exactly once.
+- Fast paths that skip `next(args)` (the six gated hooks; the input coalescer was removed in v1.6.1) must first verify `ctx.compat.isTargetExclusive(target)` and delegate otherwise. This check must be cheap and lazy (throttled metadata read), never a per-interaction scan.
+- Never defer `ChatRoomChatInputChangeHandler`: R135 runs it synchronously per input event and v1.6.1 registers no hook for it. A reduced call count is not worth a delayed visible update.
+- Preserve `this`, arguments, return values and base errors. Call `next(args)` exactly once unless a documented gated fast path skips it.
+- Production uses the light hook adapter (`lightHooks: true`): each callback must stay synchronous, isolate its own BCO work errors, and let base/external errors propagate. Do not add a production callback that depends on the central defensive wrapper for error isolation.
 - No new hooks without source evidence and ownership coordination. One owner per target in `src/core/hooks.js`.
 - No `patchFunction`, no direct game function replacement, no SDK duplication.
 
@@ -66,9 +68,10 @@ A cache is allowed only when it is expensive to compute, frequently reused, chea
 - Never tune only a synthetic benchmark while making the real interaction worse. Always compare against the verified previous release artifact.
 - Run the smallest relevant check first, then `npm run check` before release: build, full Vitest, distribution verification.
 - Use the current harnesses for performance work:
-  - `BCO_V16_VARIANTS='plain=none;v1.2=git:cf895db;v1.5.1=git:ab4b1a3;candidate=file:dist/bco.user.js' BCO_V16_CHAT_SAMPLES=24 BCO_V16_WRAP_ROUNDS=8 BCO_V16_ACTION_SAMPLES=12 BCO_V16_GAP_MS=250 BCO_V16_OUT=benchmarks/v1.6-live-raw.json node scripts/benchmark-live-v16.mjs` (headless Chrome on real R135, not logged in, synthetic player/room: chat input/wrap/render/receive, send/queue/monitor overhead, action equip/remove/refresh/build, cache and memory snapshots; plain + v1.2 + v1.5.1 + candidate with fresh profiles). Excludes network/server latency;
+  - `BCO_V161_VARIANTS='plain=none;v1.6.0=git:633fee1;candidate=file:dist/bco.user.js' BCO_V161_CHAT_SAMPLES=24 BCO_V161_WRAP_ROUNDS=8 BCO_V161_ACTION_SAMPLES=12 BCO_V161_GAP_MS=250 BCO_V161_OUT=benchmarks/v1.6.1-live-raw.json node scripts/benchmark-live-v161.mjs` (headless Chrome on real R135, not logged in, synthetic player/room: event-to-visible input timing, wrap/render/receive/send/queue overhead, equip/remove/restraint/refresh/build, cache/memory snapshots; plain + v1.6.0 + candidate with fresh profiles). Add `BCO_V161_ADDON=1` for simulated Mod SDK external hooks on fast-path targets. Excludes network/server latency;
+  - `BCO_V16_VARIANTS='plain=none;v1.2=git:cf895db;v1.5.1=git:ab4b1a3;candidate=file:dist/bco.user.js' BCO_V16_CHAT_SAMPLES=24 BCO_V16_WRAP_ROUNDS=8 BCO_V16_ACTION_SAMPLES=12 BCO_V16_GAP_MS=250 BCO_V16_OUT=benchmarks/v1.6-live-raw.json node scripts/benchmark-live-v16.mjs` (historical v1.6.0 comparison);
   - `node scripts/benchmark-v15.mjs` (Node synthetic: helper validation, sort, caches, selection slices, scheduler slices); historical v1.5.1 live script/report remain for their own version;
   - `npm run benchmark:browser` and `node --expose-gc scripts/benchmark.mjs` for the existing browser/JSDOM proxies.
-- For chat changes, verify the rendered log stays within the batch window, message order/content/scroll/replies are preserved and the headless append/display/receive medians approach plain R135. For action changes, separate required base `CharacterRefresh`/canvas time from BCO-updated sort/map/helper work.
+- For chat changes, verify input updates are visible synchronously (no rAF deferral), the rendered log stays within the batch window, message order/content/scroll/replies are preserved and the headless append/display/receive medians approach plain R135. For action changes, separate required base `CharacterRefresh`/canvas time from BCO-updated sort/map/helper work; the headless probe counts one base `CharacterRefresh` per ordinary action and BCO adds none.
 - State clearly: synthetic, JSDOM, headless live R135 with synthetic player, live logged-in gameplay, real addons. If not observed, write **NOT TESTED**.
 - Do not claim a percentage without measurement. Neutral results are valid results.

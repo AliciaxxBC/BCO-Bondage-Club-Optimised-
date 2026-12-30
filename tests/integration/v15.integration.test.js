@@ -5,7 +5,7 @@
  * (JSDOM + official Mod SDK v1.2.0). This is a simulation, not the live game.
  *
  * Coverage:
- * - 8 modules / 17 hooks, no production `warmup` module or DialogInventoryBuild hook.
+ * - 7 modules / 16 hooks, no production `warmup` module or DialogInventoryBuild hook.
  * - DialogInventoryBuild does no preview-path, hidden-check, image or idle work.
  * - Appearance equip call order through the real R135 sequence
  *   (InventoryAllow -> InventoryReplaceAppearance/CharacterLoadEffect/
@@ -175,16 +175,15 @@ function exerciseFastPathTargets(sim) {
 }
 
 describe('BCO v1.5.1 - startup, hooks and production warm-up removal', () => {
-  it('starts 8/8 modules with 17 hooks, one registration, no patches and no warmup module', async () => {
+  it('starts 7/7 modules with 16 hooks, one registration, no patches and no warmup module', async () => {
     const sim = track(await bootSim());
     const { window: win } = sim;
-    expect(win.BCO.version).toBe('1.6.0');
-    expect(BCO_VERSION).toBe('1.6.0');
+    expect(win.BCO.version).toBe('1.6.1');
+    expect(BCO_VERSION).toBe('1.6.1');
     const diag = win.BCO.getDiagnostics();
     expect(diag.modules.map((m) => m.id)).toEqual([
       'chat-retention',
       'memory',
-      'rendering',
       'rendering-text',
       'runtime',
       'networking',
@@ -193,7 +192,7 @@ describe('BCO v1.5.1 - startup, hooks and production warm-up removal', () => {
     ]);
     expect(diag.modules.filter((m) => m.status !== 'active')).toEqual([]);
     expect(diag.modules.find((m) => m.id === 'warmup')).toBeUndefined();
-    expect(diag.hooks).toHaveLength(17);
+    expect(diag.hooks).toHaveLength(16);
     expect(diag.hooks.find((hook) => hook.target === 'DialogInventoryBuild')).toBeUndefined();
 
     expect(win.bcModSdk.getModsInfo().filter((mod) => mod.name === 'BCO')).toHaveLength(1);
@@ -206,7 +205,7 @@ describe('BCO v1.5.1 - startup, hooks and production warm-up removal', () => {
     expect(typeof diag.compat.checkedAt).toBe('number');
     const infoLines = sim.capture.info.filter((line) => line.includes('[BCO]'));
     expect(infoLines).toHaveLength(1);
-    expect(infoLines[0]).toContain('active: 8/8 modules.');
+    expect(infoLines[0]).toContain('active: 7/7 modules.');
 
     expect(diag.caches.categories.map((category) => category.id)).toEqual([
       'menu',
@@ -512,8 +511,8 @@ describe('BCO v1.5.1 - lifecycle, cleanup and traffic preservation', () => {
     const second = await sim.waitForBco();
     expect(second).toBeTruthy();
     expect(second.status).toBe('active');
-    expect(second.getDiagnostics().hooks).toHaveLength(17);
-    expect(second.getDiagnostics().modules).toHaveLength(8);
+    expect(second.getDiagnostics().hooks).toHaveLength(16);
+    expect(second.getDiagnostics().modules).toHaveLength(7);
     expect(second.getDiagnostics().modules.every((mod) => mod.status === 'active')).toBe(true);
     expect(bcoErrors(sim)).toEqual([]);
   });
@@ -522,9 +521,9 @@ describe('BCO v1.5.1 - lifecycle, cleanup and traffic preservation', () => {
     const sim = track(await bootSim({ withOptionalFunctions: false }));
     const { window: win } = sim;
     const diag = win.BCO.getDiagnostics();
-    expect(diag.modules).toHaveLength(8);
+    expect(diag.modules).toHaveLength(7);
     expect(diag.modules.filter((m) => m.status !== 'active')).toEqual([]);
-    expect(diag.hooks.length).toBeLessThan(17);
+    expect(diag.hooks.length).toBeLessThan(16);
     expect(diag.diagnostics.counters['hooks.skipped']).toBeGreaterThan(0);
     expect(bcoErrors(sim)).toEqual([]);
     expect(sim.capture.windowErrors).toEqual([]);

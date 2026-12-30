@@ -628,6 +628,38 @@ Violentmonkey. The scripted action sequence is not a real click session. Local s
 timings only. Desktop genuine-idle behaviour, real logged-in gameplay and real addon
 installs remain **NOT TESTED**.
 
+## v1.6.1 chat/action correction harness (`benchmarks/v1.6.1-live-results.md`)
+
+`scripts/benchmark-live-v161.mjs` runs plain R135, the committed v1.6.0 artifact
+(`git:633fee1`) and the candidate in fresh profiles on the real R135 page in headless
+Chrome (not logged in, synthetic player/room, network/server excluded). It measures:
+
+- **Event-to-visible chat input:** synchronous handler completion, base handler passes,
+  immediate visible update counts and event-to-visible time for a single event and an
+  8-event burst, using a rAF boundary check. It also records input label/height integrity.
+- **Chat pipeline:** append pure/leading-separator, display, receive, wrap helpers,
+  send prep, empty-queue pump and `ServerSend` idle probes, with message/history/lookup/
+  separator integrity checks.
+- **Actions:** equip total and sync+first-frame wait, `CharacterRefresh` call counts,
+  `DialogInventoryBuild`, repeated build, selection, dialog-grid flow, restraint-apply
+  approximation, appearance-map/sort equality and refresh counts.
+- **Simulated addon mode (`BCO_V161_ADDON=1`):** installs a real Mod SDK mod
+  `BCOBenchAddon` (priority -10) on 9 targets before the BCO variant and checks that the
+  addon hook and base both run on each target, plus the same timing/integrity checks.
+  This is a simulation, not a real addon install.
+- **Snapshots:** startup version/status/module/hook counts, compat state, preload state,
+  BCO cache estimates, whole-page CDP heap and captured console errors/warnings.
+
+Settings used for the final report: `BCO_V161_CHAT_SAMPLES=24`,
+`BCO_V161_WRAP_ROUNDS=8`, `BCO_V161_ACTION_SAMPLES=12`, `BCO_V161_GAP_MS=250`; 5 main
+runs and 4 runs with `BCO_V161_ADDON=1` on the final artifact. Runs 4–5 main and run 4
+addon rotated the variant order (`candidate;v1.6.0;plain` / `v1.6.0;plain;candidate`) to
+check run-order bias. Raw files are `benchmarks/v1.6.1-live-raw.json` through `-5`,
+`benchmarks/v1.6.1-addon-raw.json` through `-4`, with summary
+`benchmarks/v1.6.1-aggregate.json`. Results are run-to-run means/ranges of medians and
+p95 for each variant; they are headless runs, not logged-in gameplay, and action paths
+are scripted approximations.
+
 ## Limitations
 
 - **No layout engine in JSDOM.** JSDOM does not compute CSS layout, paint, scrolling, or

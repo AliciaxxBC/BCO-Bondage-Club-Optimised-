@@ -363,8 +363,8 @@ function checkVersionFacts() {
   if (exists(statePath)) {
     const state = read(statePath);
     if (!state.includes(version)) fail(`AI/CURRENT-STATE.md does not mention current version ${version}`);
-    if (!state.includes('8 modules')) fail('AI/CURRENT-STATE.md does not mention 8 modules');
-    if (!state.includes('17 SDK hooks')) fail('AI/CURRENT-STATE.md does not mention 17 SDK hooks');
+    if (!state.includes('7 modules')) fail('AI/CURRENT-STATE.md does not mention 7 modules');
+    if (!state.includes('16 SDK hooks')) fail('AI/CURRENT-STATE.md does not mention 16 SDK hooks');
     if (!state.includes('NOT TESTED')) fail('AI/CURRENT-STATE.md must state what is NOT TESTED');
     const bytes = fs.statSync(path.join(ROOT, 'dist/bco.user.js')).size;
     const withCommas = bytes.toLocaleString('en-US');

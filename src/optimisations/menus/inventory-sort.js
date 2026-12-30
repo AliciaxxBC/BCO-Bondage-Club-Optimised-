@@ -40,6 +40,18 @@ export function createInventorySortController({ win = null, compat = null } = {}
   let disposed = false;
 
   /**
+   * One stable comparator for every sort call; it reads the current bound
+   * collator comparator instead of allocating a closure per call.
+   *
+   * @param {any} a
+   * @param {any} b
+   * @returns {number}
+   */
+  function compareItems(a, b) {
+    return compare(a.SortOrder, b.SortOrder);
+  }
+
+  /**
    * Lazily create the collator and bind its comparator once; null means the
    * fast path is unavailable. A new closure is not allocated per compare.
    */
@@ -96,7 +108,7 @@ export function createInventorySortController({ win = null, compat = null } = {}
           if (allStringSortOrders) {
             const activeCompare = getCompare();
             if (activeCompare !== null) {
-              list.sort((a, b) => activeCompare(a.SortOrder, b.SortOrder));
+              list.sort(compareItems);
               fastSorts += 1;
               // R135 DialogInventorySort has no return statement (undefined).
               return undefined;
