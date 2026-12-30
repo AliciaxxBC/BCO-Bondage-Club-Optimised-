@@ -110,6 +110,7 @@ const EMPTY_WRAP_SIZE = {
   hookRegistered: false,
   cacheSize: 0,
   cacheLimit: BCO_LIMITS.RENDER_WRAP_SIZE_CACHE_ENTRIES,
+  cacheBytes: 0,
   hits: 0,
   misses: 0,
   evictions: 0,
@@ -120,6 +121,7 @@ function expectedModuleStats(overrides = {}) {
     hookRegistered: true,
     cacheSize: 0,
     cacheLimit: BCO_LIMITS.RENDER_TEXT_CACHE_ENTRIES,
+    cacheBytes: 0,
     hits: 0,
     misses: 0,
     evictions: 0,
@@ -128,6 +130,7 @@ function expectedModuleStats(overrides = {}) {
       hookRegistered: true,
       cacheSize: 0,
       cacheLimit: BCO_LIMITS.RENDER_WRAP_SIZE_CACHE_ENTRIES,
+      cacheBytes: 0,
       hits: 0,
       misses: 0,
       evictions: 0,
@@ -331,6 +334,7 @@ describe('fragmentText wrap cache controller', () => {
     expect(controller.getStats()).toEqual({
       cacheSize: 1,
       cacheLimit: BCO_LIMITS.RENDER_TEXT_CACHE_ENTRIES,
+      cacheBytes: expect.any(Number),
       hits: 2,
       misses: 1,
       evictions: 0,
@@ -380,6 +384,7 @@ describe('fragmentText wrap cache controller', () => {
     expect(controller.getStats()).toEqual({
       cacheSize: 2,
       cacheLimit: 2,
+      cacheBytes: expect.any(Number),
       hits: 0,
       misses: 3,
       evictions: 1,
@@ -460,6 +465,7 @@ describe('fragmentText wrap cache controller', () => {
       expect(controller.getStats()).toEqual({
         cacheSize: 1,
         cacheLimit: BCO_LIMITS.RENDER_TEXT_CACHE_ENTRIES,
+        cacheBytes: expect.any(Number),
         hits: 1,
         misses: 1,
         evictions: 0,
@@ -561,6 +567,7 @@ describe('fragmentText wrap cache controller', () => {
     expect(controller.getStats()).toEqual({
       cacheSize: 0,
       cacheLimit: BCO_LIMITS.RENDER_TEXT_CACHE_ENTRIES,
+      cacheBytes: expect.any(Number),
       hits: 0,
       misses: 0,
       evictions: 0,
@@ -610,6 +617,7 @@ describe('GetWrapTextSize cache controller', () => {
     expect(controller.getStats()).toEqual({
       cacheSize: 1,
       cacheLimit: BCO_LIMITS.RENDER_WRAP_SIZE_CACHE_ENTRIES,
+      cacheBytes: expect.any(Number),
       hits: 1,
       misses: 1,
       evictions: 0,
@@ -676,6 +684,7 @@ describe('GetWrapTextSize cache controller', () => {
     expect(controller.getStats()).toEqual({
       cacheSize: 2,
       cacheLimit: 2,
+      cacheBytes: expect.any(Number),
       hits: 0,
       misses: 3,
       evictions: 1,
@@ -770,6 +779,7 @@ describe('GetWrapTextSize cache controller', () => {
     expect(controller.getStats()).toEqual({
       cacheSize: 0,
       cacheLimit: BCO_LIMITS.RENDER_WRAP_SIZE_CACHE_ENTRIES,
+      cacheBytes: expect.any(Number),
       hits: 0,
       misses: 0,
       evictions: 0,
@@ -920,12 +930,14 @@ describe('rendering-text module', () => {
     expect(module.getStats()).toEqual(
       expectedModuleStats({
         cacheSize: 1,
+        cacheBytes: expect.any(Number),
         hits: 1,
         misses: 1,
         wrapSize: {
           hookRegistered: true,
           cacheSize: 1,
           cacheLimit: BCO_LIMITS.RENDER_WRAP_SIZE_CACHE_ENTRIES,
+          cacheBytes: expect.any(Number),
           hits: 1,
           misses: 1,
           evictions: 0,
@@ -1014,5 +1026,200 @@ describe('rendering-text module', () => {
 
   it('is included in the rendering area module list after the input module', () => {
     expect(renderingModules.map((module) => module.id)).toEqual(['rendering', 'rendering-text']);
+  });
+});
+
+
+describe('v1.4 cache byte accounting and cache-manager registration', () => {
+  function createFakeCacheManager() {
+    const definitions = [];
+    const handles = [];
+    const manager = {
+      register: vi.fn((definition) => {
+        definitions.push(definition);
+        const handle = {
+          id: definition.id,
+          report: vi.fn(),
+          unregister: vi.fn(),
+        };
+        handles.push(handle);
+        return handle;
+      }),
+    };
+    return { manager, definitions, handles };
+  }
+
+  it('tracks approximate estimatedBytes in the string-key cache', () => {
+    const cache = createTextWrapCache({ limit: 2 });
+    expect(cache.estimatedBytes).toBe(0);
+    cache.set('alpha', ['line one', 'line two']);
+    const afterFirst = cache.estimatedBytes;
+    expect(afterFirst).toBeGreaterThan(0);
+    cache.set('beta', ['other']);
+    expect(cache.estimatedBytes).toBeGreaterThan(afterFirst);
+    cache.set('gamma', ['third']);
+    expect(cache.size).toBe(2);
+    expect(cache.estimatedBytes).toBeGreaterThan(0);
+    cache.clear();
+    expect(cache.estimatedBytes).toBe(0);
+  });
+
+  it('tracks estimatedBytes in the keyed wrap cache and resets on clear and eviction', () => {
+    const cache = createKeyedTextWrapCache({ limit: 2 });
+    cache.set('12px Arial', 'hello', 100, ['hello']);
+    const first = cache.estimatedBytes;
+    expect(first).toBeGreaterThan(0);
+    cache.set('12px Arial', 'world!!', 100, ['world!!']);
+    expect(cache.estimatedBytes).toBeGreaterThan(first);
+    cache.set('12px Arial', 'third', 100, ['third']);
+    expect(cache.size).toBe(2);
+    expect(cache.evictions).toBe(1);
+    expect(cache.estimatedBytes).toBeGreaterThan(0);
+    cache.get('12px Arial', 'world!!', 100);
+    expect(cache.estimatedBytes).toBeGreaterThan(0);
+    cache.clear();
+    expect(cache.estimatedBytes).toBe(0);
+  });
+
+  it('tracks estimatedBytes in the keyed wrap-size cache', () => {
+    const cache = createKeyedWrapSizeCache({ limit: 2 });
+    cache.set('36px Arial', 'long text', 200, 2, '20px arial');
+    const first = cache.estimatedBytes;
+    expect(first).toBeGreaterThan(0);
+    cache.set('36px Arial', 'other text', 200, 2, '20px arial');
+    cache.set('36px Arial', 'third text', 200, 2, '20px arial');
+    expect(cache.size).toBe(2);
+    expect(cache.estimatedBytes).toBeGreaterThan(0);
+    cache.clear();
+    expect(cache.estimatedBytes).toBe(0);
+  });
+
+  it('registers the fragmentText cache with the manager and reports bytes', () => {
+    const env = createFakeEnv();
+    const fake = createFakeCacheManager();
+    const controller = createTextWrapController({
+      win: env.win,
+      diagnostics: env.diagnostics,
+      cacheManager: fake.manager,
+    });
+    expect(fake.manager.register).toHaveBeenCalledTimes(1);
+    const definition = fake.definitions[0];
+    expect(definition).toMatchObject({
+      id: 'rendering-text.wrap',
+      category: 'text',
+      priority: 3,
+      scope: 'session',
+    });
+    expect(definition.getStats()).toMatchObject({ bytes: 0, entries: 0 });
+
+    const base = createBase(env.win);
+    invoke(controller.hook, ['hello', 80], base);
+    expect(fake.handles[0].report).toHaveBeenLastCalledWith(expect.any(Number), 1);
+    expect(controller.getStats().cacheBytes).toBeGreaterThan(0);
+    expect(definition.getStats().bytes).toBe(controller.getStats().cacheBytes);
+
+    invoke(controller.hook, ['hello', 80], base);
+    expect(base).toHaveBeenCalledTimes(1);
+    expect(controller.getStats().hits).toBe(1);
+
+    // Provider-driven clear/trim empties the cache without touching hook state.
+    definition.trimTo(0);
+    expect(controller.getStats().cacheSize).toBe(0);
+    expect(controller.getStats().cacheBytes).toBe(0);
+    expect(controller.getStats().hits).toBe(1);
+    expect(fake.handles[0].report).toHaveBeenLastCalledWith(0, 0);
+
+    invoke(controller.hook, ['again', 80], base);
+    definition.clear();
+    expect(controller.getStats().cacheSize).toBe(0);
+    expect(controller.getStats().cacheBytes).toBe(0);
+
+    controller.clearCache();
+    expect(fake.handles[0].report).toHaveBeenLastCalledWith(0, 0);
+    controller.dispose();
+    expect(fake.handles[0].unregister).toHaveBeenCalledTimes(1);
+    controller.dispose();
+    expect(fake.handles[0].unregister).toHaveBeenCalledTimes(1);
+  });
+
+  it('registers the GetWrapTextSize cache with the manager and reports bytes', () => {
+    const env = createFakeEnv({ font: '36px Arial' });
+    const fake = createFakeCacheManager();
+    const controller = createWrapSizeController({
+      win: env.win,
+      diagnostics: env.diagnostics,
+      cacheManager: fake.manager,
+    });
+    expect(fake.definitions[0]).toMatchObject({
+      id: 'rendering-text.wrapSize',
+      category: 'text',
+      priority: 3,
+      scope: 'session',
+    });
+    const base = vi.fn(function baseSize() {
+      env.win.MainCanvas.font = '20px arial';
+      return undefined;
+    });
+    const next = vi.fn((args) => base(...args));
+    controller.hook(['long text', 200, 2], next);
+    expect(fake.handles[0].report).toHaveBeenLastCalledWith(expect.any(Number), 1);
+    expect(controller.getStats().cacheBytes).toBeGreaterThan(0);
+
+    controller.dispose();
+    expect(fake.handles[0].unregister).toHaveBeenCalledTimes(1);
+  });
+
+  it('never breaks the render path when the manager or its handle throws', () => {
+    const env = createFakeEnv();
+    const throwingManager = {
+      register: vi.fn(() => {
+        throw new Error('register failed');
+      }),
+    };
+    const controller = createTextWrapController({
+      win: env.win,
+      diagnostics: env.diagnostics,
+      cacheManager: throwingManager,
+    });
+    const base = createBase(env.win);
+    expect(invoke(controller.hook, ['x', 10], base)).toEqual(['12px Arial|x', 'w=10']);
+    expect(invoke(controller.hook, ['x', 10], base)).toEqual(['12px Arial|x', 'w=10']);
+    expect(base).toHaveBeenCalledTimes(1);
+    expect(env.errors).toEqual([]);
+    expect(() => controller.dispose()).not.toThrow();
+
+    const handle = { report: vi.fn(() => { throw new Error('report failed'); }), unregister: vi.fn(() => { throw new Error('unregister failed'); }) };
+    const reportingManager = { register: vi.fn(() => handle) };
+    const controller2 = createTextWrapController({
+      win: env.win,
+      diagnostics: env.diagnostics,
+      cacheManager: reportingManager,
+    });
+    const base2 = createBase(env.win);
+    expect(invoke(controller2.hook, ['y', 10], base2)).toEqual(['12px Arial|y', 'w=10']);
+    expect(controller2.getStats().cacheSize).toBe(1);
+    expect(env.errors).toEqual([]);
+    expect(() => controller2.dispose()).not.toThrow();
+  });
+
+  it('passes ctx.caches to both module controllers and exposes cacheBytes', () => {
+    const env = createFakeEnv();
+    const fake = createFakeCacheManager();
+    env.ctx.caches = fake.manager;
+    const module = createRenderingTextModule();
+    module.init(env.ctx);
+    expect(fake.definitions.map((definition) => definition.id)).toEqual([
+      'rendering-text.wrap',
+      'rendering-text.wrapSize',
+    ]);
+    expect(module.getStats()).toMatchObject({ cacheBytes: 0, wrapSize: { cacheBytes: 0 } });
+
+    const base = createBase(env.win);
+    invoke(env.hooks.fragmentText.callback, ['label', 80], base);
+    expect(module.getStats().cacheBytes).toBeGreaterThan(0);
+    for (const fn of env.disposeCallbacks) fn();
+    expect(module.getStats()).toMatchObject({ cacheSize: 0, cacheBytes: 0, wrapSize: { cacheSize: 0, cacheBytes: 0 } });
+    expect(fake.handles[0].unregister).toHaveBeenCalledTimes(1);
+    expect(fake.handles[1].unregister).toHaveBeenCalledTimes(1);
   });
 });

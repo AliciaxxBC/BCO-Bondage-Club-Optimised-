@@ -97,9 +97,10 @@ const EXPECTED_STATS_SHAPE = {
     misses: 0,
     evictions: 0,
     bypasses: 0,
+    estimatedBytes: 0,
   },
   inventorySort: { fastSorts: 0, delegated: 0 },
-  replaceAppearance: { fastPathHits: 0, baseCalls: 0 },
+  replaceAppearance: { fastPathHits: 0, baseCalls: 0, estimatedBytes: 0 },
 };
 
 function createAppearanceBase(win) {
@@ -235,6 +236,7 @@ describe('v1.3 menu-cache AssetGetAllAppearanceForCharacter lifecycle', () => {
       misses: 1,
       evictions: 0,
       bypasses: 0,
+      estimatedBytes: expect.any(Number),
     });
 
     // A caller mutating the returned Map/array must never poison the cache.
@@ -277,51 +279,55 @@ describe('v1.3 menu-cache AssetGetAllAppearanceForCharacter lifecycle', () => {
     const { base } = createAppearanceBase(win);
     const hook = env.hooks.AssetGetAllAppearanceForCharacter.callback;
     const char = createChar();
+    const limit = BCO_LIMITS.MENU_APPEARANCE_CACHE_ENTRIES;
     const call = () => invokeHook(hook, base, [char]);
+    const screens = Array.from({ length: limit }, (_, i) => `S${i}`);
+    const [first, second] = screens;
 
-    for (const screen of ['A', 'B', 'C', 'D']) {
+    for (const screen of screens) {
       win.CurrentScreen = screen;
       call();
     }
-    expect(base).toHaveBeenCalledTimes(4);
+    expect(base).toHaveBeenCalledTimes(limit);
     expect(env.module.getStats().appearance).toMatchObject({
-      size: 4,
+      size: limit,
       hits: 0,
-      misses: 4,
+      misses: limit,
       evictions: 0,
     });
 
-    // Touch A so it becomes the newest entry.
-    win.CurrentScreen = 'A';
-    const hitA = call();
-    expect(base).toHaveBeenCalledTimes(4);
-    expect(hitA.get('Cloth')[0].screen).toBe('A');
+    // Touch the first screen so it becomes the newest entry.
+    win.CurrentScreen = first;
+    const hitFirst = call();
+    expect(base).toHaveBeenCalledTimes(limit);
+    expect(hitFirst.get('Cloth')[0].screen).toBe(first);
 
-    // New state E evicts the oldest untouched entry B, not A.
-    win.CurrentScreen = 'E';
+    // New state evicts the oldest untouched entry (the second), not the first.
+    win.CurrentScreen = 'Extra';
     call();
-    expect(base).toHaveBeenCalledTimes(5);
+    expect(base).toHaveBeenCalledTimes(limit + 1);
     expect(env.module.getStats().appearance).toEqual({
-      size: 4,
-      limit: BCO_LIMITS.MENU_APPEARANCE_CACHE_ENTRIES,
+      size: limit,
+      limit,
       hits: 1,
-      misses: 5,
+      misses: limit + 1,
       evictions: 1,
       bypasses: 0,
+      estimatedBytes: expect.any(Number),
     });
 
-    win.CurrentScreen = 'A';
+    win.CurrentScreen = first;
     call();
-    expect(base).toHaveBeenCalledTimes(5);
+    expect(base).toHaveBeenCalledTimes(limit + 1);
     expect(env.module.getStats().appearance.hits).toBe(2);
 
-    win.CurrentScreen = 'B';
+    win.CurrentScreen = second;
     call();
-    expect(base).toHaveBeenCalledTimes(6);
+    expect(base).toHaveBeenCalledTimes(limit + 2);
     expect(env.module.getStats().appearance).toMatchObject({
-      size: 4,
+      size: limit,
       hits: 2,
-      misses: 6,
+      misses: limit + 2,
       evictions: 2,
     });
   });
@@ -633,9 +639,9 @@ describe('v1.3 menu-cache AssetGetAllAppearanceForCharacter lifecycle', () => {
     const char = createChar();
     const limit = BCO_LIMITS.MENU_APPEARANCE_CACHE_ENTRIES;
 
-    // Phase 1: repeated working set of four screens; only the first four miss.
+    // Phase 1: repeated working set of `limit` screens; only the first `limit` miss.
     for (let i = 0; i < 1000; i++) {
-      win.CurrentScreen = `Main-${i % 4}`;
+      win.CurrentScreen = `Main-${i % limit}`;
       const result = invokeHook(hook, base, [char]);
       expect(result.get('Cloth')[0].screen).toBe(win.CurrentScreen);
       expect(env.module.getStats().appearance.size).toBeLessThanOrEqual(limit);
@@ -643,15 +649,17 @@ describe('v1.3 menu-cache AssetGetAllAppearanceForCharacter lifecycle', () => {
     expect(env.module.getStats().appearance).toEqual({
       size: limit,
       limit,
-      hits: 996,
-      misses: 4,
+      hits: 1000 - limit,
+      misses: limit,
       evictions: 0,
       bypasses: 0,
+      estimatedBytes: expect.any(Number),
     });
-    expect(base).toHaveBeenCalledTimes(4);
-    expect(state.calls).toBe(4);
+    expect(base).toHaveBeenCalledTimes(limit);
+    expect(state.calls).toBe(limit);
 
-    // Phase 2: 1000 changing screens must miss, evict and never grow past the limit.
+    // Phase 2: 1000 calls over 100 other screens (more than the limit) must miss,
+    // evict and never grow past the limit.
     for (let i = 0; i < 1000; i++) {
       win.CurrentScreen = `Other-${i % 100}`;
       const result = invokeHook(hook, base, [char]);
@@ -662,12 +670,12 @@ describe('v1.3 menu-cache AssetGetAllAppearanceForCharacter lifecycle', () => {
     const stats = env.module.getStats().appearance;
     expect(stats.size).toBe(limit);
     expect(stats.limit).toBe(limit);
-    expect(stats.hits).toBe(996);
-    expect(stats.misses).toBe(1004);
+    expect(stats.hits).toBe(1000 - limit);
+    expect(stats.misses).toBe(limit + 1000);
     expect(stats.evictions).toBe(1000);
     // Every miss adds one entry and evicts exactly one once the cache is full.
     expect(stats.evictions).toBe(stats.misses - limit);
-    expect(base).toHaveBeenCalledTimes(1004);
+    expect(base).toHaveBeenCalledTimes(limit + 1000);
     expect(env.module.getStats().hooks).toEqual({
       appearanceMap: true,
       inventorySort: true,
@@ -957,7 +965,7 @@ describe('v1.3 menu-cache InventoryReplaceAppearance helper fast path', () => {
       if (i === 0 || i === 25 || i === 49) expectMatchesReference(fixture, items);
     }
     expect(env.base).toHaveBeenCalledTimes(1);
-    expect(env.module.getStats().replaceAppearance).toEqual({ fastPathHits: 49, baseCalls: 1 });
+    expect(env.module.getStats().replaceAppearance).toEqual({ fastPathHits: 49, baseCalls: 1, estimatedBytes: expect.any(Number) });
     expect(fixture.helper.Appearance).toHaveLength(3);
 
     // Add a new item reference: rebuild once, then hit again.
@@ -967,7 +975,7 @@ describe('v1.3 menu-cache InventoryReplaceAppearance helper fast path', () => {
     expectMatchesReference(fixture, withShirt);
     for (let i = 0; i < 5; i++) env.call(fixture.helper, withShirt.slice(), undefined);
     expect(env.base).toHaveBeenCalledTimes(2);
-    expect(env.module.getStats().replaceAppearance).toEqual({ fastPathHits: 54, baseCalls: 2 });
+    expect(env.module.getStats().replaceAppearance).toEqual({ fastPathHits: 54, baseCalls: 2, estimatedBytes: expect.any(Number) });
 
     // Reordering the same item references must rebuild to preserve order.
     const reordered = [fixture.shoesItem, fixture.pantsItem, fixture.shirtAItem, fixture.bodyItem];
@@ -1000,7 +1008,7 @@ describe('v1.3 menu-cache InventoryReplaceAppearance helper fast path', () => {
     ]);
     env.call(fixture.helper, withDuplicate.slice(), undefined);
     expect(env.base).toHaveBeenCalledTimes(4);
-    expect(env.module.getStats().replaceAppearance).toEqual({ fastPathHits: 56, baseCalls: 4 });
+    expect(env.module.getStats().replaceAppearance).toEqual({ fastPathHits: 56, baseCalls: 4, estimatedBytes: expect.any(Number) });
   });
 
   it('normalizes items through the base once and skips only already-normalized input', () => {
@@ -1011,7 +1019,7 @@ describe('v1.3 menu-cache InventoryReplaceAppearance helper fast path', () => {
 
     env.call(fixture.helper, items, undefined);
     expect(env.base).toHaveBeenCalledTimes(1);
-    expect(env.module.getStats().replaceAppearance).toEqual({ fastPathHits: 0, baseCalls: 1 });
+    expect(env.module.getStats().replaceAppearance).toEqual({ fastPathHits: 0, baseCalls: 1, estimatedBytes: expect.any(Number) });
     expect(item.Property).toEqual({});
     expect(Array.isArray(item.Color)).toBe(true);
     expect(item.Color).toEqual(fixture.bodyAsset.DefaultColor);
@@ -1020,7 +1028,7 @@ describe('v1.3 menu-cache InventoryReplaceAppearance helper fast path', () => {
     // Same item references, now normalized: fast path.
     env.call(fixture.helper, [item], undefined);
     expect(env.base).toHaveBeenCalledTimes(1);
-    expect(env.module.getStats().replaceAppearance).toEqual({ fastPathHits: 1, baseCalls: 1 });
+    expect(env.module.getStats().replaceAppearance).toEqual({ fastPathHits: 1, baseCalls: 1, estimatedBytes: expect.any(Number) });
 
     // Every normalization branch must force the base when tampered in place.
     const tampers = [
@@ -1082,7 +1090,7 @@ describe('v1.3 menu-cache InventoryReplaceAppearance helper fast path', () => {
     expect(fixture.helper.Appearance[0]).toBe(fixture.bodyItem);
     env.call(fixture.helper, items.slice(), undefined);
     expect(env.base).toHaveBeenCalledTimes(3);
-    expect(env.module.getStats().replaceAppearance).toEqual({ fastPathHits: 3, baseCalls: 3 });
+    expect(env.module.getStats().replaceAppearance).toEqual({ fastPathHits: 3, baseCalls: 3, estimatedBytes: expect.any(Number) });
   });
 
   it('only fast-paths the helper with default options; other options and characters use the base', () => {
@@ -1093,13 +1101,13 @@ describe('v1.3 menu-cache InventoryReplaceAppearance helper fast path', () => {
     env.call(fixture.helper, items.slice(), undefined); // base
     env.call(fixture.helper, items.slice(), null); // null options are default -> fast hit
     expect(env.base).toHaveBeenCalledTimes(1);
-    expect(env.module.getStats().replaceAppearance).toEqual({ fastPathHits: 1, baseCalls: 1 });
+    expect(env.module.getStats().replaceAppearance).toEqual({ fastPathHits: 1, baseCalls: 1, estimatedBytes: expect.any(Number) });
 
     env.call(fixture.helper, items.slice(), { neverFallback: true });
     expect(env.base).toHaveBeenCalledTimes(2);
     env.call(fixture.helper, items.slice(), { neverFallback: false });
     expect(env.base).toHaveBeenCalledTimes(3);
-    expect(env.module.getStats().replaceAppearance).toEqual({ fastPathHits: 1, baseCalls: 3 });
+    expect(env.module.getStats().replaceAppearance).toEqual({ fastPathHits: 1, baseCalls: 3, estimatedBytes: expect.any(Number) });
 
     // Non-helper characters always call the base, even for identical repeated input.
     const player = { CharacterID: 'Player', Appearance: [] };
@@ -1137,7 +1145,7 @@ describe('v1.3 menu-cache InventoryReplaceAppearance helper fast path', () => {
     env.call(fixture.helper, items.slice(), undefined);
     expect(env.base).toHaveBeenCalledTimes(1);
     expect(fixture.helper.Appearance[0]).toBe(bodyItem);
-    expect(env.module.getStats().replaceAppearance).toEqual({ fastPathHits: 1, baseCalls: 1 });
+    expect(env.module.getStats().replaceAppearance).toEqual({ fastPathHits: 1, baseCalls: 1, estimatedBytes: expect.any(Number) });
   });
 
   it('always uses the base for invalid or non-object items and skips them like the base', () => {
@@ -1153,7 +1161,7 @@ describe('v1.3 menu-cache InventoryReplaceAppearance helper fast path', () => {
     env.call(fixture.helper, items.slice(), undefined);
     env.call(fixture.helper, items.slice(), undefined);
     expect(env.base).toHaveBeenCalledTimes(2);
-    expect(env.module.getStats().replaceAppearance).toEqual({ fastPathHits: 0, baseCalls: 2 });
+    expect(env.module.getStats().replaceAppearance).toEqual({ fastPathHits: 0, baseCalls: 2, estimatedBytes: expect.any(Number) });
     expect(fixture.helper.Appearance).toHaveLength(1);
     expect(fixture.helper.Appearance[0]).toBe(fixture.bodyItem);
 
@@ -1162,7 +1170,7 @@ describe('v1.3 menu-cache InventoryReplaceAppearance helper fast path', () => {
     env.call(fixture.helper, withNull.slice(), undefined);
     expect(env.base).toHaveBeenCalledTimes(4);
     expect(fixture.helper.Appearance).toHaveLength(1);
-    expect(env.module.getStats().replaceAppearance).toEqual({ fastPathHits: 0, baseCalls: 4 });
+    expect(env.module.getStats().replaceAppearance).toEqual({ fastPathHits: 0, baseCalls: 4, estimatedBytes: expect.any(Number) });
   });
 
   it('invalidates the helper snapshot when the Asset table or an item Asset changes', () => {
@@ -1190,7 +1198,7 @@ describe('v1.3 menu-cache InventoryReplaceAppearance helper fast path', () => {
     expect(fixture.helper.Appearance[1].Asset).toBe(fixture.shirtB);
     env.call(fixture.helper, items.slice(), undefined);
     expect(env.base).toHaveBeenCalledTimes(3);
-    expect(env.module.getStats().replaceAppearance).toEqual({ fastPathHits: 3, baseCalls: 3 });
+    expect(env.module.getStats().replaceAppearance).toEqual({ fastPathHits: 3, baseCalls: 3, estimatedBytes: expect.any(Number) });
   });
 
   it('propagates base errors, keeps the previous snapshot, and preserves this and args', () => {
@@ -1247,17 +1255,17 @@ describe('v1.3 menu-cache InventoryReplaceAppearance helper fast path', () => {
     env.call(fixture.helper, items.slice(), undefined);
     env.call(fixture.helper, items.slice(), undefined);
     expect(env.base).toHaveBeenCalledTimes(1);
-    expect(env.module.getStats().replaceAppearance).toEqual({ fastPathHits: 1, baseCalls: 1 });
+    expect(env.module.getStats().replaceAppearance).toEqual({ fastPathHits: 1, baseCalls: 1, estimatedBytes: expect.any(Number) });
 
     env.module.clearCache();
     expect(env.module.getStats().hooks.replaceAppearance).toBe(true);
-    expect(env.module.getStats().replaceAppearance).toEqual({ fastPathHits: 1, baseCalls: 1 });
+    expect(env.module.getStats().replaceAppearance).toEqual({ fastPathHits: 1, baseCalls: 1, estimatedBytes: expect.any(Number) });
 
     env.call(fixture.helper, items.slice(), undefined);
     expect(env.base).toHaveBeenCalledTimes(2);
     env.call(fixture.helper, items.slice(), undefined);
     expect(env.base).toHaveBeenCalledTimes(2);
-    expect(env.module.getStats().replaceAppearance).toEqual({ fastPathHits: 2, baseCalls: 2 });
+    expect(env.module.getStats().replaceAppearance).toEqual({ fastPathHits: 2, baseCalls: 2, estimatedBytes: expect.any(Number) });
   });
 
   it('matches reference output and stays bounded across a 2000-iteration long session', () => {

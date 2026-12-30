@@ -32,6 +32,7 @@
  * items, changed input or helper state) delegates to the base function. Base
  * errors propagate unchanged.
  */
+import { CACHE_CATEGORIES, CACHE_PRIORITIES } from '../../shared/cache-manager.js';
 
 /** Hook target name. */
 export const REPLACE_APPEARANCE_TARGET = 'InventoryReplaceAppearance';
@@ -110,24 +111,80 @@ function sameRefs(left, right) {
   return true;
 }
 
+/** Cache-manager registration metadata (values match src/shared/cache-manager.js). */
+const CACHE_ID = 'menu-cache.replaceAppearance';
+const CACHE_SCOPE = 'session';
+
 /**
  * Create the `InventoryReplaceAppearance` helper fast-path controller.
  *
- * @param {{ win?: any }} [options]
+ * @param {{ win?: any, cacheManager?: any }} [options]
  */
-export function createReplaceAppearanceController({ win = null } = {}) {
+export function createReplaceAppearanceController({ win = null, cacheManager = null } = {}) {
   /**
    * Per-helper snapshot from the last successful base call. `assetTable`,
    * length and first/last anchors guard the cached validity of the item Asset
    * references when R135's Asset table is static; `assets` records each item's
    * Asset reference so an in-place Asset reassignment cannot hit.
    *
-   * @type {WeakMap<object, { input: unknown[], output: unknown[], assets: unknown[], outputAssets: unknown[], assetTable: unknown[], assetLength: number, assetFirst: unknown, assetLast: unknown }>}
+   * @type {WeakMap<object, { input: unknown[], output: unknown[], assets: unknown[], outputAssets: unknown[], assetTable: unknown[], assetLength: number, assetFirst: unknown, assetLast: unknown, bytes: number }>}
    */
   let helperSnapshots = new WeakMap();
+  /** Helper characters that currently have a snapshot (upper-bound memory estimate). */
+  let trackedHelpers = new WeakSet();
+  let snapshotCount = 0;
+  let estimatedBytes = 0;
   let fastPathHits = 0;
   let baseCalls = 0;
   let disposed = false;
+  /** @type {{ report?: (bytes: number, entries?: number) => void, unregister?: () => void } | null} */
+  let managerHandle = null;
+
+  /** Report the upper-bound snapshot estimate to the central cache manager. */
+  function reportToManager() {
+    if (!managerHandle || typeof managerHandle.report !== 'function') return;
+    try {
+      managerHandle.report(estimatedBytes, snapshotCount);
+    } catch {
+      // Accounting failures must never break the game or the cache.
+    }
+  }
+
+  /** Drop every helper snapshot and update accounting. Counters are untouched. */
+  function clearSnapshots() {
+    helperSnapshots = new WeakMap();
+    trackedHelpers = new WeakSet();
+    snapshotCount = 0;
+    estimatedBytes = 0;
+    reportToManager();
+  }
+
+  if (cacheManager && typeof cacheManager.register === 'function') {
+    try {
+      managerHandle = cacheManager.register({
+        id: CACHE_ID,
+        category: CACHE_CATEGORIES.APPEARANCE,
+        priority: CACHE_PRIORITIES.HOT,
+        scope: CACHE_SCOPE,
+        getStats: () => ({
+          bytes: estimatedBytes,
+          entries: snapshotCount,
+          hits: fastPathHits,
+          misses: baseCalls,
+          evictions: 0,
+        }),
+        trimTo: () => {
+          clearSnapshots();
+        },
+        clear: () => {
+          clearSnapshots();
+        },
+      });
+      if (!managerHandle) managerHandle = null;
+    } catch {
+      managerHandle = null;
+    }
+  }
 
   return {
     target: REPLACE_APPEARANCE_TARGET,
@@ -213,6 +270,9 @@ export function createReplaceAppearanceController({ win = null } = {}) {
             for (let i = 0; i < C.Appearance.length; i++) {
               outputAssets[i] = isObject(C.Appearance[i]) ? C.Appearance[i].Asset : undefined;
             }
+            const previous = helperSnapshots.get(C);
+            const previousBytes = previous && typeof previous.bytes === 'number' ? previous.bytes : 0;
+            const bytes = 256 + (items.length + C.Appearance.length) * 16;
             helperSnapshots.set(C, {
               input: items.slice(),
               output: C.Appearance.slice(),
@@ -222,7 +282,15 @@ export function createReplaceAppearanceController({ win = null } = {}) {
               assetLength: assetTable.length,
               assetFirst: assetTable[0],
               assetLast: assetTable[assetTable.length - 1],
+              bytes,
             });
+            if (!trackedHelpers.has(C)) {
+              trackedHelpers.add(C);
+              snapshotCount += 1;
+            }
+            estimatedBytes += bytes - previousBytes;
+            if (estimatedBytes < 0) estimatedBytes = 0;
+            reportToManager();
           }
         } catch {
           // Snapshot storage is best-effort and must not affect the result.
@@ -233,19 +301,28 @@ export function createReplaceAppearanceController({ win = null } = {}) {
 
     /** Drop helper snapshots without touching counters or hook state. */
     clear() {
-      helperSnapshots = new WeakMap();
+      clearSnapshots();
     },
 
     /** Drop snapshots and reset stats. Idempotent. */
     dispose() {
       disposed = true;
-      helperSnapshots = new WeakMap();
+      clearSnapshots();
       fastPathHits = 0;
       baseCalls = 0;
+      if (managerHandle) {
+        const handle = managerHandle;
+        managerHandle = null;
+        try {
+          if (typeof handle.unregister === 'function') handle.unregister();
+        } catch {
+          // Unregistering is best-effort.
+        }
+      }
     },
 
     getStats() {
-      return { fastPathHits, baseCalls };
+      return { fastPathHits, baseCalls, estimatedBytes };
     },
   };
 }

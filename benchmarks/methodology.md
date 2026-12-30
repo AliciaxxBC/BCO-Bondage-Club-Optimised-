@@ -276,6 +276,107 @@ node --expose-gc scripts/benchmark-v13-report.mjs
 historical v1.2 report generator and report; run them only with the v1.2 dist
 if v1.2 numbers need to be regenerated.
 
+## v1.4 benchmarks
+
+### Synthetic cache/warm-up microbenchmark (`scripts/benchmark-v14.mjs`)
+
+Node.js-only benchmark of the actual v1.4 cache manager, text-wrap caches,
+appearance-map cache, preview URL selection and image-warm controller on
+deterministic, R135-shaped synthetic data. No browser, JSDOM, network or live
+game. It writes `benchmarks/v1.4-synthetic-results.md`:
+
+- **Cache manager:** 5 registered providers; `report(bytes)` and `snapshot()`
+  per-op timings; register/unregister/dispose cycle; an over-budget eviction
+  scenario checking priority → recency → size order and hot-cache survival.
+- **Wrap cache capacity:** 600 unique wrapped messages × 4 passes, comparing a
+  256-entry cache (v1.3 limit) with a 2,048-entry cache (v1.4 limit): base
+  calls, hits, evictions, entries and elapsed time, with output equality.
+- **Appearance cache capacity:** 3,000 synthetic assets / 45 groups / 420 owned
+  items and 12 cycling states × 4 passes, comparing 4-entry (v1.3) and 16-entry
+  (v1.4) caches: base calls, hits, evictions, estimated bytes, elapsed time and
+  output equality.
+- **Preview selection and image warming:** `selectPreviewUrls` timing (27 from
+  40 items, cap, hidden skip, dynamic suffix, duplicate, malformed) and the
+  controller on a virtual clock (16 ms idle interval, 8 ms simulated decode):
+  full warm run, dedupe, existing-game-image skip, `ScreenIsLoading` busy
+  deferral, dispose cancellation, pending/entry/byte bounds and estimated
+  decoded bytes (`width * height * 4`).
+
+Limits: Node.js and synthetic data only; virtual-clock results are a model,
+not live game timing, real image decode or browser/GPU memory. The live
+headless comparison is recorded separately (below).
+
+### Live R135 comparison (`benchmarks/v1.4-live-results.md`)
+
+Headless Chrome on the real R135 page (`GameVersion = R135`, Mod SDK v1.2.0),
+**not logged in**, comparing the built v1.3.0 artifact (`git show
+d3ad7eb:dist/bco.user.js` or `BCO_V13_ARTIFACT` / `BCO_V13_GIT_REF`) with the
+final v1.4.0 artifact (`dist/bco.user.js` or `BCO_V14_ARTIFACT`) in separate
+fresh browser profiles with the same seeded synthetic player (420 owned items,
+8 outfits, fixed `Math.random` seed; set up without server sends). Reproduce:
+
+```bash
+node scripts/benchmark-live-v14.mjs
+BCO_V14_PROBE=1 node scripts/benchmark-live-v14.mjs
+```
+
+The harness waits for `menu-preload` to finish, records startup/module/hook
+counts, direct patches, console errors/warnings, cache/sort equality against
+the original game functions, `BCO.getDiagnostics().caches`, CDP
+`Runtime.getHeapUsage`, `performance.memory`, `Memory.getDOMCounters`, long
+tasks (`PerformanceObserver('longtask')`), step timings (Appearance,
+InformationSheet, Cloth `DialogInventoryBuild` first/repeat/after item apply,
+Wardrobe, Preference/tabs, Title, OnlineProfile, `Layering.Init`), a preview
+warming probe (`DrawImageCache` state before/after idle wait and `warmup`
+counters), and a headless rAF interval proxy around 10 repeated dialog builds.
+`BCO_V14_PROBE=1` adds an 8-sample warm-open probe for InformationSheet, Title
+and OnlineProfile (direct and sequential). The harness also runs a warming
+benefit probe on two fresh v1.4 pages: `warm-off` (same shipped v1.4 artifact,
+but `AssetGetPreviewPath` throws only during `DialogInventoryBuild`, so the
+warmup hook selects zero URLs) and `warm-on` (normal v1.4, waiting until all
+queued warm URLs settle). Each session opens Appearance/Cloth, then calls the
+real R135 `AppearanceRun()` at Cloth page offsets 0, 9 and 18 and records the
+`DrawImageCache` state before the draw plus the time until all 9 visible
+previews of that page are loaded. `BCO_V14_WARM_WAIT_MS` defaults to
+90,000 ms; idle warming in headless uses the 2 s `requestIdleCallback` timeout
+under the game's continuous loop. Raw JSON: `benchmarks/v1.4-live-raw.json`
+(or `BCO_V14_LIVE_OUT`). Results and scope limits are in
+`benchmarks/v1.4-live-results.md`.
+
+Limits: synthetic player, not signed in, no real user session; one fresh
+profile run per variant (v1.3 first, v1.4 second); single-sample steps are
+noisy and mixed; no real addons, logged-in gameplay, long session, FPS/frame-
+time profile or Violentmonkey install test. The warming benefit probe measures
+only the Cloth preview grid draw (`AppearanceRun`) in headless Chrome across
+three pages in one session per condition; it is not a general first-paint or
+real-user-latency measurement. Warming during the v1.4 run adds work that the
+v1.3 run does not do.
+
+### v1.4 JSDOM report (`scripts/benchmark-v14-report.mjs`)
+
+`scripts/benchmark-v14-report.mjs` is the v1.4 version of the full JSDOM report
+generator (`benchmarks/v1.4-report.md`). It runs the same chat, collapsed
+separator, wrap, `GetWrapTextSize`, idle-queue, SDK pass-through, simulated
+room-transition and accelerated long-session workloads, plus 24 integrity
+checks for 9 active modules, all 18 hooks, the three `menu-cache` hooks, the
+observational `warmup` `DialogInventoryBuild` hook, one SDK registration, no
+direct patches, no history trim, archive bounds, no extra traffic, v1.4 cache
+limits/cache-manager snapshot and dispose cleanup. It embeds the current
+`benchmarks/browser-results.md` and `benchmarks/v1.4-live-results.md` excerpts.
+
+Reproduce:
+
+```bash
+npm run build
+npm run benchmark:browser
+node --expose-gc scripts/benchmark.mjs
+node scripts/benchmark-v14.mjs
+node --expose-gc scripts/benchmark-v14-report.mjs
+```
+
+The v1.3, v1.2 and v1.1 report generators remain unchanged for their matching
+historical dist versions.
+
 ## Limitations
 
 - **No layout engine in JSDOM.** JSDOM does not compute CSS layout, paint, scrolling, or
@@ -284,9 +385,13 @@ if v1.2 numbers need to be regenerated.
 - **Simulation, not the live game.** The simulated pipeline follows the R135 source
   functions that BCO interacts with, but it is not Bondage Club and it does not include
   network I/O, canvas drawing, or other add-ons.
-- **No live CRABS or BCX.** Add-on coexistence is covered separately by the simulated
-  compatibility tests in `tests/integration/bco.integration.test.js`; the real add-ons are
-  not executed here.
+- **No live CRABS, BCX or BCTweaks.** Add-on coexistence is covered separately by the simulated
+  compatibility tests in `tests/integration/*.test.js`; the real add-ons are not executed here.
+- **v1.4 cache bytes are estimates.** The cache manager's total/category budgets are soft
+  headroom, not allocated memory; the 300 MiB total is an upper guardrail because shipped caches
+  are hard-capped well below it. Image warming memory is modelled as `width * height * 4`;
+  it is not browser, GPU or decoded-image memory. Whole-page heap readings in the live harness
+  include the game/browser and GC timing.
 - **Timing noise.** JSDOM and Node timings vary between runs and machines. Only medians of
   repeated runs should be compared, and small differences should not be treated as
   significant.

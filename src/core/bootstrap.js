@@ -15,6 +15,7 @@ import { getGameSdk, registerBcoMod } from './sdk.js';
 import { createDiagnostics } from './diagnostics.js';
 import { createHookManager } from './hooks.js';
 import { createRegistry } from './registry.js';
+import { createCacheManager } from '../shared/cache-manager.js';
 import { waitForGame } from './lifecycle.js';
 
 /**
@@ -124,6 +125,7 @@ export async function startBco(options = {}) {
         version: BCO_VERSION,
         status,
         modules: [],
+        caches: null,
         diagnostics: diagnostics.snapshot(),
       };
     },
@@ -175,8 +177,9 @@ export async function startBco(options = {}) {
     }
 
     const api = registration.api;
+    const cacheManager = createCacheManager({ win, now });
     const hookManager = createHookManager({ win, api, diagnostics });
-    const registry = createRegistry({ win, api, diagnostics, hookManager, now });
+    const registry = createRegistry({ win, api, diagnostics, hookManager, now, caches: cacheManager });
     for (const module of modules) {
       try {
         registry.register(module);
@@ -208,6 +211,11 @@ export async function startBco(options = {}) {
           diagnostics.event('Module disposal failed.');
         }
         try {
+          cacheManager.dispose();
+        } catch {
+          diagnostics.event('Cache manager disposal failed.');
+        }
+        try {
           if (typeof api.unload === 'function') api.unload();
         } catch {
           diagnostics.event('Mod SDK unload failed.');
@@ -224,6 +232,7 @@ export async function startBco(options = {}) {
           status: disposed ? 'disposed' : 'active',
           modules: registry.list(),
           hooks: typeof hookManager.describe === 'function' ? hookManager.describe() : [],
+          caches: cacheManager.snapshot(),
           diagnostics: diagnostics.snapshot(),
         };
       },

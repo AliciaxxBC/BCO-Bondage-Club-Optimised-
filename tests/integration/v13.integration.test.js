@@ -362,7 +362,7 @@ describe('BCO v1.3 - menu-cache AssetGetAllAppearanceForCharacter integration', 
     sim.setScreen('Character', 'Appearance');
 
     // Fill beyond the bound with distinct chat spaces; the cache stays at the limit.
-    for (const space of ['A', 'B', 'C', 'D', 'E']) {
+    for (const space of ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L']) {
       sim.setChatSpace(space);
       win.AssetGetAllAppearanceForCharacter(win.Player);
       expect(stats().appearance.size).toBeLessThanOrEqual(BCO_LIMITS.MENU_APPEARANCE_CACHE_ENTRIES);
@@ -449,14 +449,14 @@ describe('BCO v1.3 - menu-cache InventoryReplaceAppearance helper integration', 
     // Direct repeated calls with new arrays holding the same Item references.
     const itemsA = win.Player.Appearance.filter((item) => item.Asset.Group.Name !== 'Cloth');
     expect(win.InventoryReplaceAppearance(helper, itemsA)).toBeUndefined();
-    expect(stats()).toEqual({ fastPathHits: 0, baseCalls: 1 });
+    expect(stats()).toMatchObject({ fastPathHits: 0, baseCalls: 1 });
     expect(helper.Appearance.map((item) => item.Asset.Name)).toEqual(['HairDefault']);
     const outputRefs = helper.Appearance.slice();
 
     const itemsB = win.Player.Appearance.filter((item) => item.Asset.Group.Name !== 'Cloth');
     expect(itemsB).not.toBe(itemsA);
     expect(win.InventoryReplaceAppearance(helper, itemsB)).toBeUndefined();
-    expect(stats()).toEqual({ fastPathHits: 1, baseCalls: 1 });
+    expect(stats()).toMatchObject({ fastPathHits: 1, baseCalls: 1 });
     expect(helper.Appearance).toHaveLength(outputRefs.length);
     for (let i = 0; i < outputRefs.length; i++) expect(helper.Appearance[i]).toBe(outputRefs[i]);
 
@@ -478,32 +478,32 @@ describe('BCO v1.3 - menu-cache InventoryReplaceAppearance helper integration', 
       'Cloth12',
     ]);
     // Six even Cloth assets hit the helper fast path; no base rebuilds were needed.
-    expect(stats()).toEqual({ fastPathHits: 7, baseCalls: 1 });
+    expect(stats()).toMatchObject({ fastPathHits: 7, baseCalls: 1 });
     expect(sim.moduleStats('menu-cache').inventorySort.fastSorts).toBe(1);
 
     // A second identical build reuses everything.
     win.DialogInventoryBuild(win.Player, clothGroup);
-    expect(stats()).toEqual({ fastPathHits: 13, baseCalls: 1 });
+    expect(stats()).toMatchObject({ fastPathHits: 13, baseCalls: 1 });
     expect(win.DialogInventory.map((item) => item.Asset.Name)).toHaveLength(12);
 
     // Non-Cloth appearance changes invalidate the helper snapshot; one base rebuild then hits again.
     win.Player._Appearance = [sim.createItem('HairPonytail')];
     win.DialogInventoryBuild(win.Player, clothGroup);
-    expect(stats()).toEqual({ fastPathHits: 18, baseCalls: 2 });
+    expect(stats()).toMatchObject({ fastPathHits: 18, baseCalls: 2 });
     expect(helper.Appearance.map((item) => item.Asset.Name)).toEqual(['HairPonytail']);
     expect(win.DialogInventory.map((item) => item.Asset.Name)).toHaveLength(12);
 
     // Tampering with the helper Appearance forces a rebuild too.
     helper._Appearance = [sim.createItem('HairShort')];
     win.DialogInventoryBuild(win.Player, clothGroup);
-    expect(stats()).toEqual({ fastPathHits: 23, baseCalls: 3 });
+    expect(stats()).toMatchObject({ fastPathHits: 23, baseCalls: 3 });
     expect(helper.Appearance.map((item) => item.Asset.Name)).toEqual(['HairPonytail']);
     expect(win.DialogInventory.map((item) => item.Asset.Name)).toHaveLength(12);
 
     // Wearing ItemArms makes prerequisite-gated Cloth items disallowed; fast hits still use a correct helper.
     win.Player._Appearance = [sim.createItem('HairPonytail'), sim.createItem('ArmRope')];
     win.DialogInventoryBuild(win.Player, clothGroup);
-    expect(stats()).toEqual({ fastPathHits: 28, baseCalls: 4 });
+    expect(stats()).toMatchObject({ fastPathHits: 28, baseCalls: 4 });
     expect(win.DialogInventory.map((item) => item.Asset.Name)).toEqual([
       'Cloth1',
       'Cloth3',
@@ -517,7 +517,7 @@ describe('BCO v1.3 - menu-cache InventoryReplaceAppearance helper integration', 
     // Custom options and non-helper characters always use the base.
     const filteredNow = win.Player.Appearance.filter((item) => item.Asset.Group.Name !== 'Cloth');
     win.InventoryReplaceAppearance(helper, filteredNow, { neverFallback: true });
-    expect(stats()).toEqual({ fastPathHits: 28, baseCalls: 5 });
+    expect(stats()).toMatchObject({ fastPathHits: 28, baseCalls: 5 });
     const other = {
       CharacterID: 'OtherCharacter',
       AssetFamily: 'Female3DCG',
@@ -535,14 +535,14 @@ describe('BCO v1.3 - menu-cache InventoryReplaceAppearance helper integration', 
       },
     };
     win.InventoryReplaceAppearance(other, filteredNow);
-    expect(stats()).toEqual({ fastPathHits: 28, baseCalls: 6 });
+    expect(stats()).toMatchObject({ fastPathHits: 28, baseCalls: 6 });
     expect(other.Appearance.map((item) => item.Asset.Name)).toEqual(['HairPonytail', 'ArmRope']);
 
     // Invalid items take the base path and the game's normal error reporting is not suppressed.
     const errorsBefore = sim.capture.error.length;
     const bogus = { Asset: { Group: { Name: 'Cloth' }, Name: 'Bogus' }, Property: {}, Color: [], Difficulty: 0 };
     win.InventoryReplaceAppearance(helper, [bogus]);
-    expect(stats()).toEqual({ fastPathHits: 28, baseCalls: 7 });
+    expect(stats()).toMatchObject({ fastPathHits: 28, baseCalls: 7 });
     expect(sim.capture.error.length).toBeGreaterThan(errorsBefore);
     expect(sim.capture.error.at(-1)).toContain('Skipping 1 invalid items');
     // The base rebuild drops the invalid Cloth item and keeps the mandatory Hair item.
@@ -567,11 +567,11 @@ describe('BCO v1.3 - menu-cache InventoryReplaceAppearance helper integration', 
     expect(Array.isArray(item.Color)).toBe(true);
     expect(typeof item.Difficulty).toBe('number');
     expect(Number.isFinite(item.Difficulty)).toBe(true);
-    expect(stats()).toEqual({ fastPathHits: 0, baseCalls: 1 });
+    expect(stats()).toMatchObject({ fastPathHits: 0, baseCalls: 1 });
 
     // The stored snapshot was taken after normalization, so the identical call is a fast hit.
     expect(win.InventoryReplaceAppearance(helper, [item])).toBeUndefined();
-    expect(stats()).toEqual({ fastPathHits: 1, baseCalls: 1 });
+    expect(stats()).toMatchObject({ fastPathHits: 1, baseCalls: 1 });
     expect(helper.Appearance.map((entry) => entry.Asset.Name)).toEqual(['HairPonytail']);
 
     // After dispose, hooks are gone and the base rebuilds normally.

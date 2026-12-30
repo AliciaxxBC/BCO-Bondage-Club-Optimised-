@@ -15,6 +15,7 @@ import { runtimeModules } from '../optimisations/runtime/index.js';
 import { networkingModules } from '../optimisations/networking/index.js';
 import { menuCacheModules } from '../optimisations/menus/index.js';
 import { menuPreloadModules } from '../optimisations/preload/index.js';
+import { warmupModules } from '../optimisations/warmup/index.js';
 
 const modules = [
   ...chatModules,
@@ -24,6 +25,7 @@ const modules = [
   ...networkingModules,
   ...menuCacheModules,
   ...menuPreloadModules,
+  ...warmupModules,
 ];
 
 // startBco handles every error internally and never rejects.

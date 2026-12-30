@@ -39,6 +39,7 @@ describe('appearance map cache', () => {
       misses: 0,
       evictions: 0,
       bypasses: 0,
+      estimatedBytes: 0,
     });
   });
 
@@ -74,6 +75,7 @@ describe('appearance map cache', () => {
       misses: 1,
       evictions: 0,
       bypasses: 0,
+      estimatedBytes: 284,
     });
 
     // Mutating the base result must not poison the cached copy.
@@ -111,6 +113,7 @@ describe('appearance map cache', () => {
       misses: 1,
       evictions: 0,
       bypasses: 0,
+      estimatedBytes: 284,
     });
   });
 
@@ -133,6 +136,7 @@ describe('appearance map cache', () => {
       misses: 2,
       evictions: 0,
       bypasses: 0,
+      estimatedBytes: 0,
     });
   });
 
@@ -193,7 +197,7 @@ describe('appearance map cache', () => {
 
   it('keeps the cache bounded with LRU eviction', () => {
     const win = makeWin();
-    const cache = createAppearanceMapCache({ win });
+    const cache = createAppearanceMapCache({ win, limit: 4 });
     const char = makeChar();
     let call = 0;
     const base = vi.fn(() => new Map([['Cloth', [{ Call: ++call }]]]));
@@ -243,14 +247,23 @@ describe('appearance map cache', () => {
       win.CurrentScreen = `S${i}`;
       invokeHook(cache.hook, base, args);
     }
-    expect(cache.getStats()).toEqual({ size: 2, limit: 2, hits: 0, misses: 3, evictions: 1, bypasses: 0 });
+    expect(cache.getStats()).toEqual({
+      size: 2,
+      limit: 2,
+      hits: 0,
+      misses: 3,
+      evictions: 1,
+      bypasses: 0,
+      estimatedBytes: expect.any(Number),
+    });
+    expect(cache.getStats().estimatedBytes).toBeGreaterThan(0);
 
     for (const [input, expected] of [
-      [0, 4],
-      [-3, 4],
-      [Number.NaN, 4],
+      [0, BCO_LIMITS.MENU_APPEARANCE_CACHE_ENTRIES],
+      [-3, BCO_LIMITS.MENU_APPEARANCE_CACHE_ENTRIES],
+      [Number.NaN, BCO_LIMITS.MENU_APPEARANCE_CACHE_ENTRIES],
       [1.9, 1],
-      [Number.POSITIVE_INFINITY, 4],
+      [Number.POSITIVE_INFINITY, BCO_LIMITS.MENU_APPEARANCE_CACHE_ENTRIES],
     ]) {
       const controller = createAppearanceMapCache({ win, limit: input });
       expect(controller.getStats().limit).toBe(expected);
@@ -294,6 +307,7 @@ describe('appearance map cache', () => {
       misses: 0,
       evictions: 0,
       bypasses: 2,
+      estimatedBytes: 0,
     });
   });
 
@@ -330,6 +344,7 @@ describe('appearance map cache', () => {
       misses: 0,
       evictions: 0,
       bypasses: 2,
+      estimatedBytes: 0,
     });
   });
 
@@ -353,6 +368,7 @@ describe('appearance map cache', () => {
       misses: 0,
       evictions: 0,
       bypasses: 0,
+      estimatedBytes: 0,
     });
 
     shouldThrow = false;
@@ -373,9 +389,10 @@ describe('appearance map cache', () => {
     invokeHook(cache.hook, base, args);
     invokeHook(cache.hook, base, args);
     expect(cache.getStats()).toMatchObject({ size: 1, hits: 1, misses: 1 });
+    expect(cache.getStats().estimatedBytes).toBeGreaterThan(0);
 
     cache.clear();
-    expect(cache.getStats()).toMatchObject({ size: 0, hits: 1, misses: 1 });
+    expect(cache.getStats()).toMatchObject({ size: 0, hits: 1, misses: 1, estimatedBytes: 0 });
 
     invokeHook(cache.hook, base, args);
     expect(base).toHaveBeenCalledTimes(2);
@@ -400,6 +417,7 @@ describe('appearance map cache', () => {
       misses: 0,
       evictions: 0,
       bypasses: 0,
+      estimatedBytes: 0,
     });
 
     // Late calls after dispose always delegate and never touch stats.
@@ -415,6 +433,7 @@ describe('appearance map cache', () => {
       misses: 0,
       evictions: 0,
       bypasses: 0,
+      estimatedBytes: 0,
     });
 
     expect(() => cache.dispose()).not.toThrow();
@@ -445,5 +464,157 @@ describe('appearance map cache', () => {
     expect(base).toHaveBeenCalledTimes(2);
     expect(third.get('Cloth')[0]).toBe(newAsset);
     expect(cache.getStats()).toMatchObject({ size: 1, hits: 1, misses: 2, evictions: 0 });
+  });
+
+  it('tracks estimated bytes across store, replacement, eviction and clear', () => {
+    const win = makeWin();
+    const char = makeChar({ Inventory: [{ Group: 'Cloth', Name: 'Shirt' }] });
+    let result = new Map([['Cloth', [{ Name: 'Shirt' }]]]);
+    const base = vi.fn(() => result);
+    const cache = createAppearanceMapCache({ win, limit: 2 });
+    const args = [char];
+
+    // key length 50, map size 1, one reference: 50*2 + 96 + 24 + 8 = 228.
+    invokeHook(cache.hook, base, args);
+    expect(cache.getStats()).toMatchObject({ size: 1, estimatedBytes: 228 });
+
+    // A hit does not change the estimate.
+    invokeHook(cache.hook, base, args);
+    expect(cache.getStats()).toMatchObject({ size: 1, estimatedBytes: 228, hits: 1 });
+
+    // Replacing the table stores the same key again: the old entry is removed,
+    // so bytes are not double counted (map size 2, two references = 260).
+    result = new Map([
+      ['Cloth', [{ Name: 'Shirt' }, { Name: 'Skirt' }]],
+      ['Empty', []],
+    ]);
+    win.Asset = win.Asset.slice();
+    invokeHook(cache.hook, base, args);
+    expect(cache.getStats()).toMatchObject({ size: 1, evictions: 0, misses: 2, estimatedBytes: 260 });
+
+    // Two screens with a one-group/one-reference result: key length 47 -> 222 bytes each.
+    result = new Map([['Cloth', [{ Name: 'Shirt' }]]]);
+    cache.clear();
+    expect(cache.getStats().estimatedBytes).toBe(0);
+    win.CurrentScreen = 'Screen1';
+    invokeHook(cache.hook, base, args);
+    win.CurrentScreen = 'Screen2';
+    invokeHook(cache.hook, base, args);
+    expect(cache.getStats()).toMatchObject({ size: 2, estimatedBytes: 444, evictions: 0 });
+
+    // Adding a third entry evicts the oldest and subtracts its estimate.
+    win.CurrentScreen = 'Screen3';
+    invokeHook(cache.hook, base, args);
+    expect(cache.getStats()).toMatchObject({ size: 2, estimatedBytes: 444, evictions: 1 });
+
+    cache.clear();
+    expect(cache.getStats()).toMatchObject({ size: 0, estimatedBytes: 0, evictions: 1 });
+    cache.dispose();
+    expect(cache.getStats().estimatedBytes).toBe(0);
+  });
+
+  it('registers with an optional cache manager and reports lifecycle changes', () => {
+    const win = makeWin();
+    const definitions = [];
+    const handles = [];
+    const manager = {
+      register: vi.fn((definition) => {
+        definitions.push(definition);
+        const handle = {
+          id: definition.id,
+          report: vi.fn(),
+          unregister: vi.fn(),
+        };
+        handles.push(handle);
+        return handle;
+      }),
+    };
+    const cache = createAppearanceMapCache({ win, cacheManager: manager });
+
+    expect(manager.register).toHaveBeenCalledTimes(1);
+    expect(definitions[0]).toMatchObject({
+      id: 'menu-cache.appearance',
+      category: 'appearance',
+      priority: 3,
+      scope: 'room',
+    });
+    expect(typeof definitions[0].getStats).toBe('function');
+    expect(typeof definitions[0].trimTo).toBe('function');
+    expect(typeof definitions[0].clear).toBe('function');
+    expect(definitions[0].getStats()).toMatchObject({
+      bytes: 0,
+      entries: 0,
+      hits: 0,
+      misses: 0,
+      evictions: 0,
+    });
+
+    const base = vi.fn(() => new Map([['Cloth', [{ Name: 'Shirt' }]]]));
+    const args = [makeChar()];
+    invokeHook(cache.hook, base, args);
+    expect(handles[0].report).toHaveBeenLastCalledWith(252, 1);
+    expect(definitions[0].getStats()).toMatchObject({ bytes: 252, entries: 1, misses: 1 });
+
+    cache.clear();
+    expect(handles[0].report).toHaveBeenLastCalledWith(0, 0);
+    expect(definitions[0].getStats()).toMatchObject({ bytes: 0, entries: 0 });
+
+    invokeHook(cache.hook, base, args);
+    definitions[0].trimTo(0);
+    expect(cache.getStats()).toMatchObject({ size: 0, estimatedBytes: 0, misses: 2 });
+    expect(handles[0].report).toHaveBeenLastCalledWith(0, 0);
+
+    invokeHook(cache.hook, base, args);
+    definitions[0].clear();
+    expect(cache.getStats()).toMatchObject({ size: 0, estimatedBytes: 0 });
+
+    cache.dispose();
+    expect(handles[0].unregister).toHaveBeenCalledTimes(1);
+    expect(cache.getStats().estimatedBytes).toBe(0);
+  });
+
+  it('tolerates a missing, null-returning or throwing cache manager', () => {
+    for (const cacheManager of [null, {}, { register: () => null }]) {
+      const cache = createAppearanceMapCache({ win: makeWin(), cacheManager });
+      const base = vi.fn(() => new Map([['Cloth', [{ Name: 'Shirt' }]]]));
+      const args = [makeChar()];
+      invokeHook(cache.hook, base, args);
+      invokeHook(cache.hook, base, args);
+      expect(cache.getStats()).toMatchObject({ size: 1, hits: 1, misses: 1 });
+      expect(() => cache.dispose()).not.toThrow();
+    }
+
+    const broken = createAppearanceMapCache({
+      win: makeWin(),
+      cacheManager: {
+        register: () => {
+          throw new Error('manager unavailable');
+        },
+      },
+    });
+    const base = vi.fn(() => new Map([['Cloth', [{ Name: 'Shirt' }]]]));
+    expect(() => invokeHook(broken.hook, base, [makeChar()])).not.toThrow();
+    expect(broken.getStats().size).toBe(1);
+
+    let reportCalls = 0;
+    const throwingHandle = createAppearanceMapCache({
+      win: makeWin(),
+      cacheManager: {
+        register: () => ({
+          report: () => {
+            reportCalls += 1;
+            throw new Error('report failed');
+          },
+          unregister: () => {
+            throw new Error('unregister failed');
+          },
+        }),
+      },
+    });
+    const throwingBase = vi.fn(() => new Map([['Cloth', [{ Name: 'Shirt' }]]]));
+    expect(() => invokeHook(throwingHandle.hook, throwingBase, [makeChar()])).not.toThrow();
+    expect(reportCalls).toBeGreaterThan(0);
+    expect(throwingHandle.getStats().size).toBe(1);
+    expect(() => throwingHandle.dispose()).not.toThrow();
   });
 });

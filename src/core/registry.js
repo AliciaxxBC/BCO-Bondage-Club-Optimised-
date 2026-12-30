@@ -12,9 +12,10 @@
  *   diagnostics: ReturnType<typeof import('./diagnostics.js').createDiagnostics>,
  *   hookManager: ReturnType<typeof import('./hooks.js').createHookManager>,
  *   now?: () => number,
+ *   caches?: ReturnType<typeof import('../shared/cache-manager.js').createCacheManager> | null,
  * }} options
  */
-export function createRegistry({ win, api, diagnostics, hookManager, now }) {
+export function createRegistry({ win, api, diagnostics, hookManager, now, caches = null }) {
   const clock = typeof now === 'function' ? now : () => Date.now();
   /**
    * @typedef {{
@@ -44,6 +45,7 @@ export function createRegistry({ win, api, diagnostics, hookManager, now }) {
   const createContext = (record) => ({
     win,
     api,
+    caches,
     hook(target, priority, callback) {
       return hookManager.hook(target, priority, callback, record.id);
     },

@@ -103,6 +103,11 @@ export const HOOK_POLICIES = Object.freeze({
     purpose: 'Skip redundant rebuilds of the shared InventoryAllow check character for identical valid input',
     dependencies: Object.freeze(['InventoryAllow helper character', 'Asset']),
   }),
+  DialogInventoryBuild: Object.freeze({
+    module: 'warmup',
+    purpose: 'Observe built inventory dialogs and queue bounded idle warming of likely preview images',
+    dependencies: Object.freeze(['DialogInventory', 'AssetGetPreviewPath', 'DrawGetImage', 'DrawImageCache']),
+  }),
 });
 
 /**

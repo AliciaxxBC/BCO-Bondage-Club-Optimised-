@@ -95,7 +95,7 @@ describe('InventoryReplaceAppearance helper fast path', () => {
   it('uses the contract target and exposes zeroed stats', () => {
     expect(REPLACE_APPEARANCE_TARGET).toBe('InventoryReplaceAppearance');
     const controller = createReplaceAppearanceController({ win: { Asset: [] } });
-    expect(controller.getStats()).toEqual({ fastPathHits: 0, baseCalls: 0 });
+    expect(controller.getStats()).toMatchObject({ fastPathHits: 0, baseCalls: 0, estimatedBytes: 0 });
   });
 
   it('does not affect non-helper characters', () => {
@@ -115,7 +115,7 @@ describe('InventoryReplaceAppearance helper fast path', () => {
       expect(base.mock.calls[0][0]).toBe(helper);
       expect(base.mock.calls[0][1]).toBe(items);
       expect(helper.Appearance).toEqual([items[0], items[1]]);
-      expect(controller.getStats()).toEqual({ fastPathHits: 0, baseCalls: 2 });
+      expect(controller.getStats()).toMatchObject({ fastPathHits: 0, baseCalls: 2 });
     }
   });
 
@@ -131,7 +131,7 @@ describe('InventoryReplaceAppearance helper fast path', () => {
     expect(base.mock.calls[0][0]).toBe(helper);
     expect(base.mock.calls[0][1]).toBe(items);
     expect(helper.Appearance).toEqual([items[0], items[1]]);
-    expect(controller.getStats()).toEqual({ fastPathHits: 0, baseCalls: 1 });
+    expect(controller.getStats()).toMatchObject({ fastPathHits: 0, baseCalls: 1 });
 
     // A new array with the same item references and order is what
     // InventoryDisallow passes on the next asset of the same group.
@@ -142,14 +142,14 @@ describe('InventoryReplaceAppearance helper fast path', () => {
     expect(helper.Appearance).toEqual([items[0], items[1]]);
     expect(helper.Appearance[0]).toBe(items[0]);
     expect(helper.Appearance[1]).toBe(items[1]);
-    expect(controller.getStats()).toEqual({ fastPathHits: 1, baseCalls: 1 });
+    expect(controller.getStats()).toMatchObject({ fastPathHits: 1, baseCalls: 1 });
 
     // The same array reference also hits, and null options are equivalent to
     // undefined (R135 `options ?? {}`).
     const third = invokeHook(controller.hook, base, [helper, items, null], thisArg);
     expect(third).toBeUndefined();
     expect(base).toHaveBeenCalledTimes(1);
-    expect(controller.getStats()).toEqual({ fastPathHits: 2, baseCalls: 1 });
+    expect(controller.getStats()).toMatchObject({ fastPathHits: 2, baseCalls: 1 });
   });
 
   it('delegates when options are provided (even an empty object)', () => {
@@ -159,14 +159,14 @@ describe('InventoryReplaceAppearance helper fast path', () => {
     invokeHook(controller.hook, base, [helper, items.slice(), { neverFallback: false }]);
     invokeHook(controller.hook, base, [helper, items.slice(), {}]);
     expect(base).toHaveBeenCalledTimes(3);
-    expect(controller.getStats()).toEqual({ fastPathHits: 0, baseCalls: 3 });
+    expect(controller.getStats()).toMatchObject({ fastPathHits: 0, baseCalls: 3 });
 
     // Null options are eligible and establish the snapshot.
     invokeHook(controller.hook, base, [helper, items.slice(), null]);
     expect(base).toHaveBeenCalledTimes(4);
     invokeHook(controller.hook, base, [helper, items.slice(), undefined]);
     expect(base).toHaveBeenCalledTimes(4);
-    expect(controller.getStats()).toEqual({ fastPathHits: 1, baseCalls: 4 });
+    expect(controller.getStats()).toMatchObject({ fastPathHits: 1, baseCalls: 4 });
   });
 
   it.each([
@@ -187,16 +187,16 @@ describe('InventoryReplaceAppearance helper fast path', () => {
     invokeHook(controller.hook, base, [helper, items]);
     invokeHook(controller.hook, base, [helper, items.slice()]);
     expect(base).toHaveBeenCalledTimes(1);
-    expect(controller.getStats()).toEqual({ fastPathHits: 1, baseCalls: 1 });
+    expect(controller.getStats()).toMatchObject({ fastPathHits: 1, baseCalls: 1 });
 
     invokeHook(controller.hook, base, [helper, nextItems]);
     expect(base).toHaveBeenCalledTimes(2);
-    expect(controller.getStats()).toEqual({ fastPathHits: 1, baseCalls: 2 });
+    expect(controller.getStats()).toMatchObject({ fastPathHits: 1, baseCalls: 2 });
 
     // The new input is now cached.
     invokeHook(controller.hook, base, [helper, nextItems.slice()]);
     expect(base).toHaveBeenCalledTimes(2);
-    expect(controller.getStats()).toEqual({ fastPathHits: 2, baseCalls: 2 });
+    expect(controller.getStats()).toMatchObject({ fastPathHits: 2, baseCalls: 2 });
   });
 
   it.each([
@@ -222,12 +222,12 @@ describe('InventoryReplaceAppearance helper fast path', () => {
     tamper(helper, items);
     invokeHook(controller.hook, base, [helper, items.slice()]);
     expect(base).toHaveBeenCalledTimes(2);
-    expect(controller.getStats()).toEqual({ fastPathHits: 1, baseCalls: 2 });
+    expect(controller.getStats()).toMatchObject({ fastPathHits: 1, baseCalls: 2 });
     expect(helper.Appearance).toEqual([items[0], items[1]]);
 
     invokeHook(controller.hook, base, [helper, items.slice()]);
     expect(base).toHaveBeenCalledTimes(2);
-    expect(controller.getStats()).toEqual({ fastPathHits: 2, baseCalls: 2 });
+    expect(controller.getStats()).toMatchObject({ fastPathHits: 2, baseCalls: 2 });
   });
 
   it.each([
@@ -243,17 +243,17 @@ describe('InventoryReplaceAppearance helper fast path', () => {
     invokeHook(controller.hook, base, [helper, items]);
     invokeHook(controller.hook, base, [helper, items.slice()]);
     expect(base).toHaveBeenCalledTimes(1);
-    expect(controller.getStats()).toEqual({ fastPathHits: 1, baseCalls: 1 });
+    expect(controller.getStats()).toMatchObject({ fastPathHits: 1, baseCalls: 1 });
 
     mutate(items[0]);
     invokeHook(controller.hook, base, [helper, items.slice()]);
     expect(base).toHaveBeenCalledTimes(2);
-    expect(controller.getStats()).toEqual({ fastPathHits: 1, baseCalls: 2 });
+    expect(controller.getStats()).toMatchObject({ fastPathHits: 1, baseCalls: 2 });
     checkNormalized(items[0]);
 
     invokeHook(controller.hook, base, [helper, items.slice()]);
     expect(base).toHaveBeenCalledTimes(2);
-    expect(controller.getStats()).toEqual({ fastPathHits: 2, baseCalls: 2 });
+    expect(controller.getStats()).toMatchObject({ fastPathHits: 2, baseCalls: 2 });
   });
 
   it.each([
@@ -279,7 +279,7 @@ describe('InventoryReplaceAppearance helper fast path', () => {
     invokeHook(controller.hook, base, [helper, items]);
 
     expect(base).toHaveBeenCalledTimes(3);
-    expect(controller.getStats()).toEqual({ fastPathHits: 0, baseCalls: 3 });
+    expect(controller.getStats()).toMatchObject({ fastPathHits: 0, baseCalls: 3 });
   });
 
   it('delegates when win.Asset is not an array or no window exists', () => {
@@ -297,7 +297,7 @@ describe('InventoryReplaceAppearance helper fast path', () => {
       invokeHook(controller.hook, base, [helper, [itemA]]);
 
       expect(base).toHaveBeenCalledTimes(2);
-      expect(controller.getStats()).toEqual({ fastPathHits: 0, baseCalls: 2 });
+      expect(controller.getStats()).toMatchObject({ fastPathHits: 0, baseCalls: 2 });
     }
   });
 
@@ -307,19 +307,19 @@ describe('InventoryReplaceAppearance helper fast path', () => {
     invokeHook(controller.hook, base, [helper, items]);
     expect(invokeHook(controller.hook, base, [helper, items.slice()])).toBeUndefined();
     expect(base).toHaveBeenCalledTimes(1);
-    expect(controller.getStats()).toEqual({ fastPathHits: 1, baseCalls: 1 });
+    expect(controller.getStats()).toMatchObject({ fastPathHits: 1, baseCalls: 1 });
 
     itemA.Asset = makeAsset('Cloth', 'Alien');
     expect(invokeHook(controller.hook, base, [helper, items.slice()])).toBe('base-result');
     expect(base).toHaveBeenCalledTimes(2);
     // The fake base rejected the invalid Asset, so the helper lost that item.
     expect(helper.Appearance).toEqual([items[1]]);
-    expect(controller.getStats()).toEqual({ fastPathHits: 1, baseCalls: 2 });
+    expect(controller.getStats()).toMatchObject({ fastPathHits: 1, baseCalls: 2 });
 
     // Invalid input stays delegated until the base accepts it again.
     invokeHook(controller.hook, base, [helper, items.slice()]);
     expect(base).toHaveBeenCalledTimes(3);
-    expect(controller.getStats()).toEqual({ fastPathHits: 1, baseCalls: 3 });
+    expect(controller.getStats()).toMatchObject({ fastPathHits: 1, baseCalls: 3 });
   });
 
   it('falls back safely and refreshes the snapshot when the Asset table changes', () => {
@@ -334,10 +334,10 @@ describe('InventoryReplaceAppearance helper fast path', () => {
     win.Asset.push(makeAsset('ItemArms', 'NewAsset'));
     invokeHook(controller.hook, base, [helper, items.slice()]);
     expect(base).toHaveBeenCalledTimes(2);
-    expect(controller.getStats()).toEqual({ fastPathHits: 1, baseCalls: 2 });
+    expect(controller.getStats()).toMatchObject({ fastPathHits: 1, baseCalls: 2 });
     invokeHook(controller.hook, base, [helper, items.slice()]);
     expect(base).toHaveBeenCalledTimes(2);
-    expect(controller.getStats()).toEqual({ fastPathHits: 2, baseCalls: 2 });
+    expect(controller.getStats()).toMatchObject({ fastPathHits: 2, baseCalls: 2 });
 
     // Replacing the Asset array with a different array (same items) also
     // delegates once rather than trusting an old table identity.
@@ -346,7 +346,7 @@ describe('InventoryReplaceAppearance helper fast path', () => {
     expect(base).toHaveBeenCalledTimes(3);
     invokeHook(controller.hook, base, [helper, items.slice()]);
     expect(base).toHaveBeenCalledTimes(3);
-    expect(controller.getStats()).toEqual({ fastPathHits: 3, baseCalls: 3 });
+    expect(controller.getStats()).toMatchObject({ fastPathHits: 3, baseCalls: 3 });
   });
 
   it('delegates when the helper Appearance is not an array', () => {
@@ -359,7 +359,7 @@ describe('InventoryReplaceAppearance helper fast path', () => {
     invokeHook(controller.hook, base, [helper, [itemA]]);
     invokeHook(controller.hook, base, [helper, [itemA]]);
     expect(base).toHaveBeenCalledTimes(2);
-    expect(controller.getStats()).toEqual({ fastPathHits: 0, baseCalls: 2 });
+    expect(controller.getStats()).toMatchObject({ fastPathHits: 0, baseCalls: 2 });
   });
 
   it('propagates base errors unchanged, counts the base call and stores no snapshot', () => {
@@ -373,16 +373,16 @@ describe('InventoryReplaceAppearance helper fast path', () => {
     });
 
     expect(() => invokeHook(controller.hook, base, [helper, items])).toThrow(boom);
-    expect(controller.getStats()).toEqual({ fastPathHits: 0, baseCalls: 1 });
+    expect(controller.getStats()).toMatchObject({ fastPathHits: 0, baseCalls: 1 });
     // No snapshot was stored by the failed call: this call also reaches base.
     expect(() => invokeHook(controller.hook, base, [helper, items])).toThrow(boom);
-    expect(controller.getStats()).toEqual({ fastPathHits: 0, baseCalls: 2 });
+    expect(controller.getStats()).toMatchObject({ fastPathHits: 0, baseCalls: 2 });
 
     shouldThrow = false;
     expect(invokeHook(controller.hook, base, [helper, items])).toBe('base-result');
-    expect(controller.getStats()).toEqual({ fastPathHits: 0, baseCalls: 3 });
+    expect(controller.getStats()).toMatchObject({ fastPathHits: 0, baseCalls: 3 });
     expect(invokeHook(controller.hook, base, [helper, items.slice()])).toBeUndefined();
-    expect(controller.getStats()).toEqual({ fastPathHits: 1, baseCalls: 3 });
+    expect(controller.getStats()).toMatchObject({ fastPathHits: 1, baseCalls: 3 });
   });
 
   it('works with duplicate groups (base de-duplicates, snapshot records the real output)', () => {
@@ -401,7 +401,7 @@ describe('InventoryReplaceAppearance helper fast path', () => {
     expect(base).toHaveBeenCalledTimes(1);
     expect(helper.Appearance).toEqual([second]);
     expect(helper.Appearance[0]).toBe(second);
-    expect(controller.getStats()).toEqual({ fastPathHits: 1, baseCalls: 1 });
+    expect(controller.getStats()).toMatchObject({ fastPathHits: 1, baseCalls: 1 });
   });
 
   it('handles an empty item array', () => {
@@ -414,7 +414,7 @@ describe('InventoryReplaceAppearance helper fast path', () => {
 
     expect(invokeHook(controller.hook, base, [helper, items.slice()])).toBeUndefined();
     expect(base).toHaveBeenCalledTimes(1);
-    expect(controller.getStats()).toEqual({ fastPathHits: 1, baseCalls: 1 });
+    expect(controller.getStats()).toMatchObject({ fastPathHits: 1, baseCalls: 1 });
   });
 
   it('preserves base return values, arguments and this on delegated calls', () => {
@@ -441,18 +441,18 @@ describe('InventoryReplaceAppearance helper fast path', () => {
 
     invokeHook(controller.hook, base, [helper, items]);
     invokeHook(controller.hook, base, [helper, items.slice()]);
-    expect(controller.getStats()).toEqual({ fastPathHits: 1, baseCalls: 1 });
+    expect(controller.getStats()).toMatchObject({ fastPathHits: 1, baseCalls: 1 });
 
     controller.clear();
     invokeHook(controller.hook, base, [helper, items.slice()]);
     expect(base).toHaveBeenCalledTimes(2);
-    expect(controller.getStats()).toEqual({ fastPathHits: 1, baseCalls: 2 });
+    expect(controller.getStats()).toMatchObject({ fastPathHits: 1, baseCalls: 2 });
     invokeHook(controller.hook, base, [helper, items.slice()]);
     expect(base).toHaveBeenCalledTimes(2);
-    expect(controller.getStats()).toEqual({ fastPathHits: 2, baseCalls: 2 });
+    expect(controller.getStats()).toMatchObject({ fastPathHits: 2, baseCalls: 2 });
 
     controller.dispose();
-    expect(controller.getStats()).toEqual({ fastPathHits: 0, baseCalls: 0 });
+    expect(controller.getStats()).toEqual({ fastPathHits: 0, baseCalls: 0, estimatedBytes: 0 });
 
     // Late calls after dispose always delegate and leave stats at zero.
     const late1 = invokeHook(controller.hook, base, [helper, items]);
@@ -460,7 +460,7 @@ describe('InventoryReplaceAppearance helper fast path', () => {
     expect(late1).toBe('base-result');
     expect(late2).toBe('base-result');
     expect(base).toHaveBeenCalledTimes(4);
-    expect(controller.getStats()).toEqual({ fastPathHits: 0, baseCalls: 0 });
+    expect(controller.getStats()).toEqual({ fastPathHits: 0, baseCalls: 0, estimatedBytes: 0 });
     expect(() => controller.dispose()).not.toThrow();
   });
 
@@ -473,7 +473,7 @@ describe('InventoryReplaceAppearance helper fast path', () => {
     expect(base).toHaveBeenCalledTimes(1);
     expect(invokeHook(fresh.hook, base, [helper, items.slice()])).toBeUndefined();
     expect(base).toHaveBeenCalledTimes(1);
-    expect(fresh.getStats()).toEqual({ fastPathHits: 1, baseCalls: 1 });
+    expect(fresh.getStats()).toMatchObject({ fastPathHits: 1, baseCalls: 1 });
   });
 
   it('does not hit when a mandatory helper appearance item loses normalization', () => {
@@ -515,7 +515,7 @@ describe('InventoryReplaceAppearance helper fast path', () => {
     const hit = invokeHook(controller.hook, base, [helper, [itemA], undefined]);
     expect(hit).toBeUndefined();
     expect(base).toHaveBeenCalledTimes(1);
-    expect(controller.getStats()).toEqual({ fastPathHits: 1, baseCalls: 1 });
+    expect(controller.getStats()).toMatchObject({ fastPathHits: 1, baseCalls: 1 });
 
     // Mutate only the mandatory (non-input) appearance item in place. The base
     // rebuild would normalize it again, so the hook must not take the fast path.
@@ -524,13 +524,162 @@ describe('InventoryReplaceAppearance helper fast path', () => {
     expect(rebuilt).toBe('base-result');
     expect(base).toHaveBeenCalledTimes(2);
     expect(helper.Appearance[0].Property).toEqual({});
-    expect(controller.getStats()).toEqual({ fastPathHits: 1, baseCalls: 2 });
+    expect(controller.getStats()).toMatchObject({ fastPathHits: 1, baseCalls: 2 });
 
     // An in-place asset reference change on a mandatory item is also a miss.
     helper.Appearance[0].Asset = assetA;
     const rebuiltAgain = invokeHook(controller.hook, base, [helper, [itemA], undefined]);
     expect(rebuiltAgain).toBe('base-result');
     expect(base).toHaveBeenCalledTimes(3);
-    expect(controller.getStats()).toEqual({ fastPathHits: 1, baseCalls: 3 });
+    expect(controller.getStats()).toMatchObject({ fastPathHits: 1, baseCalls: 3 });
+  });
+
+  it('tracks upper-bound estimated bytes per helper, replaces snapshots and clears', () => {
+    const { helper, items, base, controller } = setup();
+
+    // 256 + (2 input items + 2 output items) * 16 = 320.
+    invokeHook(controller.hook, base, [helper, items]);
+    expect(controller.getStats()).toMatchObject({ estimatedBytes: 320 });
+
+    // Hits do not change the estimate.
+    invokeHook(controller.hook, base, [helper, items.slice()]);
+    expect(controller.getStats()).toMatchObject({ estimatedBytes: 320 });
+
+    // A smaller input replaces the same helper snapshot (base output de-dupes
+    // to one item): 256 + (1 + 1) * 16 = 288, never added on top.
+    const single = [items[0]];
+    invokeHook(controller.hook, base, [helper, single]);
+    expect(controller.getStats()).toMatchObject({ estimatedBytes: 288 });
+
+    // A second helper character adds its own upper-bound estimate.
+    const helper2 = makeHelper();
+    invokeHook(controller.hook, base, [helper2, items]);
+    expect(controller.getStats()).toMatchObject({ estimatedBytes: 288 + 320 });
+
+    controller.clear();
+    expect(controller.getStats()).toMatchObject({ estimatedBytes: 0 });
+    invokeHook(controller.hook, base, [helper, items]);
+    expect(controller.getStats().estimatedBytes).toBe(320);
+
+    controller.dispose();
+    expect(controller.getStats()).toEqual({ fastPathHits: 0, baseCalls: 0, estimatedBytes: 0 });
+  });
+
+  it('registers with an optional cache manager and reports lifecycle changes', () => {
+    const assetA = makeAsset('Cloth', 'Shirt');
+    const assetB = makeAsset('ClothLower', 'Skirt');
+    const assetTable = [assetA, assetB];
+    const itemA = makeItem(assetA);
+    const itemB = makeItem(assetB);
+    const helper = makeHelper();
+    const win = { Asset: assetTable };
+    const base = createFakeBase(assetTable);
+    const definitions = [];
+    const handles = [];
+    const manager = {
+      register: vi.fn((definition) => {
+        definitions.push(definition);
+        const handle = {
+          id: definition.id,
+          report: vi.fn(),
+          unregister: vi.fn(),
+        };
+        handles.push(handle);
+        return handle;
+      }),
+    };
+    const controller = createReplaceAppearanceController({ win, cacheManager: manager });
+
+    expect(manager.register).toHaveBeenCalledTimes(1);
+    expect(definitions[0]).toMatchObject({
+      id: 'menu-cache.replaceAppearance',
+      category: 'appearance',
+      priority: 3,
+      scope: 'session',
+    });
+    expect(typeof definitions[0].getStats).toBe('function');
+    expect(typeof definitions[0].trimTo).toBe('function');
+    expect(typeof definitions[0].clear).toBe('function');
+    expect(definitions[0].getStats()).toMatchObject({
+      bytes: 0,
+      entries: 0,
+      hits: 0,
+      misses: 0,
+      evictions: 0,
+    });
+
+    const items = [itemA, itemB];
+    invokeHook(controller.hook, base, [helper, items]);
+    expect(handles[0].report).toHaveBeenLastCalledWith(320, 1);
+    expect(definitions[0].getStats()).toMatchObject({
+      bytes: 320,
+      entries: 1,
+      hits: 0,
+      misses: 1,
+    });
+
+    invokeHook(controller.hook, base, [helper, items.slice()]);
+    expect(definitions[0].getStats()).toMatchObject({ bytes: 320, entries: 1, hits: 1 });
+
+    definitions[0].clear();
+    expect(controller.getStats()).toEqual({ fastPathHits: 1, baseCalls: 1, estimatedBytes: 0 });
+    expect(handles[0].report).toHaveBeenLastCalledWith(0, 0);
+
+    invokeHook(controller.hook, base, [helper, items]);
+    definitions[0].trimTo(0);
+    expect(controller.getStats()).toMatchObject({ estimatedBytes: 0 });
+    expect(handles[0].report).toHaveBeenLastCalledWith(0, 0);
+
+    controller.dispose();
+    expect(handles[0].unregister).toHaveBeenCalledTimes(1);
+  });
+
+  it('tolerates a missing, null-returning or throwing cache manager', () => {
+    for (const cacheManager of [null, {}, { register: () => null }]) {
+      const { helper, items, base } = setup();
+      const controller = createReplaceAppearanceController({
+        win: { Asset: [items[0].Asset, items[1].Asset] },
+        cacheManager,
+      });
+      invokeHook(controller.hook, base, [helper, items]);
+      invokeHook(controller.hook, base, [helper, items.slice()]);
+      expect(controller.getStats()).toMatchObject({ fastPathHits: 1, baseCalls: 1, estimatedBytes: 320 });
+      expect(() => controller.dispose()).not.toThrow();
+    }
+
+    const throwing = setup();
+    const brokenController = createReplaceAppearanceController({
+      win: throwing.win,
+      cacheManager: {
+        register: () => {
+          throw new Error('manager unavailable');
+        },
+      },
+    });
+    invokeHook(brokenController.hook, throwing.base, [throwing.helper, throwing.items]);
+    expect(brokenController.getStats().estimatedBytes).toBe(320);
+
+    const throwingAgain = setup();
+    let reportCalls = 0;
+    const throwingHandleController = createReplaceAppearanceController({
+      win: throwingAgain.win,
+      cacheManager: {
+        register: () => ({
+          report: () => {
+            reportCalls += 1;
+            throw new Error('report failed');
+          },
+          unregister: () => {
+            throw new Error('unregister failed');
+          },
+        }),
+      },
+    });
+    expect(() =>
+      invokeHook(throwingHandleController.hook, throwingAgain.base, [throwingAgain.helper, throwingAgain.items]),
+    ).not.toThrow();
+    expect(reportCalls).toBeGreaterThan(0);
+    expect(throwingHandleController.getStats().estimatedBytes).toBe(320);
+    expect(() => throwingHandleController.dispose()).not.toThrow();
   });
 });

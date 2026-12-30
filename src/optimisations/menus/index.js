@@ -55,9 +55,9 @@ export {
  *   clearCache: () => void,
  *   getStats: () => {
  *     hooks: { appearanceMap: boolean, inventorySort: boolean, replaceAppearance: boolean },
- *     appearance: { size: number, limit: number, hits: number, misses: number, evictions: number, bypasses: number },
+ *     appearance: { size: number, limit: number, hits: number, misses: number, evictions: number, bypasses: number, estimatedBytes: number },
  *     inventorySort: { fastSorts: number, delegated: number },
- *     replaceAppearance: { fastPathHits: number, baseCalls: number },
+ *     replaceAppearance: { fastPathHits: number, baseCalls: number, estimatedBytes: number },
  *   },
  * }}
  */
@@ -123,10 +123,11 @@ export function createMenuCacheModule() {
 
         win = ctx && ctx.win ? ctx.win : null;
         diagnostics = ctx && ctx.diagnostics ? ctx.diagnostics : null;
+        const cacheManager = ctx && ctx.caches ? ctx.caches : null;
 
-        appearance = createAppearanceMapCache({ win });
+        appearance = createAppearanceMapCache({ win, cacheManager });
         inventorySort = createInventorySortController({ win });
-        replaceAppearance = createReplaceAppearanceController({ win });
+        replaceAppearance = createReplaceAppearanceController({ win, cacheManager });
         localSet = { appearance, inventorySort, replaceAppearance };
         hooks = { appearanceMap: false, inventorySort: false, replaceAppearance: false };
 
@@ -199,11 +200,12 @@ export function createMenuCacheModule() {
             misses: 0,
             evictions: 0,
             bypasses: 0,
+            estimatedBytes: 0,
           };
       const sortStats = inventorySort ? inventorySort.getStats() : { fastSorts: 0, delegated: 0 };
       const replaceStats = replaceAppearance
         ? replaceAppearance.getStats()
-        : { fastPathHits: 0, baseCalls: 0 };
+        : { fastPathHits: 0, baseCalls: 0, estimatedBytes: 0 };
 
       return {
         hooks: {
@@ -218,6 +220,7 @@ export function createMenuCacheModule() {
           misses: appearanceStats.misses,
           evictions: appearanceStats.evictions,
           bypasses: appearanceStats.bypasses,
+          estimatedBytes: appearanceStats.estimatedBytes,
         },
         inventorySort: {
           fastSorts: sortStats.fastSorts,
@@ -226,6 +229,7 @@ export function createMenuCacheModule() {
         replaceAppearance: {
           fastPathHits: replaceStats.fastPathHits,
           baseCalls: replaceStats.baseCalls,
+          estimatedBytes: replaceStats.estimatedBytes,
         },
       };
     },

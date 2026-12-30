@@ -38,6 +38,7 @@
  * exposes a non-empty font string and otherwise falls back to `win.MainCanvas`.
  */
 import { BCO_LIMITS } from '../../shared/constants.js';
+import { CACHE_CATEGORIES, CACHE_PRIORITIES } from '../../shared/cache-manager.js';
 
 export const TEXT_WRAP_TARGET = 'fragmentText';
 export const TEXT_WRAP_PRIORITY = 0;
@@ -56,6 +57,110 @@ function resolveLimit(limit, fallback) {
 }
 
 /**
+ * Approximate retained bytes for one wrapped-text cache entry. The estimate
+ * is intentionally rough (keys, array/string bookkeeping, text characters).
+ *
+ * @param {string} font
+ * @param {string} text
+ * @returns {number}
+ */
+function estimateTextWrapEntryBytes(font, text) {
+  return 96 + (typeof font === 'string' ? font.length * 2 : 0) + (typeof text === 'string' ? text.length * 2 : 0) + 24;
+}
+
+/**
+ * Approximate retained bytes for one GetWrapTextSize cache entry.
+ *
+ * @param {string} font
+ * @param {string} text
+ * @returns {number}
+ */
+function estimateWrapSizeEntryBytes(font, text) {
+  return 104 + (typeof font === 'string' ? font.length * 2 : 0) + (typeof text === 'string' ? text.length * 2 : 0) + 32;
+}
+
+/**
+ * Approximate retained bytes for a string-keyed text wrap entry.
+ *
+ * @param {string} key
+ * @param {unknown} value
+ * @returns {number}
+ */
+function estimateStringKeyEntryBytes(key, value) {
+  let chars = 0;
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) {
+      if (typeof value[i] === 'string') chars += value[i].length;
+    }
+  }
+  return 96 + (typeof key === 'string' ? key.length * 2 : 0) + chars * 2;
+}
+
+/**
+ * Register one text cache with the optional central cache manager. All manager
+ * interactions are guarded so a missing or throwing manager never affects the
+ * render path. Returns `{ sync, unregister }`.
+ *
+ * @param {any} cacheManager
+ * @param {string} id
+ * @param {any} cache
+ */
+function registerManagedTextCache(cacheManager, id, cache) {
+  /** @type {{ report?: (bytes: number, entries?: number) => void, unregister?: () => void } | null} */
+  let handle = null;
+
+  function sync() {
+    if (!handle || typeof handle.report !== 'function') return;
+    try {
+      handle.report(cache.estimatedBytes, cache.size);
+    } catch {
+      // Cache accounting must never break rendering.
+    }
+  }
+
+  if (cacheManager && typeof cacheManager.register === 'function') {
+    try {
+      handle = cacheManager.register({
+        id,
+        category: CACHE_CATEGORIES.TEXT,
+        priority: CACHE_PRIORITIES.HOT,
+        scope: 'session',
+        getStats: () => ({
+          bytes: cache.estimatedBytes,
+          entries: cache.size,
+          hits: cache.hits,
+          misses: cache.misses,
+          evictions: cache.evictions,
+        }),
+        trimTo: () => {
+          cache.clear();
+          sync();
+        },
+        clear: () => {
+          cache.clear();
+          sync();
+        },
+      });
+    } catch {
+      handle = null;
+    }
+  }
+
+  function unregister() {
+    const current = handle;
+    handle = null;
+    if (!current || typeof current.unregister !== 'function') return;
+    try {
+      current.unregister();
+    } catch {
+      // Unregistering must never break disposal.
+    }
+  }
+
+  return { sync, unregister };
+}
+
+/**
  * Create a bounded FIFO cache for wrapped-text line arrays (string-key API).
  * Kept for callers that build their own keys; the hook controller uses the
  * allocation-free keyed cache below.
@@ -69,6 +174,7 @@ export function createTextWrapCache({ limit = BCO_LIMITS.RENDER_TEXT_CACHE_ENTRI
   let hits = 0;
   let misses = 0;
   let evictions = 0;
+  let estimatedBytes = 0;
 
   return {
     get limit() {
@@ -85,6 +191,9 @@ export function createTextWrapCache({ limit = BCO_LIMITS.RENDER_TEXT_CACHE_ENTRI
     },
     get evictions() {
       return evictions;
+    },
+    get estimatedBytes() {
+      return estimatedBytes;
     },
 
     /**
@@ -114,15 +223,23 @@ export function createTextWrapCache({ limit = BCO_LIMITS.RENDER_TEXT_CACHE_ENTRI
     set(key, value) {
       const existing = entries.get(key);
       if (existing !== undefined) {
+        estimatedBytes += estimateStringKeyEntryBytes(key, value) - estimateStringKeyEntryBytes(key, existing);
+        if (estimatedBytes < 0) estimatedBytes = 0;
         entries.set(key, value);
         return 0;
       }
       entries.set(key, value);
+      estimatedBytes += estimateStringKeyEntryBytes(key, value);
       let removed = 0;
       while (entries.size > maxEntries) {
         const oldest = entries.keys().next().value;
         if (oldest === undefined) break;
+        const oldValue = entries.get(oldest);
         entries.delete(oldest);
+        if (oldValue !== undefined) {
+          estimatedBytes -= estimateStringKeyEntryBytes(oldest, oldValue);
+          if (estimatedBytes < 0) estimatedBytes = 0;
+        }
         evictions += 1;
         removed += 1;
       }
@@ -132,6 +249,7 @@ export function createTextWrapCache({ limit = BCO_LIMITS.RENDER_TEXT_CACHE_ENTRI
     /** Release all cached line arrays. */
     clear() {
       entries.clear();
+      estimatedBytes = 0;
     },
 
     /** Reset hit/miss/eviction counters (used on module disposal). */
@@ -163,6 +281,7 @@ export function createKeyedTextWrapCache({ limit = BCO_LIMITS.RENDER_TEXT_CACHE_
   let hits = 0;
   let misses = 0;
   let evictions = 0;
+  let estimatedBytes = 0;
 
   /**
    * @param {string} font
@@ -196,6 +315,9 @@ export function createKeyedTextWrapCache({ limit = BCO_LIMITS.RENDER_TEXT_CACHE_
     },
     get evictions() {
       return evictions;
+    },
+    get estimatedBytes() {
+      return estimatedBytes;
     },
 
     /**
@@ -235,7 +357,7 @@ export function createKeyedTextWrapCache({ limit = BCO_LIMITS.RENDER_TEXT_CACHE_
       let byText = byFont.get(font);
       let byWidth = byText === undefined ? undefined : byText.get(text);
       if (byWidth !== undefined && byWidth.has(width)) {
-        // Replacing an existing entry keeps its FIFO position.
+        // Replacing an existing entry keeps its FIFO position and size estimate.
         byWidth.set(width, value);
         return 0;
       }
@@ -247,11 +369,17 @@ export function createKeyedTextWrapCache({ limit = BCO_LIMITS.RENDER_TEXT_CACHE_
         head = (head + 1) % maxEntries;
         count -= 1;
         if (oldest !== null) {
+          const oldByText = byFont.get(oldest.font);
+          const oldByWidth = oldByText === undefined ? undefined : oldByText.get(oldest.text);
+          if (oldByWidth !== undefined && oldByWidth.has(oldest.width)) {
+            estimatedBytes -= estimateTextWrapEntryBytes(oldest.font, oldest.text);
+          }
           removeOrdered(oldest.font, oldest.text, oldest.width);
           evictions += 1;
           removed = 1;
         }
       }
+      if (estimatedBytes < 0) estimatedBytes = 0;
 
       // Re-fetch after eviction: removing the oldest entry may have pruned the
       // same font/text branch this new entry belongs to.
@@ -266,6 +394,7 @@ export function createKeyedTextWrapCache({ limit = BCO_LIMITS.RENDER_TEXT_CACHE_
         byText.set(text, byWidth);
       }
       byWidth.set(width, value);
+      estimatedBytes += estimateTextWrapEntryBytes(font, text);
       order[(head + count) % maxEntries] = { font, text, width };
       count += 1;
       return removed;
@@ -277,6 +406,7 @@ export function createKeyedTextWrapCache({ limit = BCO_LIMITS.RENDER_TEXT_CACHE_
       order.fill(null);
       head = 0;
       count = 0;
+      estimatedBytes = 0;
     },
 
     /** Reset hit/miss/eviction counters. */
@@ -307,6 +437,7 @@ export function createKeyedWrapSizeCache({
   let hits = 0;
   let misses = 0;
   let evictions = 0;
+  let estimatedBytes = 0;
 
   /**
    * @param {string} font
@@ -346,6 +477,9 @@ export function createKeyedWrapSizeCache({
     },
     get evictions() {
       return evictions;
+    },
+    get estimatedBytes() {
+      return estimatedBytes;
     },
 
     /**
@@ -404,11 +538,18 @@ export function createKeyedWrapSizeCache({
         head = (head + 1) % maxEntries;
         count -= 1;
         if (oldest !== null) {
+          const oldByText = byFont.get(oldest.font);
+          const oldByWidth = oldByText === undefined ? undefined : oldByText.get(oldest.text);
+          const oldByMaxLine = oldByWidth === undefined ? undefined : oldByWidth.get(oldest.width);
+          if (oldByMaxLine !== undefined && oldByMaxLine.has(oldest.maxLine)) {
+            estimatedBytes -= estimateWrapSizeEntryBytes(oldest.font, oldest.text);
+          }
           removeOrdered(oldest.font, oldest.text, oldest.width, oldest.maxLine);
           evictions += 1;
           removed = 1;
         }
       }
+      if (estimatedBytes < 0) estimatedBytes = 0;
 
       // Re-fetch after eviction: pruning the oldest entry may have removed the
       // same font/text/width branch this new entry belongs to.
@@ -428,6 +569,7 @@ export function createKeyedWrapSizeCache({
         byWidth.set(width, byMaxLine);
       }
       byMaxLine.set(maxLine, finalFont);
+      estimatedBytes += estimateWrapSizeEntryBytes(font, text);
       order[(head + count) % maxEntries] = { font, text, width, maxLine };
       count += 1;
       return removed;
@@ -439,6 +581,7 @@ export function createKeyedWrapSizeCache({
       order.fill(null);
       head = 0;
       count = 0;
+      estimatedBytes = 0;
     },
 
     /** Reset hit/miss/eviction counters. */
@@ -493,8 +636,10 @@ export function createTextWrapController({
   win,
   diagnostics,
   limit = BCO_LIMITS.RENDER_TEXT_CACHE_ENTRIES,
+  cacheManager = null,
 } = {}) {
   const cache = createKeyedTextWrapCache({ limit });
+  const managed = registerManagedTextCache(cacheManager, 'rendering-text.wrap', cache);
   let disposed = false;
   let reported = false;
 
@@ -550,6 +695,7 @@ export function createTextWrapController({
       try {
         if (Array.isArray(result)) {
           cache.set(font, text, maxWidth, result.slice());
+          managed.sync();
         }
       } catch (error) {
         reportError('Text wrap cache store failed and was bypassed.', error);
@@ -560,18 +706,22 @@ export function createTextWrapController({
 
   function clearCache() {
     cache.clear();
+    managed.sync();
   }
 
   function dispose() {
     disposed = true;
     cache.clear();
     cache.resetStats();
+    managed.sync();
+    managed.unregister();
   }
 
   function getStats() {
     return {
       cacheSize: cache.size,
       cacheLimit: cache.limit,
+      cacheBytes: cache.estimatedBytes,
       hits: cache.hits,
       misses: cache.misses,
       evictions: cache.evictions,
@@ -599,8 +749,10 @@ export function createWrapSizeController({
   win,
   diagnostics,
   limit = BCO_LIMITS.RENDER_WRAP_SIZE_CACHE_ENTRIES,
+  cacheManager = null,
 } = {}) {
   const cache = createKeyedWrapSizeCache({ limit });
+  const managed = registerManagedTextCache(cacheManager, 'rendering-text.wrapSize', cache);
   let disposed = false;
   let reported = false;
 
@@ -667,6 +819,7 @@ export function createWrapSizeController({
         const finalFont = canvas.font;
         if (typeof finalFont === 'string' && finalFont.length > 0) {
           cache.set(startFont, text, width, maxLine, finalFont);
+          managed.sync();
         }
       } catch (error) {
         reportError('Text wrap size cache store failed and was bypassed.', error);
@@ -677,18 +830,22 @@ export function createWrapSizeController({
 
   function clearCache() {
     cache.clear();
+    managed.sync();
   }
 
   function dispose() {
     disposed = true;
     cache.clear();
     cache.resetStats();
+    managed.sync();
+    managed.unregister();
   }
 
   function getStats() {
     return {
       cacheSize: cache.size,
       cacheLimit: cache.limit,
+      cacheBytes: cache.estimatedBytes,
       hits: cache.hits,
       misses: cache.misses,
       evictions: cache.evictions,
@@ -714,6 +871,7 @@ export function createRenderingTextModule() {
   const emptyWrapStats = () => ({
     cacheSize: 0,
     cacheLimit: BCO_LIMITS.RENDER_TEXT_CACHE_ENTRIES,
+    cacheBytes: 0,
     hits: 0,
     misses: 0,
     evictions: 0,
@@ -723,6 +881,7 @@ export function createRenderingTextModule() {
     hookRegistered: false,
     cacheSize: 0,
     cacheLimit: BCO_LIMITS.RENDER_WRAP_SIZE_CACHE_ENTRIES,
+    cacheBytes: 0,
     hits: 0,
     misses: 0,
     evictions: 0,
@@ -746,11 +905,13 @@ export function createRenderingTextModule() {
           win: ctx.win,
           diagnostics: ctx.diagnostics,
           limit: BCO_LIMITS.RENDER_TEXT_CACHE_ENTRIES,
+          cacheManager: ctx.caches,
         });
         sizeController = createWrapSizeController({
           win: ctx.win,
           diagnostics: ctx.diagnostics,
           limit: BCO_LIMITS.RENDER_WRAP_SIZE_CACHE_ENTRIES,
+          cacheManager: ctx.caches,
         });
 
         const instance = controller;
@@ -811,6 +972,7 @@ export function createRenderingTextModule() {
         hookRegistered,
         cacheSize: stats.cacheSize,
         cacheLimit: stats.cacheLimit,
+        cacheBytes: stats.cacheBytes,
         hits: stats.hits,
         misses: stats.misses,
         evictions: stats.evictions,

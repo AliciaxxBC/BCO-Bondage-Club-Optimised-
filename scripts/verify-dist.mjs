@@ -29,7 +29,7 @@ const REQUIRED_HOST_FAMILIES = [
   'bondage-europe.com',
   'bondage-asia.com',
 ];
-const MAX_BYTES = 150 * 1024;
+const MAX_BYTES = 200 * 1024;
 
 const results = [];
 function check(name, condition, detail = '') {
@@ -94,7 +94,7 @@ async function run() {
   const buffer = fs.readFileSync(DIST_PATH);
   const code = buffer.toString('utf8');
   check('dist/bco.user.js exists', true, `${buffer.length} bytes, sha256 ${sha256(buffer).slice(0, 16)}...`);
-  check('artifact size under 150 KB', buffer.length <= MAX_BYTES, `${buffer.length} bytes`);
+  check('artifact size under 200 KB', buffer.length <= MAX_BYTES, `${buffer.length} bytes`);
 
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
   const meta = parseMetadata(code);

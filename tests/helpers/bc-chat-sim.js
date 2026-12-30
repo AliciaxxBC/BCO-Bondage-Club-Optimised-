@@ -265,6 +265,15 @@ export function createSim(options = {}) {
     dialogBuildCalls: 0,
     dialogStatus: null,
     gameReadyResolved: false,
+    // v1.4 simulated game image cache (R135 Scripts/ImageCache.js shape).
+    imageGets: [],
+    imageGetsByUrl: Object.create(null),
+    imageLoads: [],
+    imageLoadsByUrl: Object.create(null),
+    imageDeletes: [],
+    imageClears: 0,
+    imageLoadMode: 'sync',
+    hiddenItems: new Set(),
   };
   win.__sim = state;
 
@@ -938,6 +947,101 @@ export function createSim(options = {}) {
   win.DialogSortOrder = dialogSortOrder;
 
   const assetMap = new Map();
+
+  // ── R135-like ImageCache + DrawGetImage (Scripts/ImageCache.js, Drawing.js) ──
+  // CachedImage states: uncached -> loading -> loaded | failed. The public cache
+  // shape mirrors ImageCache (get/has/delete/clear/forEach/totalImages + cache Map).
+  // BCO must only call the game's own DrawGetImage/DrawImageCache.get and must
+  // never call delete/clear/unload on shared game entries.
+  const makeCachedImage = (url) => {
+    const entry = {
+      url,
+      state: 'uncached',
+      data: null,
+      lastUsed: 0,
+      isLoaded() {
+        return this.state === 'loaded';
+      },
+      isLoading() {
+        return this.state === 'loading';
+      },
+      isFailing() {
+        return this.state === 'failed';
+      },
+      isDoneLoading() {
+        return this.state === 'loaded' || this.state === 'failed';
+      },
+      unload() {
+        if (this.state === 'uncached') return;
+        this.data = null;
+        this.state = 'uncached';
+      },
+    };
+    return entry;
+  };
+  const imageCacheStore = {
+    name: 'draw',
+    cache: new Map(),
+    has(url) {
+      return this.cache.has(url);
+    },
+    get(url) {
+      const key = String(url);
+      state.imageGets.push(key);
+      state.imageGetsByUrl[key] = (state.imageGetsByUrl[key] || 0) + 1;
+      let image = this.cache.get(key);
+      if (!image) {
+        image = makeCachedImage(key);
+        this.cache.set(key, image);
+      }
+      image.lastUsed = Date.now();
+      if (image.state === 'uncached') {
+        image.state = 'loading';
+        state.imageLoads.push(key);
+        state.imageLoadsByUrl[key] = (state.imageLoadsByUrl[key] || 0) + 1;
+        if (state.imageLoadMode === 'sync') {
+          image.data = { width: 225, height: 275 };
+          image.state = 'loaded';
+        }
+      }
+      return image;
+    },
+    delete(url) {
+      const key = String(url);
+      state.imageDeletes.push(key);
+      const known = this.cache.get(key);
+      if (!known) return;
+      known.unload();
+      this.cache.delete(key);
+    },
+    clear() {
+      state.imageClears += 1;
+      for (const image of this.cache.values()) image.unload();
+      this.cache.clear();
+    },
+    forEach(callback) {
+      this.cache.forEach(callback);
+    },
+    totalImages() {
+      return this.cache.size;
+    },
+  };
+  win.DrawImageCache = imageCacheStore;
+  fn.DrawGetImage = function DrawGetImage(url) {
+    // R135: DrawGetImage(url) calls DrawImageCache.get(url) and returns data only when loaded.
+    const image = win.DrawImageCache.get(url);
+    return image.isLoaded() ? image.data : undefined;
+  };
+  fn.AssetGetPreviewPath = function AssetGetPreviewPath(A) {
+    return `Assets/${A.Group.Family}/${A.DynamicGroupName}/Preview`;
+  };
+  fn.CharacterAppearanceItemIsHidden = function CharacterAppearanceItemIsHidden(Name, GroupName) {
+    return state.hiddenItems.has(`${GroupName || ''}/${Name || ''}`);
+  };
+  win.DrawGetImage = fn.DrawGetImage;
+  win.AssetGetPreviewPath = fn.AssetGetPreviewPath;
+  win.CharacterAppearanceItemIsHidden = fn.CharacterAppearanceItemIsHidden;
+
   const makeGroup = (name, allowNone) => {
     const group = {
       Name: name,
@@ -979,6 +1083,9 @@ export function createSim(options = {}) {
       AllowActivePose: def.allowActivePose,
       Enable: true,
       IsLock: false,
+      DynamicGroupName: def.dynamicGroupName ?? group.Name,
+      DynamicPreviewImage:
+        typeof def.dynamicPreviewImage === 'function' ? def.dynamicPreviewImage : function () { return ''; },
     };
     group.Asset.push(asset);
     win.Asset.push(asset);
@@ -1651,6 +1758,42 @@ export function createSim(options = {}) {
     setScreen(module, screen) {
       win.CurrentModule = module;
       win.CurrentScreen = screen;
+    },
+
+    /** v1.4: toggles the R135 ScreenIsLoading flag (deferral tests). */
+    setScreenLoading(loading) {
+      win.ScreenIsLoading = loading === true;
+    },
+
+    /** v1.4: controls whether simulated image loads complete within get(). */
+    setImageAutoLoad(enabled) {
+      state.imageLoadMode = enabled === false ? 'manual' : 'sync';
+    },
+
+    /** v1.4: completes a manually paused simulated image load (R135 ImageBitmap 225x275 default). */
+    completeImage(url, data = { width: 225, height: 275 }) {
+      const entry = win.DrawImageCache.cache.get(String(url));
+      if (!entry) return false;
+      entry.data = data;
+      entry.state = 'loaded';
+      return true;
+    },
+
+    /** v1.4: fails a simulated image load. */
+    failImage(url) {
+      const entry = win.DrawImageCache.cache.get(String(url));
+      if (!entry) return false;
+      entry.data = null;
+      entry.state = 'failed';
+      return true;
+    },
+
+    /** v1.4: mark an item as hidden for CharacterAppearanceItemIsHidden(name, group). */
+    setHiddenItem(name, group = null, hidden = true) {
+      const groupName = group || (this.getAsset(name)?.DynamicGroupName ?? this.getAsset(name)?.Group?.Name ?? '');
+      const key = `${groupName}/${name}`;
+      if (hidden) state.hiddenItems.add(key);
+      else state.hiddenItems.delete(key);
     },
 
     setChatSpace(space) {

@@ -59,6 +59,7 @@ export function releaseOnlineCharacters(win, diagnostics = null) {
 export function installRoomCleanup(ctx) {
   let charactersFailed = false;
   let cachesFailed = false;
+  let roomCachesFailed = false;
 
   return ctx.hook('ChatRoomLeave', ROOM_CLEANUP_PRIORITY, function bcoRoomCleanupHook(args, next) {
     const result = next(args);
@@ -92,6 +93,30 @@ export function installRoomCleanup(ctx) {
         try {
           if (ctx.diagnostics && typeof ctx.diagnostics.error === 'function') {
             ctx.diagnostics.error('Room memo cache cleanup failed and was disabled.', error);
+          }
+        } catch {
+          // Diagnostics must never break the hook.
+        }
+      }
+    }
+
+    // v1.4: drop BCO room-scoped warm caches once the room is really gone.
+    // Shared game caches (images, characters, memo caches above) are not part
+    // of the cache manager and are never cleared here.
+    if (!roomCachesFailed) {
+      try {
+        if (
+          ctx.caches &&
+          typeof ctx.caches.clearRoomScoped === 'function' &&
+          (ctx.win == null || ctx.win.ChatRoomData == null)
+        ) {
+          ctx.caches.clearRoomScoped();
+        }
+      } catch (error) {
+        roomCachesFailed = true;
+        try {
+          if (ctx.diagnostics && typeof ctx.diagnostics.error === 'function') {
+            ctx.diagnostics.error('Room warm-cache cleanup failed and was disabled.', error);
           }
         } catch {
           // Diagnostics must never break the hook.

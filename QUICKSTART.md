@@ -10,10 +10,10 @@ BCO is a standalone Violentmonkey userscript for Bondage Club R135. It reduces w
    https://raw.githubusercontent.com/AliciaxxBC/BCO-Bondage-Club-Optimised-/main/dist/bco.user.js
 
 3. Confirm the install in Violentmonkey.
-4. Open Bondage Club R135. BCO registers itself once with the game's official Mod SDK v1.2.0 and starts all eight modules automatically. The console shows:
+4. Open Bondage Club R135. BCO registers itself once with the game's official Mod SDK v1.2.0 and starts all nine modules automatically. The console shows:
 
    ```text
-   [BCO] v1.3.0 active: 8/8 modules.
+   [BCO] v1.4.0 active: 9/9 modules.
    ```
 
 Check status with `BCO.status`, `BCO.getDiagnostics()` and `BCO.searchChat('text')` in the console. `BCO.dispose()` unloads BCO.
@@ -40,26 +40,32 @@ node scripts/verify-dist.mjs --remote   # compare local dist with GitHub raw art
 npm run benchmark:browser                    # headless Chromium layout proxy -> benchmarks/browser-results.md
 node --expose-gc scripts/benchmark.mjs       # JSDOM append/lookup/heap -> benchmarks/results.md
 node scripts/benchmark-v13.mjs               # synthetic v1.3 menu microbenchmarks -> benchmarks/v1.3-synthetic-results.md
-node scripts/benchmark-live-v13.mjs          # live R135 comparison, not logged in -> benchmarks/v1.3-live-raw.json
+node scripts/benchmark-live-v13.mjs          # live R135 v1.2-vs-v1.3 comparison, not logged in -> benchmarks/v1.3-live-raw.json
 node --expose-gc scripts/benchmark-v13-report.mjs  # v1.3 JSDOM report -> benchmarks/v1.3-report.md
+node scripts/benchmark-v14.mjs               # synthetic v1.4 cache/warmup microbenchmarks -> benchmarks/v1.4-synthetic-results.md
+BCO_V14_PROBE=1 node scripts/benchmark-live-v14.mjs  # live R135 v1.3-vs-v1.4 comparison, not logged in -> benchmarks/v1.4-live-raw.json
+node --expose-gc scripts/benchmark-v14-report.mjs  # v1.4 JSDOM report -> benchmarks/v1.4-report.md
 ```
 
-Run them in that order: `benchmark-v13-report.mjs` embeds the current browser results and, when present, the live R135 v1.2-vs-v1.3 comparison note in `benchmarks/v1.3-live-results.md`. Re-run `benchmark-v13-report.mjs` after the final build so its artifact size/hash, integrity checks and numbers match `dist/bco.user.js`. The v1.2 report in `benchmarks/v1.2-report.md` and the v1.1 report in `benchmarks/v1.1-report.md` are historical; `scripts/benchmark-v12.mjs` and `scripts/benchmark-v11.mjs` remain to regenerate them with their matching dist versions.
+Write the live conclusions to `benchmarks/v1.4-live-results.md` before running `benchmark-v14-report.mjs`; the report embeds the current browser results and that note. Run `benchmark-v14-report.mjs` last (after the final build) so its artifact size/hash, integrity checks and numbers match `dist/bco.user.js`. The v1.3, v1.2 and v1.1 reports remain historical; their scripts regenerate only their matching dist versions.
 
 ## Modules
 
-Production startup order (8 modules):
+Production startup order (9 modules):
 
 | Module | Area | Main work |
 | --- | --- | --- |
 | `chat-retention` | Chat | 50 active messages, 300-record ring archive, pure-log and collapsed-section fast paths, collapsed-section protection, archived reply lookup/restore, `searchChat` |
 | `memory` | Memory | R135 memo-cache cleanup on room leave/dispose, online-character cleanup. `ChatRoomLastMessage` is game-owned and never trimmed |
 | `rendering` | Rendering | One input-resize update per animation frame |
-| `rendering-text` | Rendering | Bounded 256-entry `fragmentText` and `GetWrapTextSize` caches keyed by font/text/width (and maxLine) |
+| `rendering-text` | Rendering | Bounded 2,048-entry `fragmentText` and `GetWrapTextSize` caches keyed by font/text/width (and maxLine), with estimated-byte accounting |
 | `runtime` | Runtime | Skip `ServerSendQueueProcess` base pump when the send queue is empty |
 | `networking` | Networking | Read-only send/connection counters, bounded echo confirmation with lazy 30 s TTL for emitted entries, disconnect warning |
-| `menu-cache` | Menus | Bounded 4-entry `AssetGetAllAppearanceForCharacter` cache, reused `Intl.Collator` for `DialogInventorySort`, narrow `InventoryAllow` helper fast path for `InventoryReplaceAppearance` |
+| `menu-cache` | Menus | Bounded 16-entry `AssetGetAllAppearanceForCharacter` cache, reused `Intl.Collator` for `DialogInventorySort`, narrow `InventoryAllow` helper fast path for `InventoryReplaceAppearance`; caches report estimated bytes |
 | `menu-preload` | Menus | Idle-time prefetch of 11 verified Character/asset CSV text files after startup; pauses while a screen loads; stops on dispose |
+| `warmup` | Menus / images | Observational `DialogInventoryBuild` hook queues up to 27 preview image URLs for `Character/Appearance` after the base call; idle one-per-step warming through the game's own `DrawGetImage`/`DrawImageCache`; pauses on screen loading; bounded and cancelled on dispose |
+
+All BCO recomputable caches register with the central cache-budget manager (`src/shared/cache-manager.js`, `ctx.caches`, `BCO.getDiagnostics().caches`): 300 MiB configured soft headroom across menu/appearance/text/images/warmup categories, approximate byte accounting, priority/recency eviction only over budget, room-scope clearing on real room leave, and disposal. The budget is never allocated as dummy data.
 
 All modules are registered in `src/entry/userscript.js` and documented in [`ARCHITECTURE-MAP.md`](ARCHITECTURE-MAP.md).
 

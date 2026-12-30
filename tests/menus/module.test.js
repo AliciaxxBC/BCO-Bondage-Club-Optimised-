@@ -43,9 +43,10 @@ function emptyStats() {
       misses: 0,
       evictions: 0,
       bypasses: 0,
+      estimatedBytes: 0,
     },
     inventorySort: { fastSorts: 0, delegated: 0 },
-    replaceAppearance: { fastPathHits: 0, baseCalls: 0 },
+    replaceAppearance: { fastPathHits: 0, baseCalls: 0, estimatedBytes: 0 },
   };
 }
 
@@ -224,10 +225,13 @@ describe('menu-cache module integration through hooks', () => {
         misses: 1,
         evictions: 0,
         bypasses: 0,
+        estimatedBytes: expect.any(Number),
       },
       inventorySort: { fastSorts: 1, delegated: 0 },
-      replaceAppearance: { fastPathHits: 1, baseCalls: 1 },
+      replaceAppearance: { fastPathHits: 1, baseCalls: 1, estimatedBytes: expect.any(Number) },
     });
+    expect(module.getStats().appearance.estimatedBytes).toBeGreaterThan(0);
+    expect(module.getStats().replaceAppearance.estimatedBytes).toBeGreaterThan(0);
     expect(env.errors).toEqual([]);
   });
 
@@ -290,13 +294,19 @@ describe('menu-cache module integration through hooks', () => {
 
     const before = module.getStats();
     expect(before.appearance).toMatchObject({ size: 1, hits: 1, misses: 1 });
-    expect(before.replaceAppearance).toEqual({ fastPathHits: 1, baseCalls: 1 });
+    expect(before.replaceAppearance).toEqual({
+      fastPathHits: 1,
+      baseCalls: 1,
+      estimatedBytes: expect.any(Number),
+    });
+    expect(before.replaceAppearance.estimatedBytes).toBeGreaterThan(0);
 
     module.clearCache();
 
     expect(module.getStats()).toEqual({
       ...before,
-      appearance: { ...before.appearance, size: 0 },
+      appearance: { ...before.appearance, size: 0, estimatedBytes: 0 },
+      replaceAppearance: { ...before.replaceAppearance, estimatedBytes: 0 },
     });
     expect(module.getStats().appearance.size).toBe(0);
     expect(module.getStats().hooks).toEqual({
@@ -310,7 +320,11 @@ describe('menu-cache module integration through hooks', () => {
     invokeHook(env.hooks[REPLACE_APPEARANCE_TARGET].callback, replaceBase, [helper, [item]]);
     expect(replaceBase).toHaveBeenCalledTimes(2);
     expect(module.getStats().appearance).toMatchObject({ size: 1, hits: 1, misses: 2 });
-    expect(module.getStats().replaceAppearance).toEqual({ fastPathHits: 1, baseCalls: 2 });
+    expect(module.getStats().replaceAppearance).toEqual({
+      fastPathHits: 1,
+      baseCalls: 2,
+      estimatedBytes: 288,
+    });
   });
 
   it('clearCache is safe before init and after dispose', () => {
@@ -430,5 +444,98 @@ describe('menu-cache module integration through hooks', () => {
     invokeHook(env2.hooks[APPEARANCE_MAP_TARGET].callback, secondBase, [char]);
     expect(secondBase).toHaveBeenCalledTimes(1);
     expect(module.getStats().appearance).toMatchObject({ size: 1, hits: 1, misses: 1 });
+  });
+
+  it('registers appearance and helper caches with ctx.caches and reports cleanup', () => {
+    const win = makeWin();
+    const definitions = new Map();
+    const handles = [];
+    const caches = {
+      register: vi.fn((definition) => {
+        definitions.set(definition.id, definition);
+        const handle = {
+          id: definition.id,
+          report: vi.fn(),
+          unregister: vi.fn(),
+        };
+        handles.push(handle);
+        return handle;
+      }),
+    };
+    const env = createFakeCtx(win, { caches });
+    const module = createMenuCacheModule();
+    module.init(env.ctx);
+
+    expect(caches.register).toHaveBeenCalledTimes(2);
+    expect([...definitions.keys()].sort()).toEqual([
+      'menu-cache.appearance',
+      'menu-cache.replaceAppearance',
+    ]);
+    expect(definitions.get('menu-cache.appearance')).toMatchObject({
+      category: 'appearance',
+      priority: 3,
+      scope: 'room',
+    });
+    expect(definitions.get('menu-cache.replaceAppearance')).toMatchObject({
+      category: 'appearance',
+      priority: 3,
+      scope: 'session',
+    });
+
+    const char = makeChar();
+    const appearanceBase = vi.fn(() => new Map([['Cloth', [{ Name: 'Shirt' }]]]));
+    invokeHook(env.hooks[APPEARANCE_MAP_TARGET].callback, appearanceBase, [char]);
+    const helper = { CharacterID: 'InventoryAllow', _Appearance: [], get Appearance() { return this._Appearance; } };
+    const item = { Asset: win.Asset[0], Property: {}, Color: ['#fff'], Difficulty: 0 };
+    const replaceBase = vi.fn((C, items) => {
+      C._Appearance = items.slice();
+    });
+    invokeHook(env.hooks[REPLACE_APPEARANCE_TARGET].callback, replaceBase, [helper, [item]]);
+
+    const appearanceDefinition = definitions.get('menu-cache.appearance');
+    const replaceDefinition = definitions.get('menu-cache.replaceAppearance');
+    expect(appearanceDefinition.getStats()).toMatchObject({ entries: 1, misses: 1 });
+    expect(appearanceDefinition.getStats().bytes).toBeGreaterThan(0);
+    expect(replaceDefinition.getStats()).toMatchObject({ entries: 1, misses: 1 });
+    expect(replaceDefinition.getStats().bytes).toBeGreaterThan(0);
+
+    module.clearCache();
+    expect(appearanceDefinition.getStats()).toMatchObject({ bytes: 0, entries: 0 });
+    expect(replaceDefinition.getStats()).toMatchObject({ bytes: 0, entries: 0 });
+    expect(module.getStats().appearance.estimatedBytes).toBe(0);
+    expect(module.getStats().replaceAppearance.estimatedBytes).toBe(0);
+
+    module.dispose();
+    for (const handle of handles) {
+      expect(handle.unregister).toHaveBeenCalledTimes(1);
+    }
+    expect(module.getStats().appearance.estimatedBytes).toBe(0);
+  });
+
+  it('tolerates a throwing ctx.caches.register without affecting hooks or stats', () => {
+    const win = makeWin();
+    const caches = {
+      register: vi.fn(() => {
+        throw new Error('cache manager failed');
+      }),
+    };
+    const env = createFakeCtx(win, { caches });
+    const module = createMenuCacheModule();
+
+    expect(() => module.init(env.ctx)).not.toThrow();
+    expect(caches.register).toHaveBeenCalledTimes(2);
+    expect(module.getStats().hooks).toEqual({
+      appearanceMap: true,
+      inventorySort: true,
+      replaceAppearance: true,
+    });
+
+    const char = makeChar();
+    const base = vi.fn(() => new Map([['Cloth', [{ Name: 'Shirt' }]]]));
+    invokeHook(env.hooks[APPEARANCE_MAP_TARGET].callback, base, [char]);
+    invokeHook(env.hooks[APPEARANCE_MAP_TARGET].callback, base, [char]);
+    expect(base).toHaveBeenCalledTimes(1);
+    expect(module.getStats().appearance).toMatchObject({ hits: 1, misses: 1 });
+    expect(module.getStats().appearance.estimatedBytes).toBeGreaterThan(0);
   });
 });
