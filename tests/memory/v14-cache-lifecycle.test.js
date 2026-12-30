@@ -433,11 +433,17 @@ describe('v1.4 cache lifecycle - room cleanup, clearCache and disposal', () => {
     h.callWrapSize('session scoped wrap size text', 70, 2);
     h.callAppearance();
     h.callBuild(h.player, { Name: 'Cloth' }, h.makeItems('Room_', 5));
-    // One idle step warms/tracks one image; the rest stays pending.
+    // First idle slice selects the 5 preview URLs (incremental, no load yet);
+    // the next idle slice warms/tracks one image and the rest stays pending.
     expect(h.idleQueue.size).toBe(1);
     const first = Array.from(h.idleQueue.entries());
     h.idleQueue.clear();
     first[0][1].callback({ didTimeout: false, timeRemaining: () => 50 });
+    expect(h.warmup.getStats()).toMatchObject({ pending: 5, tracked: 0, selectionPending: 0 });
+    expect(h.idleQueue.size).toBe(1);
+    const second = Array.from(h.idleQueue.entries());
+    h.idleQueue.clear();
+    second[0][1].callback({ didTimeout: false, timeRemaining: () => 50 });
     expect(h.warmup.getStats().pending).toBe(4);
     expect(h.warmup.getStats().tracked).toBe(1);
     expect(h.idleQueue.size).toBe(1);
@@ -494,7 +500,8 @@ describe('v1.4 cache lifecycle - room cleanup, clearCache and disposal', () => {
     const renderingBefore = h.rendering.getStats();
     expect(menuBefore.appearance.size).toBe(1);
     expect(renderingBefore.cacheSize).toBe(1);
-    expect(h.warmup.getStats().pending).toBeGreaterThan(0);
+    expect(h.warmup.getStats().selectionPending).toBeGreaterThan(0);
+    expect(h.warmup.getStats().pending).toBe(0);
 
     h.menu.clearCache();
     h.rendering.clearCache();
@@ -511,6 +518,7 @@ describe('v1.4 cache lifecycle - room cleanup, clearCache and disposal', () => {
     expect(renderingAfter.hookRegistered).toBe(true);
     expect(renderingAfter.misses).toBe(renderingBefore.misses);
     expect(h.warmup.getStats().pending).toBe(0);
+    expect(h.warmup.getStats().selectionPending).toBe(0);
     expect(h.idleQueue.size).toBe(0);
 
     const snap = h.caches.snapshot();

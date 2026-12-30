@@ -5,8 +5,8 @@ import { IMAGE_WARM_CACHE_ID } from '../../src/optimisations/images/index.js';
 
 /**
  * End-to-end tests for the warmup module using the real image warming
- * controller with a fake R135-style window, DrawImageCache and manual idle /
- * timeout APIs. No src/core imports.
+ * controller, warm-up scheduler and preview selection helpers with a fake
+ * R135-style window. No src/core imports.
  */
 
 function makeEntry(url) {
@@ -44,13 +44,12 @@ function createImagesEnv(options = {}) {
   const idleCallbacks = new Map();
   const timers = new Map();
   const requests = [];
+  const listeners = new Map();
   const imageCacheMap = new Map();
-  const loadEntries = [];
+  const clock = { t: 1000, now: () => clock.t, advance: (ms) => { clock.t += ms; } };
 
   for (const url of options.preexisting || []) {
-    const entry = makeEntry(url);
-    entry.state = 'loading';
-    imageCacheMap.set(url, entry);
+    imageCacheMap.set(url, makeEntry(url));
   }
 
   const drawImageCache = {
@@ -64,10 +63,15 @@ function createImagesEnv(options = {}) {
         entry = makeEntry(url);
         imageCacheMap.set(url, entry);
         requests.push(url);
-        loadEntries.push(entry);
       }
       return entry;
     },
+    delete: vi.fn(() => {
+      throw new Error('controller must not delete game cache entries');
+    }),
+    clear: vi.fn(() => {
+      throw new Error('controller must not clear the game cache');
+    }),
   };
 
   const rawDrawGetImage = (url) => {
@@ -79,6 +83,7 @@ function createImagesEnv(options = {}) {
     CurrentScreen: 'Appearance',
     ScreenIsLoading: false,
     DialogInventory: [],
+    performance: { now: () => clock.t },
     AssetGetPreviewPath: vi.fn(
       (A) => `Assets/${A.Group.Family}/${A.DynamicGroupName || A.Group.Name}/Preview`,
     ),
@@ -100,6 +105,13 @@ function createImagesEnv(options = {}) {
     }),
     clearTimeout: vi.fn((id) => {
       timers.delete(id);
+    }),
+    addEventListener: vi.fn((type, handler) => {
+      if (!listeners.has(type)) listeners.set(type, new Map());
+      listeners.get(type).set(handler, true);
+    }),
+    removeEventListener: vi.fn((type, handler) => {
+      listeners.get(type)?.delete(handler);
     }),
   };
 
@@ -124,7 +136,6 @@ function createImagesEnv(options = {}) {
       return handle;
     }),
   };
-  let activeDisposed = false;
   const ctx = {
     win,
     caches,
@@ -137,8 +148,19 @@ function createImagesEnv(options = {}) {
     now: () => 0,
   };
 
+  function finishSelection(module) {
+    let guard = 0;
+    while (module.getStats().selectionPending > 0) {
+      if (idleCallbacks.size === 0) throw new Error('no idle callback scheduled during selection');
+      this.nextIdle();
+      guard += 1;
+      if (guard > 100) throw new Error('selection did not finish');
+    }
+  }
+
   return {
     win,
+    clock,
     rawDrawGetImage,
     ctx,
     hooks,
@@ -152,27 +174,45 @@ function createImagesEnv(options = {}) {
     imageCacheMap,
     idleCallbacks,
     timers,
-    nextIdle() {
+    listeners,
+    finishSelection,
+    nextIdle(deadline = { didTimeout: false, timeRemaining: () => 50 }) {
       const first = idleCallbacks.entries().next().value;
       if (!first) throw new Error('no idle callback scheduled');
       const [id, entry] = first;
       idleCallbacks.delete(id);
-      entry.cb({ didTimeout: false, timeRemaining: () => 50 });
+      entry.cb(deadline);
       return { id, ...entry };
     },
-    nextTimer() {
-      const first = timers.entries().next().value;
-      if (!first) throw new Error('no timer scheduled');
-      const [id, entry] = first;
-      timers.delete(id);
-      entry.cb();
-      return { id, ...entry };
+    nextTimer(delay = null) {
+      let found = null;
+      for (const [id, entry] of timers.entries()) {
+        if (delay === null || entry.delay === delay) {
+          found = [id, entry];
+          break;
+        }
+      }
+      if (!found) throw new Error(`no timer scheduled${delay === null ? '' : ` with delay ${delay}`}`);
+      timers.delete(found[0]);
+      found[1].cb();
+      return { id: found[0], ...found[1] };
     },
     timerDelays() {
       return [...timers.values()].map((entry) => entry.delay);
     },
     idleOptions() {
       return [...idleCallbacks.values()].map((entry) => entry.opts);
+    },
+    fire(type) {
+      const set = listeners.get(type);
+      if (!set) return;
+      for (const handler of [...set.keys()]) handler({ type });
+    },
+    complete(url, width = 225, height = 275) {
+      const entry = imageCacheMap.get(url);
+      if (!entry) throw new Error(`no image entry ${url}`);
+      entry.data = { width, height };
+      entry.state = 'loaded';
     },
   };
 }
@@ -182,28 +222,31 @@ function invokeHook(callback, args, base) {
   return callback(args, next);
 }
 
-function previewAssets(count) {
+function previewItems(count, prefix = 'Item', groupName = 'Cloth') {
   return Array.from({ length: count }, (_, index) => ({
-    Asset: makeAsset(`Item${index}`),
+    Asset: makeAsset(`${prefix}${index}`, { groupName }),
   }));
 }
 
 describe('warmup module with the real image warming controller', () => {
-  it('queues preview URLs only after DialogInventoryBuild returns and warms one per idle step', () => {
+  it('records a build request after the base and warms through bounded idle slices', () => {
     const env = createImagesEnv();
     const order = [];
     const module = createWarmupModule();
-    const items = previewAssets(3);
-    env.win.DialogInventory = [];
+    const items = previewItems(3);
     module.init(env.ctx);
-
-    const rawDrawGetImage = env.rawDrawGetImage;
     env.win.DrawGetImage.mockImplementation((url) => {
       order.push(`load:${url}`);
-      return rawDrawGetImage(url);
+      return env.rawDrawGetImage(url);
+    });
+    let pathCalls = 0;
+    env.win.AssetGetPreviewPath.mockImplementation((A) => {
+      pathCalls += 1;
+      order.push(`preview:${A.Name}`);
+      return `Assets/Female3DCG/${A.DynamicGroupName}/Preview`;
     });
 
-    const base = vi.fn((C) => {
+    const base = vi.fn(() => {
       order.push('base');
       env.win.DialogInventory = items;
     });
@@ -211,64 +254,60 @@ describe('warmup module with the real image warming controller', () => {
     const result = invokeHook(env.hooks.DialogInventoryBuild.callback, [{ CharacterID: 'C' }], base);
     expect(result).toBeUndefined();
     expect(base).toHaveBeenCalledTimes(1);
+    // The hook only recorded a request: no preview path or image loader call.
+    expect(pathCalls).toBe(0);
     expect(env.win.DrawGetImage).not.toHaveBeenCalled();
+    expect(order).toEqual(['base']);
     expect(env.idleCallbacks.size).toBe(1);
     expect(env.idleOptions()).toEqual([{ timeout: BCO_LIMITS.IMAGE_WARM_IDLE_TIMEOUT_MS }]);
-    expect(order).toEqual(['base']);
     expect(module.getStats()).toMatchObject({
       hookRegistered: true,
       started: true,
+      selectionPending: 3,
+      pending: 0,
+      warmed: 0,
+      taskSlices: 0,
+    });
+
+    // Idle step 1 selects the candidates and queues three URLs (no load yet).
+    env.nextIdle();
+    expect(pathCalls).toBe(3);
+    expect(env.win.DrawGetImage).not.toHaveBeenCalled();
+    expect(module.getStats()).toMatchObject({
+      selectionPending: 0,
       pending: 3,
       warmed: 0,
+      taskSlices: 1,
     });
+    expect(env.idleCallbacks.size).toBe(1);
 
-    // One idle step starts the first image.
+    // Idle step 2 starts exactly the first preview image.
     env.nextIdle();
-    expect(order).toEqual(['base', 'load:Assets/Female3DCG/Cloth/Preview/Item0.png']);
     expect(env.requests).toEqual(['Assets/Female3DCG/Cloth/Preview/Item0.png']);
-    expect(module.getStats()).toMatchObject({
-      started: true,
-      pending: 2,
-      warmed: 1,
-      loaded: 0,
-    });
-
-    // The first image is still loading: a bounded paced retry timer is scheduled.
+    expect(module.getStats()).toMatchObject({ pending: 2, warmed: 1, loaded: 0 });
     expect(env.timerDelays()).toEqual([BCO_LIMITS.IMAGE_WARM_LOAD_RETRY_MS]);
 
-    // Finish image 1, let the retry request idle, then start image 2.
-    env.imageCacheMap.get('Assets/Female3DCG/Cloth/Preview/Item0.png').state = 'loaded';
-    env.imageCacheMap.get('Assets/Female3DCG/Cloth/Preview/Item0.png').data = { width: 10, height: 20 };
-    env.nextTimer();
+    // Complete image 1, let the retry request a slice, then start image 2.
+    env.complete('Assets/Female3DCG/Cloth/Preview/Item0.png', 10, 20);
+    env.nextTimer(BCO_LIMITS.IMAGE_WARM_LOAD_RETRY_MS);
     expect(env.idleCallbacks.size).toBe(1);
     env.nextIdle();
-    expect(order).toEqual([
-      'base',
-      'load:Assets/Female3DCG/Cloth/Preview/Item0.png',
-      'load:Assets/Female3DCG/Cloth/Preview/Item1.png',
+    expect(env.requests).toEqual([
+      'Assets/Female3DCG/Cloth/Preview/Item0.png',
+      'Assets/Female3DCG/Cloth/Preview/Item1.png',
     ]);
-    expect(module.getStats().loaded).toBe(1);
+    expect(module.getStats()).toMatchObject({ loaded: 1, pending: 1, warmed: 2 });
     expect(module.getStats().estimatedLoadedBytes).toBe(10 * 20 * 4);
-    expect(module.getStats().pending).toBe(1);
-    expect(module.getStats().warmed).toBe(2);
 
-    env.imageCacheMap.get('Assets/Female3DCG/Cloth/Preview/Item1.png').state = 'loaded';
-    env.imageCacheMap.get('Assets/Female3DCG/Cloth/Preview/Item1.png').data = { width: 30, height: 40 };
-    env.nextTimer();
+    env.complete('Assets/Female3DCG/Cloth/Preview/Item1.png', 30, 40);
+    env.nextTimer(BCO_LIMITS.IMAGE_WARM_LOAD_RETRY_MS);
     env.nextIdle();
     expect(env.requests).toEqual([
       'Assets/Female3DCG/Cloth/Preview/Item0.png',
       'Assets/Female3DCG/Cloth/Preview/Item1.png',
       'Assets/Female3DCG/Cloth/Preview/Item2.png',
     ]);
-
-    env.imageCacheMap.get('Assets/Female3DCG/Cloth/Preview/Item2.png').state = 'loaded';
-    env.imageCacheMap.get('Assets/Female3DCG/Cloth/Preview/Item2.png').data = { width: 5, height: 5 };
-    // The last URL is started; the busy retry timer fires, but there is no
-    // further queued URL, so no extra idle step is scheduled.
-    env.nextTimer();
-    expect(env.idleCallbacks.size).toBe(0);
-    expect(env.timers.size).toBe(0);
+    env.complete('Assets/Female3DCG/Cloth/Preview/Item2.png', 5, 5);
     const stats = module.getStats();
     expect(stats).toMatchObject({
       hookRegistered: true,
@@ -282,8 +321,7 @@ describe('warmup module with the real image warming controller', () => {
       tracked: 3,
     });
     expect(stats.estimatedLoadedBytes).toBe(10 * 20 * 4 + 30 * 40 * 4 + 5 * 5 * 4);
-    // The controller registers its image tracking as a speculative room-scoped
-    // images cache and reports decoded bytes/entries through the manager handle.
+
     expect(env.registrations).toHaveLength(1);
     expect(env.registrations[0]).toMatchObject({
       id: IMAGE_WARM_CACHE_ID,
@@ -293,6 +331,7 @@ describe('warmup module with the real image warming controller', () => {
     });
     expect(env.managerHandles[0].report).toHaveBeenCalled();
     expect(env.errors).toEqual([]);
+    module.dispose();
   });
 
   it('does not request a preview URL the game image cache already knows', () => {
@@ -300,88 +339,130 @@ describe('warmup module with the real image warming controller', () => {
       preexisting: ['Assets/Female3DCG/Cloth/Preview/Item0.png'],
     });
     const module = createWarmupModule();
-    const items = previewAssets(2);
-    env.win.DialogInventory = items;
+    const items = previewItems(2);
     module.init(env.ctx);
-    invokeHook(env.hooks.DialogInventoryBuild.callback, [{}], () => undefined);
-
+    invokeHook(env.hooks.DialogInventoryBuild.callback, [{ CharacterID: 'C' }], () => {
+      env.win.DialogInventory = items;
+    });
+    env.finishSelection(module);
     expect(module.getStats()).toMatchObject({ pending: 1, skippedExisting: 1 });
     env.nextIdle();
     expect(env.requests).toEqual(['Assets/Female3DCG/Cloth/Preview/Item1.png']);
     expect(env.win.DrawGetImage).toHaveBeenCalledTimes(1);
     expect(env.win.DrawGetImage).toHaveBeenCalledWith('Assets/Female3DCG/Cloth/Preview/Item1.png');
+    module.dispose();
   });
 
-  it('defers while ScreenIsLoading is true and consumes no URL', () => {
+  it('defers while ScreenIsLoading is true and consumes no candidate', () => {
     const env = createImagesEnv();
     const module = createWarmupModule();
-    env.win.DialogInventory = previewAssets(1);
+    const items = previewItems(1);
     module.init(env.ctx);
-    invokeHook(env.hooks.DialogInventoryBuild.callback, [{}], () => undefined);
+    invokeHook(env.hooks.DialogInventoryBuild.callback, [{ CharacterID: 'C' }], () => {
+      env.win.DialogInventory = items;
+    });
     expect(env.idleCallbacks.size).toBe(1);
 
     env.win.ScreenIsLoading = true;
     env.nextIdle();
-    expect(env.win.DrawGetImage).not.toHaveBeenCalled();
-    expect(module.getStats()).toMatchObject({ deferred: 1, pending: 1, warmed: 0 });
+    expect(env.win.AssetGetPreviewPath).not.toHaveBeenCalled();
+    expect(module.getStats()).toMatchObject({
+      deferred: 1,
+      deferredBusy: 1,
+      selectionPending: 1,
+      pending: 0,
+    });
     expect(env.timerDelays()).toEqual([BCO_LIMITS.IMAGE_WARM_BUSY_RETRY_MS]);
 
-    env.nextTimer();
-    expect(env.idleCallbacks.size).toBe(1);
     env.win.ScreenIsLoading = false;
+    env.nextTimer(BCO_LIMITS.IMAGE_WARM_BUSY_RETRY_MS);
+    expect(env.idleCallbacks.size).toBe(1);
+    env.nextIdle();
+    expect(module.getStats()).toMatchObject({ selectionPending: 0, pending: 1 });
     env.nextIdle();
     expect(env.win.DrawGetImage).toHaveBeenCalledTimes(1);
     expect(env.win.DrawGetImage).toHaveBeenCalledWith('Assets/Female3DCG/Cloth/Preview/Item0.png');
-    // One deferral while the screen loaded, one while the started image is loading.
-    expect(module.getStats()).toMatchObject({ deferred: 2, pending: 0, warmed: 1 });
+    module.dispose();
   });
 
-  it('deduplicates repeated DialogInventoryBuild calls while URLs are pending', () => {
+  it('pauses on user interaction and resumes after the quiet window', () => {
     const env = createImagesEnv();
     const module = createWarmupModule();
-    env.win.DialogInventory = previewAssets(2);
     module.init(env.ctx);
-    const callback = env.hooks.DialogInventoryBuild.callback;
-    invokeHook(callback, [{}], () => undefined);
-    invokeHook(callback, [{}], () => undefined);
+    invokeHook(env.hooks.DialogInventoryBuild.callback, [{ CharacterID: 'C' }], () => {
+      env.win.DialogInventory = previewItems(2);
+    });
     expect(env.idleCallbacks.size).toBe(1);
-    expect(module.getStats().pending).toBe(2);
+    env.fire('pointerdown');
+    expect(env.idleCallbacks.size).toBe(0);
+    expect(env.timerDelays()).toEqual([BCO_LIMITS.WARMUP_INTERACTION_QUIET_MS]);
+    expect(env.win.AssetGetPreviewPath).not.toHaveBeenCalled();
+    expect(module.getStats().deferredInteraction).toBe(1);
 
+    env.clock.advance(BCO_LIMITS.WARMUP_INTERACTION_QUIET_MS);
+    env.nextTimer(BCO_LIMITS.WARMUP_INTERACTION_QUIET_MS);
+    expect(env.idleCallbacks.size).toBe(1);
     env.nextIdle();
-    env.imageCacheMap.get('Assets/Female3DCG/Cloth/Preview/Item0.png').state = 'loaded';
-    env.nextTimer();
-    env.nextIdle();
-    expect(env.requests).toEqual([
-      'Assets/Female3DCG/Cloth/Preview/Item0.png',
-      'Assets/Female3DCG/Cloth/Preview/Item1.png',
-    ]);
+    expect(module.getStats()).toMatchObject({ selectionPending: 0, pending: 2 });
+    module.dispose();
   });
 
-  it('clearCache drops pending warm URLs without touching the game image cache', () => {
+  it('cancels stale queued work when a new build selects another group', () => {
+    const env = createImagesEnv();
+    const module = createWarmupModule();
+    module.init(env.ctx);
+    const callback = env.hooks.DialogInventoryBuild.callback;
+    const cloth = previewItems(10, 'Cloth');
+    invokeHook(callback, [{ CharacterID: 'C' }, { Name: 'Cloth' }], () => {
+      env.win.DialogInventory = cloth;
+    });
+    env.nextIdle(); // 8 selected and queued, 2 candidates left
+    expect(module.getStats()).toMatchObject({ pending: 8, selectionPending: 2 });
+
+    const hair = previewItems(1, 'Hair', 'Hair');
+    invokeHook(callback, [{ CharacterID: 'C' }, { Name: 'Hair' }], () => {
+      env.win.DialogInventory = hair;
+    });
+    expect(module.getStats()).toMatchObject({
+      pending: 0,
+      selectionPending: 1,
+      selectionCancelled: 2,
+    });
+    env.nextIdle(); // select Hair
+    expect(module.getStats()).toMatchObject({ selectionPending: 0, pending: 1 });
+    env.nextIdle(); // warm Hair
+    expect(env.requests).toEqual(['Assets/Female3DCG/Hair/Preview/Hair0.png']);
+    module.dispose();
+  });
+
+  it('clearCache drops pending selection and queued URLs without touching the game image cache', () => {
     const env = createImagesEnv({
       preexisting: ['Assets/Female3DCG/Cloth/Preview/Item0.png'],
     });
     const module = createWarmupModule();
-    env.win.DialogInventory = previewAssets(2);
     module.init(env.ctx);
-    invokeHook(env.hooks.DialogInventoryBuild.callback, [{}], () => undefined);
+    invokeHook(env.hooks.DialogInventoryBuild.callback, [{ CharacterID: 'C' }], () => {
+      env.win.DialogInventory = previewItems(2);
+    });
     expect(env.idleCallbacks.size).toBe(1);
 
     module.clearCache();
     expect(env.idleCallbacks.size).toBe(0);
     expect(env.win.cancelIdleCallback).toHaveBeenCalledTimes(1);
-    expect(module.getStats().pending).toBe(0);
+    expect(module.getStats()).toMatchObject({ pending: 0, selectionPending: 0 });
     expect(env.win.DrawGetImage).not.toHaveBeenCalled();
-    // Shared game cache entries are never deleted/unloaded.
     expect(env.imageCacheMap.has('Assets/Female3DCG/Cloth/Preview/Item0.png')).toBe(true);
+    expect(env.win.DrawImageCache.delete).not.toHaveBeenCalled();
+    module.dispose();
   });
 
-  it('dispose cancels pending idle work, unregisters the manager cache and ignores late callbacks', () => {
+  it('dispose cancels pending idle work, removes listeners, unregisters the manager cache and ignores late callbacks', () => {
     const env = createImagesEnv();
     const module = createWarmupModule();
-    env.win.DialogInventory = previewAssets(2);
     module.init(env.ctx);
-    invokeHook(env.hooks.DialogInventoryBuild.callback, [{}], () => undefined);
+    invokeHook(env.hooks.DialogInventoryBuild.callback, [{ CharacterID: 'C' }], () => {
+      env.win.DialogInventory = previewItems(2);
+    });
     const [id, escaped] = env.idleCallbacks.entries().next().value;
     expect(env.idleCallbacks.size).toBe(1);
 
@@ -389,11 +470,13 @@ describe('warmup module with the real image warming controller', () => {
     expect(env.win.cancelIdleCallback).toHaveBeenCalledWith(id);
     expect(env.idleCallbacks.size).toBe(0);
     expect(env.managerHandles[0].unregister).toHaveBeenCalledTimes(1);
+    expect(env.win.removeEventListener).toHaveBeenCalledTimes(4);
     expect(module.getStats()).toMatchObject({
       hookRegistered: false,
       pending: 0,
       warmed: 0,
       tracked: 0,
+      selectionPending: 0,
       estimatedLoadedBytes: 0,
     });
 
@@ -405,10 +488,11 @@ describe('warmup module with the real image warming controller', () => {
   it('re-init cancels the previous pending idle callback and starts fresh', () => {
     const env = createImagesEnv();
     const module = createWarmupModule();
-    env.win.DialogInventory = previewAssets(2);
     module.init(env.ctx);
     const firstCallback = env.hooks.DialogInventoryBuild.callback;
-    invokeHook(firstCallback, [{}], () => undefined);
+    invokeHook(firstCallback, [{ CharacterID: 'C' }], () => {
+      env.win.DialogInventory = previewItems(2);
+    });
     expect(env.idleCallbacks.size).toBe(1);
 
     module.init(env.ctx);
@@ -418,23 +502,32 @@ describe('warmup module with the real image warming controller', () => {
     expect(env.registrations).toHaveLength(2);
     expect(module.getStats()).toMatchObject({ hookRegistered: true, pending: 0, warmed: 0 });
 
-    // Stale callback from the first init must not warm anything.
-    invokeHook(firstCallback, [{}], () => undefined);
+    // Stale callback from the first init must not request selection or warm anything.
+    invokeHook(firstCallback, [{ CharacterID: 'C' }], () => {
+      env.win.DialogInventory = previewItems(1);
+    });
     expect(env.idleCallbacks.size).toBe(0);
 
-    invokeHook(env.hooks.DialogInventoryBuild.callback, [{}], () => undefined);
+    invokeHook(env.hooks.DialogInventoryBuild.callback, [{ CharacterID: 'C' }], () => {
+      env.win.DialogInventory = previewItems(1);
+    });
     expect(env.idleCallbacks.size).toBe(1);
+    env.finishSelection(module);
     env.nextIdle();
     expect(env.requests).toEqual(['Assets/Female3DCG/Cloth/Preview/Item0.png']);
+    module.dispose();
   });
 
   it('stops gracefully when neither DrawGetImage nor DrawImageCache is available', () => {
     const env = createImagesEnv({ withoutLoader: true });
     const module = createWarmupModule();
-    env.win.DialogInventory = previewAssets(2);
     module.init(env.ctx);
-    invokeHook(env.hooks.DialogInventoryBuild.callback, [{}], () => undefined);
+    invokeHook(env.hooks.DialogInventoryBuild.callback, [{ CharacterID: 'C' }], () => {
+      env.win.DialogInventory = previewItems(2);
+    });
     expect(env.idleCallbacks.size).toBe(1);
+    env.nextIdle(); // selection slice queues two URLs, arms warming slice
+    expect(module.getStats()).toMatchObject({ selectionPending: 0, pending: 2 });
 
     expect(() => env.nextIdle()).not.toThrow();
     expect(module.getStats()).toMatchObject({
@@ -447,17 +540,41 @@ describe('warmup module with the real image warming controller', () => {
     expect(env.idleCallbacks.size).toBe(0);
 
     // Later builds do nothing and never throw.
-    invokeHook(env.hooks.DialogInventoryBuild.callback, [{}], () => undefined);
+    invokeHook(env.hooks.DialogInventoryBuild.callback, [{ CharacterID: 'C' }], () => {
+      env.win.DialogInventory = previewItems(2);
+    });
     expect(env.idleCallbacks.size).toBe(0);
+    module.dispose();
   });
 
   it('keeps warming bounded by the controller pending limit on a large dialog', () => {
     const env = createImagesEnv();
     const module = createWarmupModule();
-    env.win.DialogInventory = previewAssets(BCO_LIMITS.IMAGE_WARM_MAX_PER_BUILD);
     module.init(env.ctx);
-    invokeHook(env.hooks.DialogInventoryBuild.callback, [{}], () => undefined);
-    expect(module.getStats().pending).toBe(BCO_LIMITS.IMAGE_WARM_MAX_PER_BUILD);
-    expect(module.getStats().pending).toBeLessThanOrEqual(BCO_LIMITS.IMAGE_WARM_MAX_PENDING);
+    invokeHook(env.hooks.DialogInventoryBuild.callback, [{ CharacterID: 'C' }], () => {
+      env.win.DialogInventory = previewItems(BCO_LIMITS.IMAGE_WARM_MAX_PER_BUILD * 2);
+    });
+    env.finishSelection(module);
+    const stats = module.getStats();
+    expect(stats.pending).toBe(BCO_LIMITS.IMAGE_WARM_MAX_PER_BUILD);
+    expect(stats.pending).toBeLessThanOrEqual(BCO_LIMITS.IMAGE_WARM_MAX_PENDING);
+    expect(env.win.AssetGetPreviewPath).toHaveBeenCalledTimes(BCO_LIMITS.IMAGE_WARM_MAX_PER_BUILD);
+    module.dispose();
+  });
+
+  it('stops when the screen context changes before warming', () => {
+    const env = createImagesEnv();
+    const module = createWarmupModule();
+    module.init(env.ctx);
+    invokeHook(env.hooks.DialogInventoryBuild.callback, [{ CharacterID: 'C' }], () => {
+      env.win.DialogInventory = previewItems(2);
+    });
+    env.nextIdle(); // selection complete, 2 queued, one idle armed
+    env.win.CurrentScreen = 'ChatRoom';
+    env.nextIdle();
+    expect(module.getStats()).toMatchObject({ pending: 0, selectionPending: 0, tracked: 0 });
+    expect(env.requests).toEqual([]);
+    expect(env.idleCallbacks.size).toBe(0);
+    module.dispose();
   });
 });

@@ -1,0 +1,50 @@
+---
+name: cache-and-memory
+description: Use when adding, changing or auditing BCO caches, byte accounting, invalidation and warm-up bounds. Keeps caches cheap, correct and bounded.
+---
+
+# Cache and Memory
+
+Use this skill for cache-manager, text/menu caches, warm-up state or memory questions.
+
+## Cache admission
+
+Add or keep a cache only when:
+- the base computation is expensive and frequently reused;
+- a hit is much cheaper than the base call and does not build large keys or clone whole structures without need (fresh copies required by the game contract are an exception);
+- invalidation is clear and complete;
+- the structure is bounded by a constant in `src/shared/constants.js`.
+
+If a cache costs more CPU than it saves, narrow or remove it. A cache must never be kept only to improve a synthetic benchmark.
+
+## BCO caches and ownership
+
+| Cache | Manager id / scope | Bound | Invalidation |
+| --- | --- | --- | --- |
+| `fragmentText` lines | `rendering-text.wrap` / session | 2,048 entries | Key = font + text + width; clear/dispose; compat gate delegates |
+| `GetWrapTextSize` final font | `rendering-text.wrapSize` / session | 2,048 entries | Key = font + text + width + maxLine; miss/base error stores nothing |
+| `AssetGetAllAppearanceForCharacter` maps | `menu-cache.appearance` / room | 16 entries LRU | Inventory signature, font/module/screen/chat space, asset table ref/length, room leave, dispose; hits return fresh Map/arrays |
+| `InventoryReplaceAppearance` helper snapshot | `menu-cache.replaceAppearance` / session | WeakMap per helper | Any input/output ref/order/asset/normalization change; new successful base call replaces snapshot |
+| Image warm queue/tracking | `image-warm.images` / room | 64 pending, 256 tracked, 110 MiB estimated | Context/group/build change, room leave, dispose; game cache untouched |
+| Warm-up scheduler | not a data cache | one handle | Cancel on stale context/room/dispose |
+
+The cache manager (`src/shared/cache-manager.js`) owns no data; providers register `getStats` and `trimTo`/`clear` callbacks. Eviction runs only over budget, by lowest priority, least recent report, then largest. `snapshot()` is exposed at `BCO.getDiagnostics().caches`.
+
+## Memory rules
+
+- 300 MiB total and category budgets are **soft headroom and an upper guardrail**, never an allocation target. Never create dummy data or force GC.
+- Shipped caches stay far below the total; menu and warmup categories currently have no byte providers.
+- Image byte estimate is `width * height * 4` for loaded entries; it is a rough estimate, not measured RAM.
+- Report BCO-managed estimates separately from JS heap and browser memory APIs. `browserMemory` is optional, read-only and never drives control flow.
+- Never touch game-owned caches: no deleting, clearing, unloading or creating duplicate `Image` objects. `image-warm` only calls `win.DrawGetImage`/`DrawImageCache.get`.
+- Room-scoped data is cleared on real room leave (`ChatRoomData == null`); session data stays. Dispose clears all BCO state and unregisters providers.
+
+## Invalidation checklist
+
+Inventory changes, appearance changes, asset table replacement/mutation, addon asset mutation, module/screen change, chat space change, room change, game version change, dispose/re-init. When validity cannot be proven cheaply, call the base function.
+
+## Tests and evidence
+
+- Unit tests for hit/miss, fresh copies, bounds/eviction, invalidation, copy safety, room leave, clearCache, dispose/re-init and manager snapshots.
+- Check `tests/memory/v14-cache-lifecycle.test.js`, `tests/cache/`, `tests/menus/`, `tests/rendering/`, `tests/images/`, `tests/warmup/`.
+- Node synthetic benchmark (`scripts/benchmark-v15.mjs`) for cache overhead. Live heap is not a BCO cache measurement; label it whole-page and limited.

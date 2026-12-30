@@ -98,7 +98,7 @@ describe('BCO v1.4 - startup, registry and cache-budget manager', () => {
     const sim = track(await bootSim());
     const { window: win } = sim;
     expect(win.BCO.version).toBe(BCO_VERSION);
-    expect(BCO_VERSION).toBe('1.4.0');
+    expect(BCO_VERSION).toBe('1.5.0');
 
     const diag = win.BCO.getDiagnostics();
     expect(diag.modules.map((m) => m.id)).toEqual([
@@ -129,7 +129,7 @@ describe('BCO v1.4 - startup, registry and cache-budget manager', () => {
     }
     const infoLines = sim.capture.info.filter((line) => line.includes('[BCO]'));
     expect(infoLines).toHaveLength(1);
-    expect(infoLines[0]).toContain('v1.4.0 active: 9/9 modules.');
+    expect(infoLines[0]).toContain('v1.5.0 active: 9/9 modules.');
 
     // Central cache manager snapshot shape and category budgets.
     expect(diag.caches).toBeTruthy();
@@ -287,15 +287,29 @@ describe('BCO v1.4 - warmup preview image queue', () => {
     win.DialogInventoryBuild(win.Player, clothGroup(win));
     expect(win.DialogInventory).toHaveLength(12);
 
-    // Selection happens synchronously in the hook; loading happens only in idle time.
+    // v1.5: the hook records a selection request only; URLs are selected in
+    // adaptive idle slices and images start one per idle slice afterwards.
     expect(sim.state.imageLoads).toEqual([]);
     expect(sim.state.imageGets).toEqual([]);
     const afterBuild = sim.moduleStats('warmup');
-    expect(afterBuild.pending).toBe(12);
+    expect(afterBuild.pending).toBe(0);
+    expect(afterBuild.selectionPending).toBe(12);
     expect(afterBuild.warmed).toBe(0);
     expect(sim.idlePending()).toBe(1);
 
-    // One idle step warms at most one image.
+    // First idle slice: incremental selection of up to 8 candidates, no load yet.
+    expect(sim.flushIdle()).toBe(1);
+    expect(sim.state.imageLoads).toEqual([]);
+    expect(sim.moduleStats('warmup')).toMatchObject({ pending: 8, selectionPending: 4 });
+    expect(sim.idlePending()).toBe(1);
+
+    // Second slice finishes selection: 12 URLs queued in display order.
+    expect(sim.flushIdle()).toBe(1);
+    expect(sim.state.imageLoads).toEqual([]);
+    expect(sim.moduleStats('warmup')).toMatchObject({ pending: 12, selectionPending: 0 });
+    expect(sim.idlePending()).toBe(1);
+
+    // One warming idle step starts at most one image.
     expect(sim.flushIdle()).toBe(1);
     expect(sim.state.imageLoads).toHaveLength(1);
     expect(sim.state.imageLoads[0]).toMatch(/^Assets\/Female3DCG\/Cloth\/Preview\/Cloth\d+\.png$/);
@@ -320,12 +334,17 @@ describe('BCO v1.4 - warmup preview image queue', () => {
     expect(warmed.loaded).toBeGreaterThanOrEqual(12);
     expect(warmed.tracked).toBe(12);
 
-    // A second identical build is deduplicated by tracked URLs (no re-request)
-    // and it must not touch the ImageCache again.
+    // A second identical build rescans the new array in idle slices, but
+    // tracked URLs deduplicate it and ImageCache is never touched again.
     win.DialogInventoryBuild(win.Player, clothGroup(win));
-    expect(sim.moduleStats('warmup').pending).toBe(0);
-    expect(sim.moduleStats('warmup').warmed).toBe(12);
-    expect(sim.moduleStats('warmup').skippedExisting).toBe(0);
+    expect(sim.moduleStats('warmup').selectionPending).toBe(12);
+    drainIdle(sim);
+    expect(sim.moduleStats('warmup')).toMatchObject({
+      pending: 0,
+      selectionPending: 0,
+      warmed: 12,
+      skippedExisting: 0,
+    });
     expect(sim.idlePending()).toBe(0);
     expect(sim.state.imageLoads).toHaveLength(12);
     for (const url of expected) {
@@ -357,8 +376,10 @@ describe('BCO v1.4 - warmup preview image queue', () => {
     setupAppearance(sim);
     win.DialogInventoryBuild(win.Player, clothGroup(win));
     // 12 Cloth items: Cloth1 pre-existing, Cloth2 hidden -> 10 selected.
-    expect(sim.moduleStats('warmup').pending).toBe(10);
+    expect(sim.moduleStats('warmup')).toMatchObject({ pending: 0, selectionPending: 12 });
     drainIdle(sim);
+
+    expect(sim.moduleStats('warmup').selectionPending).toBe(0);
 
     expect(sim.state.imageLoads).toHaveLength(11); // pre-existing Cloth1 + 10 warmed
     expect(sim.state.imageGetsByUrl[preUrl]).toBe(1);
@@ -374,20 +395,24 @@ describe('BCO v1.4 - warmup preview image queue', () => {
     setupAppearance(sim);
     win.DialogInventoryBuild(win.Player, clothGroup(win));
     expect(sim.idlePending()).toBe(1);
+    expect(sim.moduleStats('warmup').selectionPending).toBe(12);
     const timers = captureTimeouts(win);
     try {
       sim.setScreenLoading(true);
       expect(sim.flushIdle()).toBe(1);
       expect(sim.state.imageLoads).toEqual([]);
-      expect(sim.moduleStats('warmup')).toMatchObject({ pending: 12, deferred: 1 });
+      expect(sim.moduleStats('warmup')).toMatchObject({ pending: 0, selectionPending: 12, deferred: 1 });
       expect(timers.scheduled).toHaveLength(1);
       expect(timers.scheduled[0].delay).toBe(BCO_LIMITS.IMAGE_WARM_BUSY_RETRY_MS);
       expect(sim.idlePending()).toBe(0);
 
-      // Screen finishes loading; the retry schedules an idle step that warms one image.
+      // Screen finishes loading; the retry schedules idle work: two selection
+      // slices (8 + 4 candidates) and then one image per warming slice.
       win.ScreenIsLoading = false;
       timers.scheduled[0].fn();
       expect(sim.idlePending()).toBe(1);
+      expect(sim.flushIdle()).toBe(1);
+      expect(sim.flushIdle()).toBe(1);
       expect(sim.flushIdle()).toBe(1);
       expect(sim.state.imageLoads).toHaveLength(1);
       expect(sim.moduleStats('warmup').pending).toBe(11);
@@ -430,11 +455,13 @@ describe('BCO v1.4 - warmup preview image queue', () => {
     expect(win.DialogInventory.length).toBeGreaterThan(BCO_LIMITS.IMAGE_WARM_MAX_PER_BUILD);
 
     const stats = sim.moduleStats('warmup');
-    expect(stats.pending).toBe(BCO_LIMITS.IMAGE_WARM_MAX_PER_BUILD);
-    expect(stats.pending).toBeLessThanOrEqual(BCO_LIMITS.IMAGE_WARM_MAX_PENDING);
+    expect(stats.pending).toBe(0);
+    expect(stats.selectionPending).toBe(BCO_LIMITS.IMAGE_WARM_MAX_PER_BUILD);
+    expect(stats.selectionPending).toBeLessThanOrEqual(BCO_LIMITS.IMAGE_WARM_MAX_PENDING);
     expect(sim.idlePending()).toBeLessThanOrEqual(1);
 
     drainIdle(sim);
+    expect(sim.moduleStats('warmup')).toMatchObject({ pending: 0, selectionPending: 0 });
     const loaded = sim.state.imageLoads;
     expect(loaded.length).toBeLessThanOrEqual(BCO_LIMITS.IMAGE_WARM_MAX_PER_BUILD);
     expect(loaded).toContain('Assets/Female3DCG/Cloth/Preview/ClothDynamic_SimPlayer.png');
@@ -453,7 +480,11 @@ describe('BCO v1.4 - room cleanup, lifecycle and traffic preservation', () => {
     win.fragmentText('session scoped wrap cache entry with several words', 120);
     win.AssetGetAllAppearanceForCharacter(win.Player);
     win.DialogInventoryBuild(win.Player, clothGroup(win));
-    sim.flushIdle(); // warm one preview image (tracked, room-scoped)
+    // Two selection slices (8 + 4 candidates), then one warming slice.
+    sim.flushIdle();
+    sim.flushIdle();
+    sim.flushIdle();
+    expect(sim.moduleStats('warmup').tracked).toBe(1);
 
     const beforeDiag = win.BCO.getDiagnostics();
     const sessionBytesBefore = cacheSnapshot(beforeDiag, 'rendering-text.wrap').bytes;
@@ -491,8 +522,9 @@ describe('BCO v1.4 - room cleanup, lifecycle and traffic preservation', () => {
     setupAppearance(sim);
     win.DialogInventoryBuild(win.Player, clothGroup(win));
 
-    const pending = sim.moduleStats('warmup').pending;
+    const pending = sim.moduleStats('warmup').selectionPending;
     expect(pending).toBeGreaterThan(0);
+    expect(sim.moduleStats('warmup').pending).toBe(0);
     expect(sim.idlePending()).toBe(1);
     const before = cacheSnapshot(win.BCO.getDiagnostics(), 'image-warm.images');
     expect(before.entries).toBe(pending);
@@ -501,6 +533,7 @@ describe('BCO v1.4 - room cleanup, lifecycle and traffic preservation', () => {
     win.ChatRoomLeave();
     expect(win.ChatRoomData).toBeNull();
     expect(sim.moduleStats('warmup').pending).toBe(0);
+    expect(sim.moduleStats('warmup').selectionPending).toBe(0);
     expect(sim.moduleStats('warmup').tracked).toBe(0);
     expect(sim.idlePending()).toBe(0);
     expect(cacheSnapshot(win.BCO.getDiagnostics(), 'image-warm.images')).toMatchObject({
@@ -521,6 +554,8 @@ describe('BCO v1.4 - room cleanup, lifecycle and traffic preservation', () => {
     win.fragmentText('dispose wrap cache entry with enough words to wrap', 120);
     win.AssetGetAllAppearanceForCharacter(win.Player);
     win.DialogInventoryBuild(win.Player, clothGroup(win));
+    sim.flushIdle();
+    sim.flushIdle();
     sim.flushIdle();
     expect(win.DrawImageCache.totalImages()).toBeGreaterThan(0);
 

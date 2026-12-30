@@ -33,6 +33,7 @@ export function createFakeCtx(win, options = {}) {
     onDispose: vi.fn((fn) => disposeCallbacks.push(fn)),
     diagnostics,
     caches: options.caches,
+    compat: options.compat,
     now: () => 0,
   };
 

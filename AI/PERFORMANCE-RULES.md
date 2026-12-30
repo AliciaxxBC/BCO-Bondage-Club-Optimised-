@@ -1,0 +1,69 @@
+# BCO Performance Rules
+
+These rules turn the project mission into build-time checks. Use [`../src/shared/constants.js`](../src/shared/constants.js) for every numeric limit; never hard-code a second copy.
+
+## 1. Interaction path first
+
+- The player must feel no added latency while equipping, applying, sorting or opening menus.
+- Item-application path (R135): `InventoryAllow` → `InventoryAllow` helper checks (`InventoryReplaceAppearance` in `InventoryDisallow`) → `CharacterAppearanceSetItem` → `CharacterRefresh` → `DialogInventoryBuild` → preview/menu rebuild. BCO must not add synchronous work or competing background work during this sequence.
+- Forbidden synchronously inside a game hook: preview URL construction, hidden-item checks, inventory scans, queue builds, dynamic-image calls, image requests, allocations proportional to full inventory, cache signature construction over whole inventories on every call unless measured cheap and bounded.
+- Acceptable in an observational hook: `next(args)`, a cheap context check, storing a request reference, scheduling one bounded idle handle.
+
+## 2. Warm-up budget and scheduling
+
+- A warm-up task targets **2–4 ms** of main-thread work. `WARMUP_TASK_BUDGET_MS` is the hard slice target; `WARMUP_IDLE_MIN_REMAINING_MS` is the minimum remaining idle time before starting.
+- A slice must measure its real duration with the injected clock. If slices regularly exceed the budget, reduce selection batch size (adaptive 8 → 1) or the work per slice. Stats expose `taskSlices`, `maxTaskMs`, `avgTaskMs`, `budgetExceeded`.
+- Pause or defer when:
+  - the user interacted within `WARMUP_INTERACTION_QUIET_MS` (passive capture listeners for pointerdown, keydown, wheel, touchstart);
+  - `ScreenIsLoading` is true or the document is hidden (one bounded retry, `IMAGE_WARM_BUSY_RETRY_MS`);
+  - the browser offers no genuine idle time (`requestIdleCallback` fired only on timeout, or remaining idle time is below the minimum).
+- Timeout-only callbacks (`requestIdleCallback` with `didTimeout === true`) are not idle: defer with no work and no retry timer, counting `deferredNoIdle`; re-arm on the next `schedule()` call or input event. A non-timeout deadline below `WARMUP_IDLE_MIN_REMAINING_MS` defers with one bounded wait. Never use `setTimeout(0)` as a work-slice fallback; if `requestIdleCallback` is missing or throws, report unavailability and run no work.
+- Only one pending idle callback or retry timer per scheduler. No permanent timer, interval, polling loop or continuous rAF loop.
+- Cancel stale work on new context/inventory, screen change, focus-group change, room leave, disposal. Remove all listeners and timers on disposal. Never schedule duplicate work for the same URL.
+
+## 3. Cache quality gates
+
+A cache is allowed only when it is expensive to compute, frequently reused, cheap to hit, bounded and correct on invalidation.
+
+- Prefer game-owned caches; never duplicate game data or image caches.
+- Cache hits must not construct large composite keys, clone whole structures (except where the game's contract requires fresh copies), scan the cache, or validate data that cannot change silently.
+- Validation must be at least as cheap as the work it saves; if not, narrow or remove the cache. v1.5 reduced `InventoryReplaceAppearance` validation to one pass without weakening any check.
+- Invalidate on: inventory changes, appearance changes, asset table replacement/mutation, addon asset changes, module/screen change, chat space change, room leave for room-scoped data, dispose, game version change. When unsure, call the base function.
+- Keep room-specific (appearance maps, image warm state) separate from session data (text caches).
+- Share only immutable inputs/snapshots; never hand out cached arrays/Maps directly where the game may mutate them.
+- Bound every structure with `BCO_LIMITS`. Evict low-priority speculative entries first.
+- The 300 MiB cache budget is **soft headroom and an upper guardrail**. Never allocate dummy data. Shipped caches stay far below it.
+- Report BCO cache estimates separately from JS heap and browser memory. `width * height * 4` is an estimate, never measured RAM.
+
+## 4. Image warming rules
+
+- Use only the game's own loader (`win.DrawGetImage` preferred, then `win.DrawImageCache.get`).
+- Never create `Image` objects, never call `.decode()`, never force GPU uploads, never delete/clear/unload game entries.
+- Select only previews the game is likely to draw next: preview URLs for the first 27 `DialogInventory` items on `Character/Appearance`, skipping hidden and malformed items. Prefer metadata work before image work.
+- Start at most one URL per warming slice. Wait for completion via the entry's `loaded()` Promise when available; use one bounded timeout (`IMAGE_WARM_AWAIT_TIMEOUT_MS`). On timeout mark `timedOut`, keep the URL tracked, never re-request it. Use the retry timer only when no Promise exists.
+- Bounds: `IMAGE_WARM_MAX_PENDING` queued, `IMAGE_WARM_MAX_ENTRIES` tracked, `IMAGE_WARM_MAX_ESTIMATED_BYTES` estimated decoded bytes, `IMAGE_WARM_MAX_PER_BUILD` per build.
+
+## 5. Addon and hook rules
+
+- Fast paths that skip `next(args)` must first verify `ctx.compat.isTargetExclusive(target)` and delegate otherwise. This check must be cheap and lazy (throttled metadata read), never a per-interaction scan.
+- Preserve `this`, arguments, return values and base errors. Call `next(args)` exactly once.
+- No new hooks without source evidence and ownership coordination. One owner per target in `src/core/hooks.js`.
+- No `patchFunction`, no direct game function replacement, no SDK duplication.
+
+## 6. Networking rules
+
+- Read-only observation. Never modify queues, rate-limit timestamps, ordering or payloads. No retries, resends or extra requests.
+- A queue skip is allowed only when the queue is readable and empty, and only when the compat gate allows it.
+- Do not add timers or alternative pumps to wake a queue; the game already pumps every frame and after every send.
+
+## 7. Measurement and acceptance
+
+- Measure realistic workloads with enough samples: report n, median, spread, environment and evidence level.
+- Never tune only a synthetic benchmark while making the real interaction worse. Always compare against the verified previous release artifact.
+- Run the smallest relevant check first, then `npm run check` before release: build, full Vitest, distribution verification.
+- Use the v1.5 harnesses for performance work:
+  - `node scripts/benchmark-v15.mjs` (Node synthetic: validation, sort, caches, selection slices, scheduler slices);
+  - `node scripts/benchmark-live-v15.mjs` (headless Chrome, real R135, not logged in, synthetic player: Appearance equip flow, dialog apply sequence, menus, warm-up counters, long tasks, memory snapshots);
+  - `npm run benchmark:browser` and `node --expose-gc scripts/benchmark.mjs` for the existing browser/JSDOM proxies.
+- State clearly: synthetic, JSDOM, headless live R135 with synthetic player, live logged-in gameplay, real addons. If not observed, write **NOT TESTED**.
+- Do not claim a percentage without measurement. Neutral results are valid results.

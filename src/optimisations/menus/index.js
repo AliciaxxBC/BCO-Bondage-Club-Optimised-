@@ -11,8 +11,10 @@
  *    `"InventoryAllow"` helper character for identical valid input.
  *
  * All hooks are priority 0. Every fallback or internal error delegates to the
- * base function with `next(args)` exactly once; base errors propagate. No UI,
- * no public API, no timers, no network activity.
+ * base function with `next(args)` exactly once; base errors propagate. When
+ * `ctx.compat` reports that another mod hooks one of these targets, that hook
+ * delegates to the normal chain instead of taking the fast path. No UI, no
+ * public API, no timers, no network activity.
  */
 
 import { BCO_LIMITS } from '../../shared/constants.js';
@@ -124,10 +126,11 @@ export function createMenuCacheModule() {
         win = ctx && ctx.win ? ctx.win : null;
         diagnostics = ctx && ctx.diagnostics ? ctx.diagnostics : null;
         const cacheManager = ctx && ctx.caches ? ctx.caches : null;
+        const compat = ctx && ctx.compat ? ctx.compat : null;
 
-        appearance = createAppearanceMapCache({ win, cacheManager });
-        inventorySort = createInventorySortController({ win });
-        replaceAppearance = createReplaceAppearanceController({ win, cacheManager });
+        appearance = createAppearanceMapCache({ win, cacheManager, compat });
+        inventorySort = createInventorySortController({ win, compat });
+        replaceAppearance = createReplaceAppearanceController({ win, cacheManager, compat });
         localSet = { appearance, inventorySort, replaceAppearance };
         hooks = { appearanceMap: false, inventorySort: false, replaceAppearance: false };
 

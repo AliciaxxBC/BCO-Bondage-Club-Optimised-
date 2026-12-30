@@ -68,19 +68,21 @@ export function createSendMonitor({ win, diagnostics, now, chatTracker = null })
     }
 
     if (length > 0) {
+      // While an episode is already active no new diagnostic work is done for
+      // this send, so the rate-limit constant is only read when an episode
+      // starts (v1.5: avoids a repeated window/lexical lookup per held send).
+      if (saturated) return;
       const limit = readRateLimit(win);
       if (limit === null) return;
-      if (!saturated) {
-        saturated = true;
-        diagnostics.counter('net.rateLimitEpisodes');
-        diagnostics.event(
-          `Outgoing queue is holding ${length} message(s) after a send; the game rate limit (${limit} messages per window) is full.`
-        );
-        diagnostics.warn(
-          `Outgoing message queue is holding ${length} message(s): the game rate limit (${limit} messages per window) is full. ` +
-          'BCO leaves queueing to the game and does not resend messages.'
-        );
-      }
+      saturated = true;
+      diagnostics.counter('net.rateLimitEpisodes');
+      diagnostics.event(
+        `Outgoing queue is holding ${length} message(s) after a send; the game rate limit (${limit} messages per window) is full.`
+      );
+      diagnostics.warn(
+        `Outgoing message queue is holding ${length} message(s): the game rate limit (${limit} messages per window) is full. ` +
+        'BCO leaves queueing to the game and does not resend messages.'
+      );
     } else if (saturated) {
       saturated = false;
     }

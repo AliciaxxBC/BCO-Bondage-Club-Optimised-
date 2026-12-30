@@ -324,7 +324,10 @@ export function createChatEchoTracker({ win, diagnostics, now, ttlMs } = {}) {
       if (tracking && !disposed) {
         try {
           const data = Array.isArray(args) ? args[0] : undefined;
-          if (data && typeof data === 'object') {
+          if (data && typeof data === 'object' && typeof data.Sender === 'number') {
+            // Most room messages are from other players; a numeric sender is
+            // required to match the numeric player MemberNumber, so skip the
+            // player lookup for malformed/non-numeric senders (v1.5).
             const self = readPlayerMemberNumber(win);
             if (self !== null && data.Sender === self) {
               echoId = readMsgId(data);

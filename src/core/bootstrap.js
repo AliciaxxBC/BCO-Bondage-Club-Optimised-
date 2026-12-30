@@ -16,6 +16,7 @@ import { createDiagnostics } from './diagnostics.js';
 import { createHookManager } from './hooks.js';
 import { createRegistry } from './registry.js';
 import { createCacheManager } from '../shared/cache-manager.js';
+import { createAddonCompatGate } from '../shared/addon-compat.js';
 import { waitForGame } from './lifecycle.js';
 
 /**
@@ -55,6 +56,8 @@ export async function startBco(options = {}) {
   const diagnostics = createDiagnostics({ logger, now });
   /** @type {Record<string, Function>} */
   let publicApiMethods = {};
+  /** @type {ReturnType<typeof createAddonCompatGate> | null} */
+  let compat = null;
   const RESERVED_PUBLIC_NAMES = new Set(['version', 'status', 'dispose', 'getDiagnostics']);
 
   /**
@@ -126,6 +129,7 @@ export async function startBco(options = {}) {
         status,
         modules: [],
         caches: null,
+        compat: null,
         diagnostics: diagnostics.snapshot(),
       };
     },
@@ -178,8 +182,17 @@ export async function startBco(options = {}) {
 
     const api = registration.api;
     const cacheManager = createCacheManager({ win, now });
+    compat = createAddonCompatGate({ win, now });
     const hookManager = createHookManager({ win, api, diagnostics });
-    const registry = createRegistry({ win, api, diagnostics, hookManager, now, caches: cacheManager });
+    const registry = createRegistry({
+      win,
+      api,
+      diagnostics,
+      hookManager,
+      now,
+      caches: cacheManager,
+      compat,
+    });
     for (const module of modules) {
       try {
         registry.register(module);
@@ -216,6 +229,11 @@ export async function startBco(options = {}) {
           diagnostics.event('Cache manager disposal failed.');
         }
         try {
+          if (compat) compat.dispose();
+        } catch {
+          diagnostics.event('Addon compatibility gate disposal failed.');
+        }
+        try {
           if (typeof api.unload === 'function') api.unload();
         } catch {
           diagnostics.event('Mod SDK unload failed.');
@@ -233,6 +251,7 @@ export async function startBco(options = {}) {
           modules: registry.list(),
           hooks: typeof hookManager.describe === 'function' ? hookManager.describe() : [],
           caches: cacheManager.snapshot(),
+          compat: compat ? compat.snapshot() : null,
           diagnostics: diagnostics.snapshot(),
         };
       },

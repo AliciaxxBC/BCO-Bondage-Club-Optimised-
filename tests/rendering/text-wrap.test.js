@@ -1223,3 +1223,96 @@ describe('v1.4 cache byte accounting and cache-manager registration', () => {
     expect(fake.handles[1].unregister).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('addon compatibility gate (v1.5)', () => {
+  it('delegates fragmentText to next once when compat is not exclusive, then uses the fast path when exclusive', () => {
+    const env = createFakeEnv();
+    let exclusive = false;
+    const compat = { isTargetExclusive: vi.fn(() => exclusive) };
+    const controller = createTextWrapController({
+      win: env.win,
+      diagnostics: env.diagnostics,
+      compat,
+    });
+    const base = createBase(env.win);
+    const thisArg = { token: 1 };
+    const next = vi.fn((args) => base.apply(thisArg, args));
+
+    const delegated = controller.hook.call(thisArg, ['hello', 80], next);
+    expect(delegated).toEqual(['12px Arial|hello', 'w=80']);
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(compat.isTargetExclusive).toHaveBeenCalledWith('fragmentText');
+    expect(controller.getStats()).toMatchObject({ hits: 0, misses: 0, cacheSize: 0 });
+
+    exclusive = true;
+    const missed = invoke(controller.hook, ['hello', 80], base, thisArg);
+    expect(missed).toEqual(['12px Arial|hello', 'w=80']);
+    const hit = invoke(controller.hook, ['hello', 80], base, thisArg);
+    expect(hit).toEqual(missed);
+    expect(hit).not.toBe(missed);
+    expect(base).toHaveBeenCalledTimes(2); // one delegated call + one fast-path miss
+    expect(controller.getStats()).toMatchObject({ hits: 1, misses: 1, cacheSize: 1 });
+    controller.dispose();
+  });
+
+  it('delegates fragmentText when compat throws and lets base errors propagate unchanged', () => {
+    const env = createFakeEnv();
+    const compat = {
+      isTargetExclusive: vi.fn(() => {
+        throw new Error('gate failed');
+      }),
+    };
+    const controller = createTextWrapController({
+      win: env.win,
+      diagnostics: env.diagnostics,
+      compat,
+    });
+    const thisArg = { token: 2 };
+    const baseError = new Error('base fragmentText failed');
+    const base = vi.fn(() => {
+      throw baseError;
+    });
+    const next = vi.fn((args) => base.apply(thisArg, args));
+    expect(() => controller.hook.call(thisArg, ['boom', 40], next)).toThrow(baseError);
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(base).toHaveBeenCalledTimes(1);
+    expect(env.errors).toEqual([]);
+    controller.dispose();
+  });
+
+  it('delegates GetWrapTextSize to next once when compat is not exclusive and keeps the fast path when exclusive', () => {
+    const env = createFakeEnv();
+    let exclusive = false;
+    const compat = { isTargetExclusive: vi.fn(() => exclusive) };
+    const controller = createWrapSizeController({
+      win: env.win,
+      diagnostics: env.diagnostics,
+      compat,
+    });
+    const base = vi.fn(function baseGetWrapTextSize() {
+      env.win.MainCanvas.font = '10px Arial';
+      return 'base-wrap-result';
+    });
+    const thisArg = { token: 3 };
+    const next = vi.fn((args) => base.apply(thisArg, args));
+
+    const delegated = controller.hook.call(thisArg, ['wrap me', 100, 2], next);
+    expect(delegated).toBe('base-wrap-result');
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(compat.isTargetExclusive).toHaveBeenCalledWith('GetWrapTextSize');
+    expect(env.win.MainCanvas.font).toBe('10px Arial');
+    expect(controller.getStats()).toMatchObject({ hits: 0, misses: 0, cacheSize: 0 });
+
+    exclusive = true;
+    env.win.MainCanvas.font = '12px Arial';
+    const missResult = invoke(controller.hook, ['wrap me', 100, 2], base);
+    expect(missResult).toBe('base-wrap-result');
+    expect(base).toHaveBeenCalledTimes(2);
+    env.win.MainCanvas.font = '12px Arial';
+    const hitResult = invoke(controller.hook, ['wrap me', 100, 2], base);
+    expect(hitResult).toBeUndefined();
+    expect(env.win.MainCanvas.font).toBe('10px Arial');
+    expect(controller.getStats()).toMatchObject({ hits: 1, misses: 1, cacheSize: 1 });
+    controller.dispose();
+  });
+});

@@ -1,0 +1,38 @@
+---
+name: bc-source-analysis
+description: Use when tracing real Bondage Club R135 behaviour before changing BCO. Covers source lookup, call-chain tracing and separating verified facts from assumptions.
+---
+
+# Bondage Club Source Analysis
+
+Use this skill when you need to know what the game actually does.
+
+## Where to look
+
+- Upstream R135 scripts live under the game URL (`https://www.bondageprojects.elementfx.com/R135/BondageClub/`). During a work cycle the lead may keep a local copy in `.freebuff/r135-src/` (git-ignored). Check it exists before use; if not, read upstream source or state that source is unavailable.
+- Key files: `Scripts/Inventory.js`, `Scripts/Dialog.js`, `Scripts/Character.js`, `Scripts/Drawing.js`, `Scripts/ImageCache.js`, `Scripts/Asset.js`, `Scripts/Server.js`, `Scripts/Game.js`, `Scripts/Element.js`, `Scripts/Property.js`, `Scripts/Validation.js`, `Scripts/ExtendedItem.js`, `Scripts/Struggle.js`, `Scripts/Common.js`, `Scripts/CommonDraw.js`, `Scripts/GLDraw.js`, `Scripts/Timer.js`, `screens/Appearance.js` (path `Screens/Character/Appearance/Appearance.js` in some trees), `Screens/Wardrobe.js`.
+
+## Method
+
+1. Start from the real UI entry point (click handler, screen run function, dialog helper). Do not guess from function names.
+2. Follow every call that touches the problem: validation, appearance changes, refreshes, canvas rebuilds, dialog rebuilds, sorting, previews, image cache, server queue.
+3. Note exact function, file and line range for each fact. Record whether a function is top-level lexical or a `window` property.
+4. Distinguish:
+   - required work (validation, state changes, refreshes, event order, protocol);
+   - redundant work (repeated scans, repeated identical helper rebuilds, unused allocations, work done during interaction that could be idle).
+5. Check callers with search (for example who calls `AssetGetAllAppearanceForCharacter`, `DialogInventoryBuild`, `InventoryReplaceAppearance`). Do not assume a function is on the hot path just because it appears in a report.
+6. If a file or version is uncertain (404, R136Alpha1 vs R135), say so and verify against the live R135 page when possible.
+
+## Key verified facts (R135)
+
+- Appearance equip click: `InventoryAllow` → `InventoryDisallow` (`InventoryReplaceAppearance` for helper, `CharacterLoadEffect`, `PoseRefresh`) → `CharacterAppearanceSetItem` → `CharacterRefresh` → `DialogInventoryBuild` → `AppearancePreviewBuild` → `AppearanceMenuBuild`.
+- Dialog item grid: `_ReloadButtonGrid`/`GetClickStatus` calls `InventoryDisallow` per item; `DialogStruggleStop` success applies via `InventoryRemove` + `InventoryWear` + `CharacterRefresh`, then reloads (`DialogInventoryBuild`, `GetClickStatus`).
+- `DialogInventoryBuild` calls `DialogInventorySort`; it runs on every Appearance equip and dialog reload.
+- `DrawAssetPreview` URL: `${AssetGetPreviewPath(A)}/${A.Name}${A.DynamicPreviewImage(C) || ''}.png`; hidden items use `Icons/HiddenItem.png`. `AssetGetPreviewPath(A)` = `Assets/${A.Group.Family}/${A.DynamicGroupName}/Preview`.
+- `ImageCache.get(url)` returns existing entry, sets `lastUsed`, starts one async fetch/decode. Entries expose `loaded()`. On load complete, `_refreshCharactersForImage` marks matching characters `MustDraw = true` — background loads can cause redraw work during interaction.
+- `ServerSendQueueProcess` runs every frame and after every `ServerSend`; it filters the rate-limit timestamps first and enforces 14 messages / 1200 ms. Readable empty queue → no observable effect.
+- Lexical bindings: `MainCanvas`, `ServerSendRateLimitQueue`, `ScreenIsLoading`, `GameReadyState`, `ChatRoomSep`. Prefer the lexical binding where the game uses it, then fall back to `win`.
+
+## Output
+
+Write findings with file/line references and separate source facts from hypotheses. Never invent a call chain. Update `docs/INTEGRATION-CONTRACT.md` when a new verified game/addon fact is established.

@@ -683,3 +683,75 @@ describe('InventoryReplaceAppearance helper fast path', () => {
     expect(() => throwingHandleController.dispose()).not.toThrow();
   });
 });
+
+describe('InventoryReplaceAppearance addon compatibility gate', () => {
+  it('delegates to the normal chain when compat reports external hooks', () => {
+    const { helper, items, base, assetTable } = setup();
+    const compat = { isTargetExclusive: vi.fn(() => false) };
+    const controller = createReplaceAppearanceController({
+      win: { Asset: assetTable },
+      compat,
+    });
+
+    const first = invokeHook(controller.hook, base, [helper, items, undefined]);
+    const second = invokeHook(controller.hook, base, [helper, items.slice(), null]);
+
+    expect(first).toBe('base-result');
+    expect(second).toBe('base-result');
+    expect(base).toHaveBeenCalledTimes(2);
+    expect(compat.isTargetExclusive).toHaveBeenCalledWith(REPLACE_APPEARANCE_TARGET);
+    expect(controller.getStats()).toMatchObject({ fastPathHits: 0, baseCalls: 2 });
+    expect(helper.Appearance).toEqual([items[0], items[1]]);
+  });
+
+  it('skips the compat query for non-helper calls', () => {
+    const { helper, items, base, assetTable } = setup();
+    helper.CharacterID = 'Player';
+    const compat = { isTargetExclusive: vi.fn(() => false) };
+    const controller = createReplaceAppearanceController({
+      win: { Asset: assetTable },
+      compat,
+    });
+
+    expect(invokeHook(controller.hook, base, [helper, items.slice()])).toBe('base-result');
+    expect(base).toHaveBeenCalledTimes(1);
+    expect(compat.isTargetExclusive).not.toHaveBeenCalled();
+  });
+
+  it('delegates conservatively when the compat check throws and base errors propagate', () => {
+    const { helper, items, assetTable } = setup();
+    const compat = {
+      isTargetExclusive() {
+        throw new Error('compat failed');
+      },
+    };
+    const controller = createReplaceAppearanceController({
+      win: { Asset: assetTable },
+      compat,
+    });
+    const boom = new Error('base replace failed');
+    const base = vi.fn(() => {
+      throw boom;
+    });
+
+    expect(() => invokeHook(controller.hook, base, [helper, items])).toThrow(boom);
+    expect(base).toHaveBeenCalledTimes(1);
+    expect(controller.getStats()).toMatchObject({ fastPathHits: 0, baseCalls: 1 });
+  });
+
+  it('uses the fast path normally when compat reports the target is exclusive', () => {
+    const { helper, items, base, assetTable } = setup();
+    const compat = { isTargetExclusive: vi.fn(() => true) };
+    const controller = createReplaceAppearanceController({
+      win: { Asset: assetTable },
+      compat,
+    });
+
+    invokeHook(controller.hook, base, [helper, items]);
+    expect(invokeHook(controller.hook, base, [helper, items.slice()])).toBeUndefined();
+
+    expect(base).toHaveBeenCalledTimes(1);
+    expect(compat.isTargetExclusive).toHaveBeenCalledWith(REPLACE_APPEARANCE_TARGET);
+    expect(controller.getStats()).toMatchObject({ fastPathHits: 1, baseCalls: 1 });
+  });
+});

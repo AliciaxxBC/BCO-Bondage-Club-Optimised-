@@ -1,0 +1,4768 @@
+{
+  "startedAt": "2026-12-30T08:45:49.785Z",
+  "url": "https://www.bondageprojects.elementfx.com/R135/BondageClub/",
+  "browser": "C:/Program Files/Google/Chrome/Application/chrome.exe",
+  "settings": {
+    "samples": 12,
+    "gapMs": 300,
+    "warmWaitMs": 45000,
+    "warmStallMs": 8000,
+    "simulateInput": true
+  },
+  "artifacts": {
+    "v14": {
+      "bytes": 190149,
+      "sha256": "a1fbeddcdb8e8293bc5c0e75678e34b993c95bba431ec1274d9b538a839ca152"
+    },
+    "v15": {
+      "bytes": 218993,
+      "sha256": "ea8439e54d415be921260e27098b8659bd157e35a79e5bc497e370e00c3ee29f"
+    }
+  },
+  "comparison": {
+    "v14": {
+      "label": "v14",
+      "start": {
+        "gameVersion": "R135",
+        "sdkVersion": "1.2.0",
+        "apiVersion": 1,
+        "assetIsArray": true,
+        "assetLength": 2780
+      },
+      "diag": {
+        "bcoVersion": "1.4.0",
+        "status": "active",
+        "modules": [
+          {
+            "id": "chat-retention",
+            "status": "active",
+            "stats": {
+              "activeRendered": 0,
+              "activeLimit": 50,
+              "archiveSize": 0,
+              "archiveLimit": 300,
+              "archiveEvicted": 0,
+              "appended": 0,
+              "retired": 0,
+              "separatorsRetired": 0,
+              "restored": 0,
+              "restoredVisible": false,
+              "searchCalls": 0,
+              "pruningDisabled": false
+            }
+          },
+          {
+            "id": "memory",
+            "status": "active",
+            "stats": {
+              "sentHistory": {
+                "length": 1
+              },
+              "onlineCharacters": 0,
+              "imageCaches": {
+                "draw": 3,
+                "glDraw": 61
+              },
+              "heapMB": 54.7
+            }
+          },
+          {
+            "id": "rendering",
+            "status": "active",
+            "stats": {
+              "hookRegistered": true,
+              "pending": false,
+              "scheduled": false,
+              "lastPassAt": 0
+            }
+          },
+          {
+            "id": "rendering-text",
+            "status": "active",
+            "stats": {
+              "hookRegistered": true,
+              "cacheSize": 0,
+              "cacheLimit": 2048,
+              "cacheBytes": 0,
+              "hits": 0,
+              "misses": 0,
+              "evictions": 0,
+              "wrapSizeHookRegistered": true,
+              "wrapSize": {
+                "hookRegistered": true,
+                "cacheSize": 0,
+                "cacheLimit": 2048,
+                "cacheBytes": 0,
+                "hits": 0,
+                "misses": 0,
+                "evictions": 0
+              }
+            }
+          },
+          {
+            "id": "runtime",
+            "status": "active",
+            "stats": {
+              "hookRegistered": true,
+              "skipped": 106,
+              "basePumps": 0
+            }
+          },
+          {
+            "id": "networking",
+            "status": "active",
+            "stats": {
+              "saturated": false,
+              "connected": null,
+              "lastChatQueuedAt": null,
+              "chatPending": 0,
+              "echoTracking": true
+            }
+          },
+          {
+            "id": "menu-cache",
+            "status": "active",
+            "stats": {
+              "hooks": {
+                "appearanceMap": true,
+                "inventorySort": true,
+                "replaceAppearance": true
+              },
+              "appearance": {
+                "size": 1,
+                "limit": 16,
+                "hits": 0,
+                "misses": 1,
+                "evictions": 0,
+                "bypasses": 0,
+                "estimatedBytes": 6320
+              },
+              "inventorySort": {
+                "fastSorts": 0,
+                "delegated": 0
+              },
+              "replaceAppearance": {
+                "fastPathHits": 458,
+                "baseCalls": 32,
+                "estimatedBytes": 1264
+              }
+            }
+          },
+          {
+            "id": "menu-preload",
+            "status": "active",
+            "stats": {
+              "started": true,
+              "finished": true,
+              "unavailable": false,
+              "prefetched": 11,
+              "deferred": 0,
+              "errors": 0,
+              "remaining": 0
+            }
+          },
+          {
+            "id": "warmup",
+            "status": "active",
+            "stats": {
+              "hookRegistered": true,
+              "started": false,
+              "unavailable": false,
+              "pending": 0,
+              "warmed": 0,
+              "loaded": 0,
+              "failed": 0,
+              "timedOut": 0,
+              "skippedExisting": 0,
+              "skippedBudget": 0,
+              "deferred": 0,
+              "errors": 0,
+              "estimatedLoadedBytes": 0,
+              "trackLimit": 256,
+              "tracked": 0,
+              "maxEstimatedBytes": 115343360
+            }
+          }
+        ],
+        "hooks": [
+          {
+            "target": "ChatRoomAppendChat",
+            "module": "chat-retention",
+            "priority": -10000,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ChatRoomMessageGetById",
+            "module": "chat-retention",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ChatRoomScrollToReplyID",
+            "module": "chat-retention",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ChatRoomClearAllElements",
+            "module": "chat-retention",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ChatRoomLeave",
+            "module": "memory",
+            "priority": -100,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ChatRoomChatInputChangeHandler",
+            "module": "rendering",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "fragmentText",
+            "module": "rendering-text",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "GetWrapTextSize",
+            "module": "rendering-text",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ServerSendQueueProcess",
+            "module": "runtime",
+            "priority": -10000,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ServerSend",
+            "module": "networking",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ServerConnect",
+            "module": "networking",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ServerDisconnect",
+            "module": "networking",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ServerReconnecting",
+            "module": "networking",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ChatRoomMessage",
+            "module": "networking",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "AssetGetAllAppearanceForCharacter",
+            "module": "menu-cache",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "DialogInventorySort",
+            "module": "menu-cache",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "InventoryReplaceAppearance",
+            "module": "menu-cache",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "DialogInventoryBuild",
+            "module": "warmup",
+            "priority": 0,
+            "lifecycle": "active"
+          }
+        ],
+        "patches": 0,
+        "bcoRegs": 1
+      },
+      "preload": {
+        "started": true,
+        "finished": true,
+        "unavailable": false,
+        "prefetched": 11,
+        "deferred": 0,
+        "errors": 0,
+        "remaining": 0
+      },
+      "setup": {
+        "ok": true,
+        "owned": 420,
+        "appearance": 27,
+        "wardrobe": 24
+      },
+      "steps": {
+        "appearance_open_1": {
+          "ok": true,
+          "samples": [
+            31.9
+          ],
+          "n": 1,
+          "median": 31.9,
+          "mean": 31.9,
+          "min": 31.9,
+          "max": 31.9,
+          "p95": 31.9,
+          "value": "Character/Appearance"
+        },
+        "cloth_open": {
+          "ok": true,
+          "samples": [
+            34
+          ],
+          "n": 1,
+          "median": 34,
+          "mean": 34,
+          "min": 34,
+          "max": 34,
+          "p95": 34,
+          "value": {
+            "ok": true,
+            "buildMs": 34,
+            "count": 134,
+            "mode": "Cloth",
+            "previewSetting": false
+          }
+        },
+        "appearance_reopen_1": {
+          "ok": true,
+          "samples": [
+            1.2,
+            1.1,
+            1.1
+          ],
+          "n": 3,
+          "median": 1.1,
+          "mean": 1.133,
+          "min": 1.1,
+          "max": 1.2,
+          "p95": 1.2,
+          "value": "Character/Appearance"
+        },
+        "cloth_build_repeat_1": {
+          "ok": true,
+          "samples": [
+            24.4,
+            28.2,
+            21.3,
+            30,
+            30.4
+          ],
+          "n": 5,
+          "median": 28.2,
+          "mean": 26.86,
+          "min": 21.3,
+          "max": 30.4,
+          "p95": 30.4,
+          "value": {
+            "count": 134
+          }
+        },
+        "cloth_sort_1": {
+          "ok": true,
+          "samples": [
+            0.2,
+            0.2,
+            0.2,
+            0.2,
+            0.2
+          ],
+          "n": 5,
+          "median": 0.2,
+          "mean": 0.2,
+          "min": 0.2,
+          "max": 0.2,
+          "p95": 0.2,
+          "value": {
+            "count": 134,
+            "first": "VirginKiller1"
+          }
+        }
+      },
+      "warmup": {
+        "afterClothOpen": {
+          "status": "active",
+          "stats": {
+            "hookRegistered": true,
+            "started": true,
+            "unavailable": false,
+            "pending": 27,
+            "warmed": 0,
+            "loaded": 0,
+            "failed": 0,
+            "timedOut": 0,
+            "skippedExisting": 0,
+            "skippedBudget": 0,
+            "deferred": 0,
+            "errors": 0,
+            "estimatedLoadedBytes": 0,
+            "trackLimit": 256,
+            "tracked": 0,
+            "maxEstimatedBytes": 115343360
+          }
+        },
+        "afterUsableSetup": {
+          "status": "active",
+          "stats": {
+            "hookRegistered": true,
+            "started": true,
+            "unavailable": false,
+            "pending": 27,
+            "warmed": 0,
+            "loaded": 0,
+            "failed": 0,
+            "timedOut": 0,
+            "skippedExisting": 0,
+            "skippedBudget": 0,
+            "deferred": 0,
+            "errors": 0,
+            "estimatedLoadedBytes": 0,
+            "trackLimit": 256,
+            "tracked": 0,
+            "maxEstimatedBytes": 115343360
+          }
+        },
+        "afterEquipCold": {
+          "status": "active",
+          "stats": {
+            "hookRegistered": true,
+            "started": true,
+            "unavailable": false,
+            "pending": 35,
+            "warmed": 0,
+            "loaded": 0,
+            "failed": 0,
+            "timedOut": 0,
+            "skippedExisting": 2,
+            "skippedBudget": 0,
+            "deferred": 0,
+            "errors": 0,
+            "estimatedLoadedBytes": 0,
+            "trackLimit": 256,
+            "tracked": 0,
+            "maxEstimatedBytes": 115343360
+          }
+        },
+        "afterWarmWait": {
+          "status": "active",
+          "stats": {
+            "hookRegistered": true,
+            "started": true,
+            "unavailable": false,
+            "pending": 14,
+            "warmed": 12,
+            "loaded": 12,
+            "failed": 0,
+            "timedOut": 0,
+            "skippedExisting": 11,
+            "skippedBudget": 0,
+            "deferred": 12,
+            "errors": 0,
+            "estimatedLoadedBytes": 2589488,
+            "trackLimit": 256,
+            "tracked": 12,
+            "maxEstimatedBytes": 115343360
+          }
+        },
+        "afterEquipWarm": {
+          "status": "active",
+          "stats": {
+            "hookRegistered": true,
+            "started": true,
+            "unavailable": false,
+            "pending": 11,
+            "warmed": 15,
+            "loaded": 14,
+            "failed": 0,
+            "timedOut": 0,
+            "skippedExisting": 11,
+            "skippedBudget": 0,
+            "deferred": 15,
+            "errors": 0,
+            "estimatedLoadedBytes": 3603264,
+            "trackLimit": 256,
+            "tracked": 15,
+            "maxEstimatedBytes": 115343360
+          }
+        },
+        "afterDialogGrid": {
+          "status": "active",
+          "stats": {
+            "hookRegistered": true,
+            "started": true,
+            "unavailable": false,
+            "pending": 19,
+            "warmed": 15,
+            "loaded": 15,
+            "failed": 0,
+            "timedOut": 0,
+            "skippedExisting": 13,
+            "skippedBudget": 0,
+            "deferred": 15,
+            "errors": 0,
+            "estimatedLoadedBytes": 3763264,
+            "trackLimit": 256,
+            "tracked": 15,
+            "maxEstimatedBytes": 115343360
+          }
+        }
+      },
+      "previews": {
+        "afterClothOpen": {
+          "available": true,
+          "candidates": 27,
+          "present": 9,
+          "loaded": 0,
+          "failed": 0,
+          "cacheTotal": 29
+        },
+        "afterUsableSetup": {
+          "available": true,
+          "candidates": 27,
+          "present": 9,
+          "loaded": 0,
+          "failed": 0,
+          "cacheTotal": 29
+        },
+        "afterEquipCold": {
+          "available": true,
+          "candidates": 27,
+          "present": 12,
+          "loaded": 11,
+          "failed": 0,
+          "cacheTotal": 43
+        },
+        "afterWarmWait": {
+          "available": true,
+          "candidates": 27,
+          "present": 24,
+          "loaded": 24,
+          "failed": 0,
+          "cacheTotal": 55
+        },
+        "afterEquipWarm": {
+          "available": true,
+          "candidates": 27,
+          "present": 27,
+          "loaded": 26,
+          "failed": 0,
+          "cacheTotal": 58
+        },
+        "afterDialogGrid": {
+          "available": true,
+          "candidates": 27,
+          "present": 27,
+          "loaded": 26,
+          "failed": 0,
+          "cacheTotal": 68
+        }
+      },
+      "equipCold": {
+        "ok": true,
+        "times": {
+          "allow": [
+            0.20000004768371582,
+            0.2999999523162842,
+            0.20000004768371582,
+            0.10000014305114746,
+            0.09999990463256836,
+            0.19999980926513672,
+            0.09999990463256836,
+            0.19999980926513672,
+            0.09999990463256836,
+            0,
+            0,
+            0.09999990463256836
+          ],
+          "setItem": [
+            0.09999990463256836,
+            0,
+            0,
+            0,
+            0.09999990463256836,
+            0,
+            0,
+            0.40000009536743164,
+            0,
+            0.09999990463256836,
+            0.39999985694885254,
+            0.09999990463256836
+          ],
+          "refresh": [
+            49.5,
+            47,
+            51.5,
+            55.89999985694885,
+            56.200000047683716,
+            52.80000019073486,
+            53.799999952316284,
+            46.09999990463257,
+            52.799999952316284,
+            53.60000014305115,
+            57.200000047683716,
+            56.30000019073486
+          ],
+          "build": [
+            22,
+            18.5,
+            17.299999952316284,
+            17.700000047683716,
+            22.40000009536743,
+            16.399999856948853,
+            17.799999952316284,
+            17.200000047683716,
+            20,
+            16.09999990463257,
+            17.600000143051147,
+            20.09999990463257
+          ],
+          "preview": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "menu": [
+            0.10000014305114746,
+            0.09999990463256836,
+            0,
+            0.10000014305114746,
+            0.09999990463256836,
+            0.10000014305114746,
+            0.10000014305114746,
+            0.10000014305114746,
+            0.10000014305114746,
+            0.10000014305114746,
+            0,
+            0
+          ],
+          "total": [
+            71.90000009536743,
+            65.89999985694885,
+            69,
+            73.80000019073486,
+            78.89999985694885,
+            69.5,
+            71.79999995231628,
+            64,
+            73,
+            69.90000009536743,
+            75.20000004768372,
+            76.59999990463257
+          ]
+        },
+        "picks": [
+          "MaidOutfit1",
+          "ChineseDress1",
+          "TennisShirt1",
+          "AdultBabyDress4",
+          "LaceBabydoll",
+          "Yukata1",
+          "WeddingDress1",
+          "LatexHobbleDress",
+          "CorsetShirt",
+          "Blouse1",
+          "RetroGirdle",
+          "FrilledShirt"
+        ],
+        "allowResults": [
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "verified": true,
+        "summary": {
+          "allow": {
+            "n": 12,
+            "median": 0.1,
+            "mean": 0.133,
+            "min": 0,
+            "max": 0.3,
+            "p95": 0.3
+          },
+          "setItem": {
+            "n": 12,
+            "median": 0.1,
+            "mean": 0.1,
+            "min": 0,
+            "max": 0.4,
+            "p95": 0.4
+          },
+          "refresh": {
+            "n": 12,
+            "median": 53.6,
+            "mean": 52.725,
+            "min": 46.1,
+            "max": 57.2,
+            "p95": 57.2
+          },
+          "build": {
+            "n": 12,
+            "median": 17.8,
+            "mean": 18.592,
+            "min": 16.1,
+            "max": 22.4,
+            "p95": 22.4
+          },
+          "preview": {
+            "n": 12,
+            "median": 0,
+            "mean": 0,
+            "min": 0,
+            "max": 0,
+            "p95": 0
+          },
+          "menu": {
+            "n": 12,
+            "median": 0.1,
+            "mean": 0.075,
+            "min": 0,
+            "max": 0.1,
+            "p95": 0.1
+          },
+          "total": {
+            "n": 12,
+            "median": 71.9,
+            "mean": 71.625,
+            "min": 64,
+            "max": 78.9,
+            "p95": 78.9
+          }
+        }
+      },
+      "equipWarm": {
+        "ok": true,
+        "times": {
+          "allow": [
+            0.10000014305114746,
+            0.19999980926513672,
+            0.20000004768371582,
+            0.20000004768371582,
+            0.09999990463256836,
+            0.10000014305114746,
+            0,
+            0.09999990463256836,
+            0.09999990463256836,
+            0.20000004768371582,
+            0,
+            0.20000004768371582
+          ],
+          "setItem": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0.40000009536743164,
+            0.10000014305114746,
+            0,
+            0.20000004768371582,
+            0
+          ],
+          "refresh": [
+            65.79999995231628,
+            55.30000019073486,
+            54.299999952316284,
+            53.69999980926514,
+            55.200000047683716,
+            54.299999952316284,
+            61.5,
+            72.40000009536743,
+            61.299999952316284,
+            53.60000014305115,
+            59.200000047683716,
+            54.90000009536743
+          ],
+          "build": [
+            36.09999990463257,
+            16.5,
+            17.100000143051147,
+            15.900000095367432,
+            20.200000047683716,
+            20.799999952316284,
+            15.799999952316284,
+            36.799999952316284,
+            16,
+            17.799999952316284,
+            17.799999952316284,
+            15.699999809265137
+          ],
+          "preview": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "menu": [
+            0,
+            0.09999990463256836,
+            0,
+            0.09999990463256836,
+            0.09999990463256836,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "total": [
+            102,
+            72.09999990463257,
+            71.60000014305115,
+            69.89999985694885,
+            75.59999990463257,
+            75.20000004768372,
+            77.29999995231628,
+            109.70000004768372,
+            77.5,
+            71.60000014305115,
+            77.20000004768372,
+            70.79999995231628
+          ]
+        },
+        "picks": [
+          "MaidOutfit1",
+          "ChineseDress1",
+          "TennisShirt1",
+          "AdultBabyDress4",
+          "LaceBabydoll",
+          "Yukata1",
+          "WeddingDress1",
+          "LatexHobbleDress",
+          "CorsetShirt",
+          "Blouse1",
+          "RetroGirdle",
+          "FrilledShirt"
+        ],
+        "allowResults": [
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "verified": true,
+        "summary": {
+          "allow": {
+            "n": 12,
+            "median": 0.1,
+            "mean": 0.125,
+            "min": 0,
+            "max": 0.2,
+            "p95": 0.2
+          },
+          "setItem": {
+            "n": 12,
+            "median": 0,
+            "mean": 0.058,
+            "min": 0,
+            "max": 0.4,
+            "p95": 0.4
+          },
+          "refresh": {
+            "n": 12,
+            "median": 55.3,
+            "mean": 58.458,
+            "min": 53.6,
+            "max": 72.4,
+            "p95": 72.4
+          },
+          "build": {
+            "n": 12,
+            "median": 17.8,
+            "mean": 20.542,
+            "min": 15.7,
+            "max": 36.8,
+            "p95": 36.8
+          },
+          "preview": {
+            "n": 12,
+            "median": 0,
+            "mean": 0,
+            "min": 0,
+            "max": 0,
+            "p95": 0
+          },
+          "menu": {
+            "n": 12,
+            "median": 0,
+            "mean": 0.025,
+            "min": 0,
+            "max": 0.1,
+            "p95": 0.1
+          },
+          "total": {
+            "n": 12,
+            "median": 75.6,
+            "mean": 79.208,
+            "min": 69.9,
+            "max": 109.7,
+            "p95": 109.7
+          }
+        }
+      },
+      "warmWait": {
+        "waitedMs": 45212,
+        "supported": true,
+        "timedOut": true,
+        "stalled": false,
+        "final": {
+          "status": "active",
+          "stats": {
+            "hookRegistered": true,
+            "started": true,
+            "unavailable": false,
+            "pending": 14,
+            "warmed": 12,
+            "loaded": 12,
+            "failed": 0,
+            "timedOut": 0,
+            "skippedExisting": 11,
+            "skippedBudget": 0,
+            "deferred": 12,
+            "errors": 0,
+            "estimatedLoadedBytes": 2589488,
+            "trackLimit": 256,
+            "tracked": 12,
+            "maxEstimatedBytes": 115343360
+          }
+        }
+      },
+      "dialogGrid": {
+        "ok": true,
+        "times": {
+          "build": [
+            21.200000047683716,
+            16.5,
+            16.200000047683716,
+            29.90000009536743,
+            29.5,
+            35.200000047683716,
+            32,
+            17.399999856948853,
+            21.399999856948853,
+            16.59999990463257,
+            25.199999809265137,
+            28.59999990463257
+          ],
+          "disallowLoop": [
+            1,
+            0.9000000953674316,
+            0.9000000953674316,
+            1.5999999046325684,
+            1.5,
+            1.6999998092651367,
+            1.5,
+            0.9000000953674316,
+            1,
+            0.9000000953674316,
+            1.4000000953674316,
+            1.5999999046325684
+          ],
+          "disallowItems": [
+            20,
+            20,
+            20,
+            20,
+            20,
+            20,
+            20,
+            20,
+            20,
+            20,
+            20,
+            20
+          ],
+          "remove": [
+            0,
+            0.09999990463256836,
+            0.09999990463256836,
+            0.09999990463256836,
+            0.10000014305114746,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0.09999990463256836,
+            0.10000014305114746
+          ],
+          "wear": [
+            0.09999990463256836,
+            0,
+            0.20000004768371582,
+            0,
+            0,
+            0.10000014305114746,
+            0.09999990463256836,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "refresh": [
+            50.200000047683716,
+            49.80000019073486,
+            51.5,
+            63.200000047683716,
+            68.69999980926514,
+            68.59999990463257,
+            72.60000014305115,
+            69.39999985694885,
+            54.10000014305115,
+            55.299999952316284,
+            58.10000014305115,
+            63.89999985694885
+          ],
+          "rebuild": [
+            20.600000143051147,
+            16.09999990463257,
+            15.599999904632568,
+            36.60000014305115,
+            30.300000190734863,
+            32.799999952316284,
+            27.299999952316284,
+            22.90000009536743,
+            20,
+            18.100000143051147,
+            28.899999856948853,
+            25.5
+          ],
+          "total": [
+            93.10000014305115,
+            83.40000009536743,
+            84.5,
+            131.40000009536743,
+            130.10000014305115,
+            138.39999985694885,
+            133.5,
+            110.59999990463257,
+            96.5,
+            90.90000009536743,
+            113.69999980926514,
+            119.69999980926514
+          ]
+        },
+        "picks": [
+          "SimpleStripeTShirt",
+          "StudentOutfit2",
+          "OffTheShoulderTop",
+          "BartenderVest",
+          "AdultBabyDress1",
+          "Robe1",
+          "LaceBabydoll",
+          "NunRobes",
+          "BondageDress2",
+          "WeddingDress2",
+          "HeavyLeatherDress",
+          "VirginKiller1"
+        ],
+        "verified": true,
+        "summary": {
+          "build": {
+            "n": 12,
+            "median": 25.2,
+            "mean": 24.142,
+            "min": 16.2,
+            "max": 35.2,
+            "p95": 35.2
+          },
+          "disallowLoop": {
+            "n": 12,
+            "median": 1.4,
+            "mean": 1.242,
+            "min": 0.9,
+            "max": 1.7,
+            "p95": 1.7
+          },
+          "disallowItems": {
+            "n": 12,
+            "median": 20,
+            "mean": 20,
+            "min": 20,
+            "max": 20,
+            "p95": 20
+          },
+          "remove": {
+            "n": 12,
+            "median": 0.1,
+            "mean": 0.05,
+            "min": 0,
+            "max": 0.1,
+            "p95": 0.1
+          },
+          "wear": {
+            "n": 12,
+            "median": 0,
+            "mean": 0.042,
+            "min": 0,
+            "max": 0.2,
+            "p95": 0.2
+          },
+          "refresh": {
+            "n": 12,
+            "median": 63.2,
+            "mean": 60.45,
+            "min": 49.8,
+            "max": 72.6,
+            "p95": 72.6
+          },
+          "rebuild": {
+            "n": 12,
+            "median": 25.5,
+            "mean": 24.558,
+            "min": 15.6,
+            "max": 36.6,
+            "p95": 36.6
+          },
+          "total": {
+            "n": 12,
+            "median": 113.7,
+            "mean": 110.483,
+            "min": 83.4,
+            "max": 138.4,
+            "p95": 138.4
+          }
+        }
+      },
+      "frameProxy": {
+        "ok": true,
+        "kind": "build",
+        "iterations": 10,
+        "elapsedMs": 701.1,
+        "samples": 16,
+        "medianMs": 50,
+        "p95Ms": 66.8,
+        "maxMs": 66.8,
+        "over50ms": 6
+      },
+      "equipFrameProxy": {
+        "ok": true,
+        "kind": "equip",
+        "iterations": 6,
+        "elapsedMs": 681.9,
+        "samples": 8,
+        "medianMs": 100,
+        "p95Ms": 133.4,
+        "maxMs": 133.4,
+        "over50ms": 6
+      },
+      "cacheChecks": {
+        "appearanceEqual": true,
+        "appearanceGroups": 53,
+        "appearanceFreshMap": true,
+        "appearanceFreshArray": true,
+        "sortReturn": "undefined",
+        "sortEqual": true,
+        "assetIsArray": true,
+        "dialogInventoryArray": true
+      },
+      "finalModules": [
+        {
+          "id": "chat-retention",
+          "stats": {
+            "activeRendered": 0,
+            "activeLimit": 50,
+            "archiveSize": 0,
+            "archiveLimit": 300,
+            "archiveEvicted": 0,
+            "appended": 0,
+            "retired": 0,
+            "separatorsRetired": 0,
+            "restored": 0,
+            "restoredVisible": false,
+            "searchCalls": 0,
+            "pruningDisabled": false
+          }
+        },
+        {
+          "id": "memory",
+          "stats": {
+            "sentHistory": {
+              "length": 1
+            },
+            "onlineCharacters": 0,
+            "imageCaches": {
+              "draw": 69,
+              "glDraw": 144
+            },
+            "heapMB": 64.8
+          }
+        },
+        {
+          "id": "rendering",
+          "stats": {
+            "hookRegistered": true,
+            "pending": false,
+            "scheduled": false,
+            "lastPassAt": 0
+          }
+        },
+        {
+          "id": "rendering-text",
+          "stats": {
+            "hookRegistered": true,
+            "cacheSize": 0,
+            "cacheLimit": 2048,
+            "cacheBytes": 0,
+            "hits": 0,
+            "misses": 0,
+            "evictions": 0,
+            "wrapSizeHookRegistered": true,
+            "wrapSize": {
+              "hookRegistered": true,
+              "cacheSize": 0,
+              "cacheLimit": 2048,
+              "cacheBytes": 0,
+              "hits": 0,
+              "misses": 0,
+              "evictions": 0
+            }
+          }
+        },
+        {
+          "id": "runtime",
+          "stats": {
+            "hookRegistered": true,
+            "skipped": 2445,
+            "basePumps": 1
+          }
+        },
+        {
+          "id": "networking",
+          "stats": {
+            "saturated": false,
+            "connected": null,
+            "lastChatQueuedAt": null,
+            "chatPending": 0,
+            "echoTracking": true
+          }
+        },
+        {
+          "id": "menu-cache",
+          "stats": {
+            "hooks": {
+              "appearanceMap": true,
+              "inventorySort": true,
+              "replaceAppearance": true
+            },
+            "appearance": {
+              "size": 3,
+              "limit": 16,
+              "hits": 5,
+              "misses": 3,
+              "evictions": 0,
+              "bypasses": 0,
+              "estimatedBytes": 60110
+            },
+            "inventorySort": {
+              "fastSorts": 76,
+              "delegated": 0
+            },
+            "replaceAppearance": {
+              "fastPathHits": 20029,
+              "baseCalls": 60,
+              "estimatedBytes": 1104
+            }
+          }
+        },
+        {
+          "id": "menu-preload",
+          "stats": {
+            "started": true,
+            "finished": true,
+            "unavailable": false,
+            "prefetched": 11,
+            "deferred": 0,
+            "errors": 0,
+            "remaining": 0
+          }
+        },
+        {
+          "id": "warmup",
+          "stats": {
+            "hookRegistered": true,
+            "started": true,
+            "unavailable": false,
+            "pending": 19,
+            "warmed": 16,
+            "loaded": 15,
+            "failed": 0,
+            "timedOut": 0,
+            "skippedExisting": 13,
+            "skippedBudget": 0,
+            "deferred": 16,
+            "errors": 0,
+            "estimatedLoadedBytes": 3763264,
+            "trackLimit": 256,
+            "tracked": 16,
+            "maxEstimatedBytes": 115343360
+          }
+        }
+      ],
+      "memory": {
+        "afterStartup": {
+          "point": "afterStartup",
+          "cdpHeap": {
+            "usedSize": 58136996,
+            "totalSize": 92995584
+          },
+          "domCounters": {
+            "documents": 3,
+            "nodes": 554,
+            "jsEventListeners": 95
+          },
+          "performanceMemory": {
+            "usedJSHeapSize": 68317797,
+            "totalJSHeapSize": 103175197,
+            "jsHeapSizeLimit": 4395630592
+          },
+          "bcoCaches": {
+            "budgetBytes": 314572800,
+            "totalBytes": 34330,
+            "pressureEvents": 0,
+            "evictions": 0,
+            "roomClears": 0,
+            "categories": [
+              {
+                "id": "menu",
+                "budgetBytes": 62914560,
+                "bytes": 0,
+                "caches": []
+              },
+              {
+                "id": "appearance",
+                "budgetBytes": 62914560,
+                "bytes": 34330,
+                "caches": [
+                  {
+                    "id": "menu-cache.appearance",
+                    "category": "appearance",
+                    "priority": 3,
+                    "scope": "room",
+                    "bytes": 33210,
+                    "entries": 2,
+                    "hits": 0,
+                    "misses": 2,
+                    "evictions": 0,
+                    "lastUsed": 1798620362241,
+                    "cleared": 0
+                  },
+                  {
+                    "id": "menu-cache.replaceAppearance",
+                    "category": "appearance",
+                    "priority": 3,
+                    "scope": "session",
+                    "bytes": 1120,
+                    "entries": 1,
+                    "hits": 866,
+                    "misses": 59,
+                    "evictions": 0,
+                    "lastUsed": 1798620362266,
+                    "cleared": 0
+                  }
+                ]
+              },
+              {
+                "id": "text",
+                "budgetBytes": 36700160,
+                "bytes": 0,
+                "caches": [
+                  {
+                    "id": "rendering-text.wrap",
+                    "category": "text",
+                    "priority": 3,
+                    "scope": "session",
+                    "bytes": 0,
+                    "entries": 0,
+                    "hits": 0,
+                    "misses": 0,
+                    "evictions": 0,
+                    "lastUsed": 1798620359673,
+                    "cleared": 0
+                  },
+                  {
+                    "id": "rendering-text.wrapSize",
+                    "category": "text",
+                    "priority": 3,
+                    "scope": "session",
+                    "bytes": 0,
+                    "entries": 0,
+                    "hits": 0,
+                    "misses": 0,
+                    "evictions": 0,
+                    "lastUsed": 1798620359674,
+                    "cleared": 0
+                  }
+                ]
+              },
+              {
+                "id": "images",
+                "budgetBytes": 115343360,
+                "bytes": 0,
+                "caches": [
+                  {
+                    "id": "image-warm.images",
+                    "category": "images",
+                    "priority": 1,
+                    "scope": "room",
+                    "bytes": 0,
+                    "entries": 0,
+                    "hits": 0,
+                    "misses": 0,
+                    "evictions": 0,
+                    "lastUsed": 1798620359678,
+                    "cleared": 0
+                  }
+                ]
+              },
+              {
+                "id": "warmup",
+                "budgetBytes": 36700160,
+                "bytes": 0,
+                "caches": []
+              }
+            ],
+            "browserMemory": {
+              "source": "performance.memory",
+              "usedJSHeapSize": 68317797,
+              "totalJSHeapSize": 103175197,
+              "jsHeapSizeLimit": 4395630592
+            }
+          }
+        },
+        "afterEquipCold": {
+          "point": "afterEquipCold",
+          "cdpHeap": {
+            "usedSize": 52937052,
+            "totalSize": 108199936
+          },
+          "domCounters": {
+            "documents": 3,
+            "nodes": 564,
+            "jsEventListeners": 95
+          },
+          "performanceMemory": {
+            "usedJSHeapSize": 63568644,
+            "totalJSHeapSize": 118392940,
+            "jsHeapSizeLimit": 4395630592
+          },
+          "bcoCaches": {
+            "budgetBytes": 314572800,
+            "totalBytes": 61214,
+            "pressureEvents": 0,
+            "evictions": 0,
+            "roomClears": 0,
+            "categories": [
+              {
+                "id": "menu",
+                "budgetBytes": 62914560,
+                "bytes": 0,
+                "caches": []
+              },
+              {
+                "id": "appearance",
+                "budgetBytes": 62914560,
+                "bytes": 61214,
+                "caches": [
+                  {
+                    "id": "menu-cache.appearance",
+                    "category": "appearance",
+                    "priority": 3,
+                    "scope": "room",
+                    "bytes": 60110,
+                    "entries": 3,
+                    "hits": 0,
+                    "misses": 3,
+                    "evictions": 0,
+                    "lastUsed": 1798620362813,
+                    "cleared": 0
+                  },
+                  {
+                    "id": "menu-cache.replaceAppearance",
+                    "category": "appearance",
+                    "priority": 3,
+                    "scope": "session",
+                    "bytes": 1104,
+                    "entries": 1,
+                    "hits": 4495,
+                    "misses": 60,
+                    "evictions": 0,
+                    "lastUsed": 1798620362877,
+                    "cleared": 0
+                  }
+                ]
+              },
+              {
+                "id": "text",
+                "budgetBytes": 36700160,
+                "bytes": 0,
+                "caches": [
+                  {
+                    "id": "rendering-text.wrap",
+                    "category": "text",
+                    "priority": 3,
+                    "scope": "session",
+                    "bytes": 0,
+                    "entries": 0,
+                    "hits": 0,
+                    "misses": 0,
+                    "evictions": 0,
+                    "lastUsed": 1798620359673,
+                    "cleared": 0
+                  },
+                  {
+                    "id": "rendering-text.wrapSize",
+                    "category": "text",
+                    "priority": 3,
+                    "scope": "session",
+                    "bytes": 0,
+                    "entries": 0,
+                    "hits": 0,
+                    "misses": 0,
+                    "evictions": 0,
+                    "lastUsed": 1798620359674,
+                    "cleared": 0
+                  }
+                ]
+              },
+              {
+                "id": "images",
+                "budgetBytes": 115343360,
+                "bytes": 0,
+                "caches": [
+                  {
+                    "id": "image-warm.images",
+                    "category": "images",
+                    "priority": 1,
+                    "scope": "room",
+                    "bytes": 0,
+                    "entries": 35,
+                    "hits": 0,
+                    "misses": 0,
+                    "evictions": 0,
+                    "lastUsed": 1798620367553,
+                    "cleared": 0
+                  }
+                ]
+              },
+              {
+                "id": "warmup",
+                "budgetBytes": 36700160,
+                "bytes": 0,
+                "caches": []
+              }
+            ],
+            "browserMemory": {
+              "source": "performance.memory",
+              "usedJSHeapSize": 63568644,
+              "totalJSHeapSize": 118392940,
+              "jsHeapSizeLimit": 4395630592
+            }
+          }
+        },
+        "afterWarmWait": {
+          "point": "afterWarmWait",
+          "cdpHeap": {
+            "usedSize": 39405388,
+            "totalSize": 108199936
+          },
+          "domCounters": {
+            "documents": 2,
+            "nodes": 427,
+            "jsEventListeners": 39
+          },
+          "performanceMemory": {
+            "usedJSHeapSize": 48899146,
+            "totalJSHeapSize": 117266202,
+            "jsHeapSizeLimit": 4395630592
+          },
+          "bcoCaches": {
+            "budgetBytes": 314572800,
+            "totalBytes": 2650702,
+            "pressureEvents": 0,
+            "evictions": 0,
+            "roomClears": 0,
+            "categories": [
+              {
+                "id": "menu",
+                "budgetBytes": 62914560,
+                "bytes": 0,
+                "caches": []
+              },
+              {
+                "id": "appearance",
+                "budgetBytes": 62914560,
+                "bytes": 61214,
+                "caches": [
+                  {
+                    "id": "menu-cache.appearance",
+                    "category": "appearance",
+                    "priority": 3,
+                    "scope": "room",
+                    "bytes": 60110,
+                    "entries": 3,
+                    "hits": 0,
+                    "misses": 3,
+                    "evictions": 0,
+                    "lastUsed": 1798620362813,
+                    "cleared": 0
+                  },
+                  {
+                    "id": "menu-cache.replaceAppearance",
+                    "category": "appearance",
+                    "priority": 3,
+                    "scope": "session",
+                    "bytes": 1104,
+                    "entries": 1,
+                    "hits": 4495,
+                    "misses": 60,
+                    "evictions": 0,
+                    "lastUsed": 1798620362877,
+                    "cleared": 0
+                  }
+                ]
+              },
+              {
+                "id": "text",
+                "budgetBytes": 36700160,
+                "bytes": 0,
+                "caches": [
+                  {
+                    "id": "rendering-text.wrap",
+                    "category": "text",
+                    "priority": 3,
+                    "scope": "session",
+                    "bytes": 0,
+                    "entries": 0,
+                    "hits": 0,
+                    "misses": 0,
+                    "evictions": 0,
+                    "lastUsed": 1798620359673,
+                    "cleared": 0
+                  },
+                  {
+                    "id": "rendering-text.wrapSize",
+                    "category": "text",
+                    "priority": 3,
+                    "scope": "session",
+                    "bytes": 0,
+                    "entries": 0,
+                    "hits": 0,
+                    "misses": 0,
+                    "evictions": 0,
+                    "lastUsed": 1798620359674,
+                    "cleared": 0
+                  }
+                ]
+              },
+              {
+                "id": "images",
+                "budgetBytes": 115343360,
+                "bytes": 2589488,
+                "caches": [
+                  {
+                    "id": "image-warm.images",
+                    "category": "images",
+                    "priority": 1,
+                    "scope": "room",
+                    "bytes": 2589488,
+                    "entries": 26,
+                    "hits": 0,
+                    "misses": 0,
+                    "evictions": 0,
+                    "lastUsed": 1798620412971,
+                    "cleared": 0
+                  }
+                ]
+              },
+              {
+                "id": "warmup",
+                "budgetBytes": 36700160,
+                "bytes": 0,
+                "caches": []
+              }
+            ],
+            "browserMemory": {
+              "source": "performance.memory",
+              "usedJSHeapSize": 48899146,
+              "totalJSHeapSize": 117266202,
+              "jsHeapSizeLimit": 4395630592
+            }
+          }
+        },
+        "afterEquipWarm": {
+          "point": "afterEquipWarm",
+          "cdpHeap": {
+            "usedSize": 41804584,
+            "totalSize": 108199936
+          },
+          "domCounters": {
+            "documents": 2,
+            "nodes": 429,
+            "jsEventListeners": 39
+          },
+          "performanceMemory": {
+            "usedJSHeapSize": 51299488,
+            "totalJSHeapSize": 117266644,
+            "jsHeapSizeLimit": 4395630592
+          },
+          "bcoCaches": {
+            "budgetBytes": 314572800,
+            "totalBytes": 3664478,
+            "pressureEvents": 0,
+            "evictions": 0,
+            "roomClears": 0,
+            "categories": [
+              {
+                "id": "menu",
+                "budgetBytes": 62914560,
+                "bytes": 0,
+                "caches": []
+              },
+              {
+                "id": "appearance",
+                "budgetBytes": 62914560,
+                "bytes": 61214,
+                "caches": [
+                  {
+                    "id": "menu-cache.appearance",
+                    "category": "appearance",
+                    "priority": 3,
+                    "scope": "room",
+                    "bytes": 60110,
+                    "entries": 3,
+                    "hits": 0,
+                    "misses": 3,
+                    "evictions": 0,
+                    "lastUsed": 1798620362813,
+                    "cleared": 0
+                  },
+                  {
+                    "id": "menu-cache.replaceAppearance",
+                    "category": "appearance",
+                    "priority": 3,
+                    "scope": "session",
+                    "bytes": 1104,
+                    "entries": 1,
+                    "hits": 7723,
+                    "misses": 60,
+                    "evictions": 0,
+                    "lastUsed": 1798620362877,
+                    "cleared": 0
+                  }
+                ]
+              },
+              {
+                "id": "text",
+                "budgetBytes": 36700160,
+                "bytes": 0,
+                "caches": [
+                  {
+                    "id": "rendering-text.wrap",
+                    "category": "text",
+                    "priority": 3,
+                    "scope": "session",
+                    "bytes": 0,
+                    "entries": 0,
+                    "hits": 0,
+                    "misses": 0,
+                    "evictions": 0,
+                    "lastUsed": 1798620359673,
+                    "cleared": 0
+                  },
+                  {
+                    "id": "rendering-text.wrapSize",
+                    "category": "text",
+                    "priority": 3,
+                    "scope": "session",
+                    "bytes": 0,
+                    "entries": 0,
+                    "hits": 0,
+                    "misses": 0,
+                    "evictions": 0,
+                    "lastUsed": 1798620359674,
+                    "cleared": 0
+                  }
+                ]
+              },
+              {
+                "id": "images",
+                "budgetBytes": 115343360,
+                "bytes": 3603264,
+                "caches": [
+                  {
+                    "id": "image-warm.images",
+                    "category": "images",
+                    "priority": 1,
+                    "scope": "room",
+                    "bytes": 3603264,
+                    "entries": 26,
+                    "hits": 0,
+                    "misses": 0,
+                    "evictions": 0,
+                    "lastUsed": 1798620417384,
+                    "cleared": 0
+                  }
+                ]
+              },
+              {
+                "id": "warmup",
+                "budgetBytes": 36700160,
+                "bytes": 0,
+                "caches": []
+              }
+            ],
+            "browserMemory": {
+              "source": "performance.memory",
+              "usedJSHeapSize": 51299488,
+              "totalJSHeapSize": 117266644,
+              "jsHeapSizeLimit": 4395630592
+            }
+          }
+        },
+        "afterDialogGrid": {
+          "point": "afterDialogGrid",
+          "cdpHeap": {
+            "usedSize": 61994952,
+            "totalSize": 108199936
+          },
+          "domCounters": {
+            "documents": 2,
+            "nodes": 429,
+            "jsEventListeners": 39
+          },
+          "performanceMemory": {
+            "usedJSHeapSize": 71490178,
+            "totalJSHeapSize": 117273786,
+            "jsHeapSizeLimit": 4395630592
+          },
+          "bcoCaches": {
+            "budgetBytes": 314572800,
+            "totalBytes": 3824478,
+            "pressureEvents": 0,
+            "evictions": 0,
+            "roomClears": 0,
+            "categories": [
+              {
+                "id": "menu",
+                "budgetBytes": 62914560,
+                "bytes": 0,
+                "caches": []
+              },
+              {
+                "id": "appearance",
+                "budgetBytes": 62914560,
+                "bytes": 61214,
+                "caches": [
+                  {
+                    "id": "menu-cache.appearance",
+                    "category": "appearance",
+                    "priority": 3,
+                    "scope": "room",
+                    "bytes": 60110,
+                    "entries": 3,
+                    "hits": 0,
+                    "misses": 3,
+                    "evictions": 0,
+                    "lastUsed": 1798620362813,
+                    "cleared": 0
+                  },
+                  {
+                    "id": "menu-cache.replaceAppearance",
+                    "category": "appearance",
+                    "priority": 3,
+                    "scope": "session",
+                    "bytes": 1104,
+                    "entries": 1,
+                    "hits": 14395,
+                    "misses": 60,
+                    "evictions": 0,
+                    "lastUsed": 1798620362877,
+                    "cleared": 0
+                  }
+                ]
+              },
+              {
+                "id": "text",
+                "budgetBytes": 36700160,
+                "bytes": 0,
+                "caches": [
+                  {
+                    "id": "rendering-text.wrap",
+                    "category": "text",
+                    "priority": 3,
+                    "scope": "session",
+                    "bytes": 0,
+                    "entries": 0,
+                    "hits": 0,
+                    "misses": 0,
+                    "evictions": 0,
+                    "lastUsed": 1798620359673,
+                    "cleared": 0
+                  },
+                  {
+                    "id": "rendering-text.wrapSize",
+                    "category": "text",
+                    "priority": 3,
+                    "scope": "session",
+                    "bytes": 0,
+                    "entries": 0,
+                    "hits": 0,
+                    "misses": 0,
+                    "evictions": 0,
+                    "lastUsed": 1798620359674,
+                    "cleared": 0
+                  }
+                ]
+              },
+              {
+                "id": "images",
+                "budgetBytes": 115343360,
+                "bytes": 3763264,
+                "caches": [
+                  {
+                    "id": "image-warm.images",
+                    "category": "images",
+                    "priority": 1,
+                    "scope": "room",
+                    "bytes": 3763264,
+                    "entries": 34,
+                    "hits": 0,
+                    "misses": 0,
+                    "evictions": 0,
+                    "lastUsed": 1798620422185,
+                    "cleared": 0
+                  }
+                ]
+              },
+              {
+                "id": "warmup",
+                "budgetBytes": 36700160,
+                "bytes": 0,
+                "caches": []
+              }
+            ],
+            "browserMemory": {
+              "source": "performance.memory",
+              "usedJSHeapSize": 71490178,
+              "totalJSHeapSize": 117273786,
+              "jsHeapSizeLimit": 4395630592
+            }
+          }
+        },
+        "final": {
+          "point": "final",
+          "cdpHeap": {
+            "usedSize": 59489096,
+            "totalSize": 108199936
+          },
+          "domCounters": {
+            "documents": 2,
+            "nodes": 447,
+            "jsEventListeners": 39
+          },
+          "performanceMemory": {
+            "usedJSHeapSize": 69164924,
+            "totalJSHeapSize": 117276408,
+            "jsHeapSizeLimit": 4395630592
+          },
+          "bcoCaches": {
+            "budgetBytes": 314572800,
+            "totalBytes": 4019842,
+            "pressureEvents": 0,
+            "evictions": 0,
+            "roomClears": 0,
+            "categories": [
+              {
+                "id": "menu",
+                "budgetBytes": 62914560,
+                "bytes": 0,
+                "caches": []
+              },
+              {
+                "id": "appearance",
+                "budgetBytes": 62914560,
+                "bytes": 61214,
+                "caches": [
+                  {
+                    "id": "menu-cache.appearance",
+                    "category": "appearance",
+                    "priority": 3,
+                    "scope": "room",
+                    "bytes": 60110,
+                    "entries": 3,
+                    "hits": 5,
+                    "misses": 3,
+                    "evictions": 0,
+                    "lastUsed": 1798620362813,
+                    "cleared": 0
+                  },
+                  {
+                    "id": "menu-cache.replaceAppearance",
+                    "category": "appearance",
+                    "priority": 3,
+                    "scope": "session",
+                    "bytes": 1104,
+                    "entries": 1,
+                    "hits": 20029,
+                    "misses": 60,
+                    "evictions": 0,
+                    "lastUsed": 1798620362877,
+                    "cleared": 0
+                  }
+                ]
+              },
+              {
+                "id": "text",
+                "budgetBytes": 36700160,
+                "bytes": 0,
+                "caches": [
+                  {
+                    "id": "rendering-text.wrap",
+                    "category": "text",
+                    "priority": 3,
+                    "scope": "session",
+                    "bytes": 0,
+                    "entries": 0,
+                    "hits": 0,
+                    "misses": 0,
+                    "evictions": 0,
+                    "lastUsed": 1798620359673,
+                    "cleared": 0
+                  },
+                  {
+                    "id": "rendering-text.wrapSize",
+                    "category": "text",
+                    "priority": 3,
+                    "scope": "session",
+                    "bytes": 0,
+                    "entries": 0,
+                    "hits": 0,
+                    "misses": 0,
+                    "evictions": 0,
+                    "lastUsed": 1798620359674,
+                    "cleared": 0
+                  }
+                ]
+              },
+              {
+                "id": "images",
+                "budgetBytes": 115343360,
+                "bytes": 3958628,
+                "caches": [
+                  {
+                    "id": "image-warm.images",
+                    "category": "images",
+                    "priority": 1,
+                    "scope": "room",
+                    "bytes": 3958628,
+                    "entries": 35,
+                    "hits": 0,
+                    "misses": 0,
+                    "evictions": 0,
+                    "lastUsed": 1798620424883,
+                    "cleared": 0
+                  }
+                ]
+              },
+              {
+                "id": "warmup",
+                "budgetBytes": 36700160,
+                "bytes": 0,
+                "caches": []
+              }
+            ],
+            "browserMemory": {
+              "source": "performance.memory",
+              "usedJSHeapSize": 69164924,
+              "totalJSHeapSize": 117276408,
+              "jsHeapSizeLimit": 4395630592
+            }
+          }
+        }
+      },
+      "longTasks": {
+        "supported": true,
+        "count": 56,
+        "totalMs": 4603,
+        "maxMs": 138
+      },
+      "errors": [],
+      "refreshProbe": {
+        "ok": true
+      },
+      "usableCloth": {
+        "ok": true,
+        "total": 134,
+        "usable": 131,
+        "rejected": 3,
+        "first": [
+          "RavenLeatherTop",
+          "SimpleStripeTShirt",
+          "CollegeOutfit1",
+          "MaidOutfit1",
+          "MaidOutfit2"
+        ]
+      },
+      "errorCount": 0,
+      "consoleWarningCount": 0
+    },
+    "v15": {
+      "label": "v15",
+      "start": {
+        "gameVersion": "R135",
+        "sdkVersion": "1.2.0",
+        "apiVersion": 1,
+        "assetIsArray": true,
+        "assetLength": 2780
+      },
+      "diag": {
+        "bcoVersion": "1.5.0",
+        "status": "active",
+        "modules": [
+          {
+            "id": "chat-retention",
+            "status": "active",
+            "stats": {
+              "activeRendered": 0,
+              "activeLimit": 50,
+              "archiveSize": 0,
+              "archiveLimit": 300,
+              "archiveEvicted": 0,
+              "appended": 0,
+              "retired": 0,
+              "separatorsRetired": 0,
+              "restored": 0,
+              "restoredVisible": false,
+              "searchCalls": 0,
+              "pruningDisabled": false
+            }
+          },
+          {
+            "id": "memory",
+            "status": "active",
+            "stats": {
+              "sentHistory": {
+                "length": 1
+              },
+              "onlineCharacters": 0,
+              "imageCaches": {
+                "draw": 3,
+                "glDraw": 76
+              },
+              "heapMB": 43
+            }
+          },
+          {
+            "id": "rendering",
+            "status": "active",
+            "stats": {
+              "hookRegistered": true,
+              "pending": false,
+              "scheduled": false,
+              "lastPassAt": 0
+            }
+          },
+          {
+            "id": "rendering-text",
+            "status": "active",
+            "stats": {
+              "hookRegistered": true,
+              "cacheSize": 0,
+              "cacheLimit": 2048,
+              "cacheBytes": 0,
+              "hits": 0,
+              "misses": 0,
+              "evictions": 0,
+              "wrapSizeHookRegistered": true,
+              "wrapSize": {
+                "hookRegistered": true,
+                "cacheSize": 0,
+                "cacheLimit": 2048,
+                "cacheBytes": 0,
+                "hits": 0,
+                "misses": 0,
+                "evictions": 0
+              }
+            }
+          },
+          {
+            "id": "runtime",
+            "status": "active",
+            "stats": {
+              "hookRegistered": true,
+              "skipped": 137,
+              "basePumps": 0
+            }
+          },
+          {
+            "id": "networking",
+            "status": "active",
+            "stats": {
+              "saturated": false,
+              "connected": null,
+              "lastChatQueuedAt": null,
+              "chatPending": 0,
+              "echoTracking": true
+            }
+          },
+          {
+            "id": "menu-cache",
+            "status": "active",
+            "stats": {
+              "hooks": {
+                "appearanceMap": true,
+                "inventorySort": true,
+                "replaceAppearance": true
+              },
+              "appearance": {
+                "size": 1,
+                "limit": 16,
+                "hits": 0,
+                "misses": 1,
+                "evictions": 0,
+                "bypasses": 0,
+                "estimatedBytes": 6320
+              },
+              "inventorySort": {
+                "fastSorts": 0,
+                "delegated": 0
+              },
+              "replaceAppearance": {
+                "fastPathHits": 401,
+                "baseCalls": 30,
+                "estimatedBytes": 1232
+              }
+            }
+          },
+          {
+            "id": "menu-preload",
+            "status": "active",
+            "stats": {
+              "started": true,
+              "finished": false,
+              "unavailable": false,
+              "prefetched": 3,
+              "deferred": 0,
+              "errors": 0,
+              "remaining": 8
+            }
+          },
+          {
+            "id": "warmup",
+            "status": "active",
+            "stats": {
+              "hookRegistered": true,
+              "started": false,
+              "unavailable": false,
+              "pending": 0,
+              "warmed": 0,
+              "loaded": 0,
+              "failed": 0,
+              "timedOut": 0,
+              "skippedExisting": 0,
+              "skippedBudget": 0,
+              "deferred": 0,
+              "errors": 0,
+              "estimatedLoadedBytes": 0,
+              "trackLimit": 256,
+              "tracked": 0,
+              "maxEstimatedBytes": 115343360,
+              "selectionPending": 0,
+              "selectionCancelled": 0,
+              "taskSlices": 0,
+              "maxTaskMs": 0,
+              "avgTaskMs": 0,
+              "budgetExceeded": 0,
+              "deferredInteraction": 0,
+              "deferredBusy": 0,
+              "deferredNoIdle": 0
+            }
+          }
+        ],
+        "hooks": [
+          {
+            "target": "ChatRoomAppendChat",
+            "module": "chat-retention",
+            "priority": -10000,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ChatRoomMessageGetById",
+            "module": "chat-retention",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ChatRoomScrollToReplyID",
+            "module": "chat-retention",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ChatRoomClearAllElements",
+            "module": "chat-retention",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ChatRoomLeave",
+            "module": "memory",
+            "priority": -100,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ChatRoomChatInputChangeHandler",
+            "module": "rendering",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "fragmentText",
+            "module": "rendering-text",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "GetWrapTextSize",
+            "module": "rendering-text",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ServerSendQueueProcess",
+            "module": "runtime",
+            "priority": -10000,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ServerSend",
+            "module": "networking",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ServerConnect",
+            "module": "networking",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ServerDisconnect",
+            "module": "networking",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ServerReconnecting",
+            "module": "networking",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ChatRoomMessage",
+            "module": "networking",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "AssetGetAllAppearanceForCharacter",
+            "module": "menu-cache",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "DialogInventorySort",
+            "module": "menu-cache",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "InventoryReplaceAppearance",
+            "module": "menu-cache",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "DialogInventoryBuild",
+            "module": "warmup",
+            "priority": 0,
+            "lifecycle": "active"
+          }
+        ],
+        "compat": {
+          "available": true,
+          "checkedAt": 1798620437098,
+          "externalTargets": []
+        },
+        "patches": 0,
+        "bcoRegs": 1
+      },
+      "preload": {
+        "started": true,
+        "finished": true,
+        "unavailable": false,
+        "prefetched": 11,
+        "deferred": 0,
+        "errors": 0,
+        "remaining": 0
+      },
+      "setup": {
+        "ok": true,
+        "owned": 420,
+        "appearance": 27,
+        "wardrobe": 24
+      },
+      "steps": {
+        "appearance_open_1": {
+          "ok": true,
+          "samples": [
+            35.3
+          ],
+          "n": 1,
+          "median": 35.3,
+          "mean": 35.3,
+          "min": 35.3,
+          "max": 35.3,
+          "p95": 35.3,
+          "value": "Character/Appearance"
+        },
+        "cloth_open": {
+          "ok": true,
+          "samples": [
+            27.4
+          ],
+          "n": 1,
+          "median": 27.4,
+          "mean": 27.4,
+          "min": 27.4,
+          "max": 27.4,
+          "p95": 27.4,
+          "value": {
+            "ok": true,
+            "buildMs": 27.4,
+            "count": 134,
+            "mode": "Cloth",
+            "previewSetting": false
+          }
+        },
+        "appearance_reopen_1": {
+          "ok": true,
+          "samples": [
+            1,
+            0.8,
+            0.8
+          ],
+          "n": 3,
+          "median": 0.8,
+          "mean": 0.867,
+          "min": 0.8,
+          "max": 1,
+          "p95": 1,
+          "value": "Character/Appearance"
+        },
+        "cloth_build_repeat_1": {
+          "ok": true,
+          "samples": [
+            16.6,
+            21.6,
+            16,
+            17.4,
+            16.7
+          ],
+          "n": 5,
+          "median": 16.7,
+          "mean": 17.66,
+          "min": 16,
+          "max": 21.6,
+          "p95": 21.6,
+          "value": {
+            "count": 134
+          }
+        },
+        "cloth_sort_1": {
+          "ok": true,
+          "samples": [
+            0.1,
+            0.1,
+            0.1,
+            0.1,
+            0.2
+          ],
+          "n": 5,
+          "median": 0.1,
+          "mean": 0.12,
+          "min": 0.1,
+          "max": 0.2,
+          "p95": 0.2,
+          "value": {
+            "count": 134,
+            "first": "VirginKiller1"
+          }
+        }
+      },
+      "warmup": {
+        "afterClothOpen": {
+          "status": "active",
+          "stats": {
+            "hookRegistered": true,
+            "started": true,
+            "unavailable": false,
+            "pending": 0,
+            "warmed": 0,
+            "loaded": 0,
+            "failed": 0,
+            "timedOut": 0,
+            "skippedExisting": 0,
+            "skippedBudget": 0,
+            "deferred": 0,
+            "errors": 0,
+            "estimatedLoadedBytes": 0,
+            "trackLimit": 256,
+            "tracked": 0,
+            "maxEstimatedBytes": 115343360,
+            "selectionPending": 27,
+            "selectionCancelled": 0,
+            "taskSlices": 0,
+            "maxTaskMs": 0,
+            "avgTaskMs": 0,
+            "budgetExceeded": 0,
+            "deferredInteraction": 0,
+            "deferredBusy": 0,
+            "deferredNoIdle": 0
+          }
+        },
+        "afterUsableSetup": {
+          "status": "active",
+          "stats": {
+            "hookRegistered": true,
+            "started": true,
+            "unavailable": false,
+            "pending": 0,
+            "warmed": 0,
+            "loaded": 0,
+            "failed": 0,
+            "timedOut": 0,
+            "skippedExisting": 0,
+            "skippedBudget": 0,
+            "deferred": 0,
+            "errors": 0,
+            "estimatedLoadedBytes": 0,
+            "trackLimit": 256,
+            "tracked": 0,
+            "maxEstimatedBytes": 115343360,
+            "selectionPending": 27,
+            "selectionCancelled": 0,
+            "taskSlices": 0,
+            "maxTaskMs": 0,
+            "avgTaskMs": 0,
+            "budgetExceeded": 0,
+            "deferredInteraction": 0,
+            "deferredBusy": 0,
+            "deferredNoIdle": 0
+          }
+        },
+        "afterEquipCold": {
+          "status": "active",
+          "stats": {
+            "hookRegistered": true,
+            "started": true,
+            "unavailable": false,
+            "pending": 0,
+            "warmed": 0,
+            "loaded": 0,
+            "failed": 0,
+            "timedOut": 0,
+            "skippedExisting": 0,
+            "skippedBudget": 0,
+            "deferred": 12,
+            "errors": 0,
+            "estimatedLoadedBytes": 0,
+            "trackLimit": 256,
+            "tracked": 0,
+            "maxEstimatedBytes": 115343360,
+            "selectionPending": 27,
+            "selectionCancelled": 324,
+            "taskSlices": 0,
+            "maxTaskMs": 0,
+            "avgTaskMs": 0,
+            "budgetExceeded": 0,
+            "deferredInteraction": 12,
+            "deferredBusy": 0,
+            "deferredNoIdle": 0
+          }
+        },
+        "afterWarmWait": {
+          "status": "active",
+          "stats": {
+            "hookRegistered": true,
+            "started": true,
+            "unavailable": false,
+            "pending": 0,
+            "warmed": 0,
+            "loaded": 0,
+            "failed": 0,
+            "timedOut": 0,
+            "skippedExisting": 0,
+            "skippedBudget": 0,
+            "deferred": 13,
+            "errors": 0,
+            "estimatedLoadedBytes": 0,
+            "trackLimit": 256,
+            "tracked": 0,
+            "maxEstimatedBytes": 115343360,
+            "selectionPending": 27,
+            "selectionCancelled": 324,
+            "taskSlices": 0,
+            "maxTaskMs": 0,
+            "avgTaskMs": 0,
+            "budgetExceeded": 0,
+            "deferredInteraction": 12,
+            "deferredBusy": 0,
+            "deferredNoIdle": 1
+          }
+        },
+        "afterEquipWarm": {
+          "status": "active",
+          "stats": {
+            "hookRegistered": true,
+            "started": true,
+            "unavailable": false,
+            "pending": 0,
+            "warmed": 0,
+            "loaded": 0,
+            "failed": 0,
+            "timedOut": 0,
+            "skippedExisting": 0,
+            "skippedBudget": 0,
+            "deferred": 25,
+            "errors": 0,
+            "estimatedLoadedBytes": 0,
+            "trackLimit": 256,
+            "tracked": 0,
+            "maxEstimatedBytes": 115343360,
+            "selectionPending": 27,
+            "selectionCancelled": 648,
+            "taskSlices": 0,
+            "maxTaskMs": 0,
+            "avgTaskMs": 0,
+            "budgetExceeded": 0,
+            "deferredInteraction": 24,
+            "deferredBusy": 0,
+            "deferredNoIdle": 1
+          }
+        },
+        "afterDialogGrid": {
+          "status": "active",
+          "stats": {
+            "hookRegistered": true,
+            "started": true,
+            "unavailable": false,
+            "pending": 0,
+            "warmed": 0,
+            "loaded": 0,
+            "failed": 0,
+            "timedOut": 0,
+            "skippedExisting": 0,
+            "skippedBudget": 0,
+            "deferred": 37,
+            "errors": 0,
+            "estimatedLoadedBytes": 0,
+            "trackLimit": 256,
+            "tracked": 0,
+            "maxEstimatedBytes": 115343360,
+            "selectionPending": 27,
+            "selectionCancelled": 1296,
+            "taskSlices": 0,
+            "maxTaskMs": 0,
+            "avgTaskMs": 0,
+            "budgetExceeded": 0,
+            "deferredInteraction": 36,
+            "deferredBusy": 0,
+            "deferredNoIdle": 1
+          }
+        }
+      },
+      "previews": {
+        "afterClothOpen": {
+          "available": true,
+          "candidates": 27,
+          "present": 9,
+          "loaded": 0,
+          "failed": 0,
+          "cacheTotal": 29
+        },
+        "afterUsableSetup": {
+          "available": true,
+          "candidates": 27,
+          "present": 9,
+          "loaded": 0,
+          "failed": 0,
+          "cacheTotal": 29
+        },
+        "afterEquipCold": {
+          "available": true,
+          "candidates": 27,
+          "present": 12,
+          "loaded": 11,
+          "failed": 0,
+          "cacheTotal": 43
+        },
+        "afterWarmWait": {
+          "available": true,
+          "candidates": 27,
+          "present": 12,
+          "loaded": 12,
+          "failed": 0,
+          "cacheTotal": 43
+        },
+        "afterEquipWarm": {
+          "available": true,
+          "candidates": 27,
+          "present": 12,
+          "loaded": 12,
+          "failed": 0,
+          "cacheTotal": 43
+        },
+        "afterDialogGrid": {
+          "available": true,
+          "candidates": 27,
+          "present": 12,
+          "loaded": 11,
+          "failed": 0,
+          "cacheTotal": 53
+        }
+      },
+      "equipCold": {
+        "ok": true,
+        "times": {
+          "allow": [
+            0.10000014305114746,
+            0.20000004768371582,
+            0.20000004768371582,
+            0.10000014305114746,
+            0.10000014305114746,
+            0.09999990463256836,
+            0.09999990463256836,
+            0.20000004768371582,
+            0,
+            0.09999990463256836,
+            0.09999990463256836,
+            0.09999990463256836
+          ],
+          "setItem": [
+            0.09999990463256836,
+            0,
+            0,
+            0,
+            0,
+            0.09999990463256836,
+            0,
+            0.39999985694885254,
+            0,
+            0,
+            0.20000004768371582,
+            0.10000014305114746
+          ],
+          "refresh": [
+            47.299999952316284,
+            49.799999952316284,
+            54.700000047683716,
+            53.299999952316284,
+            53.799999952316284,
+            52.10000014305115,
+            57.80000019073486,
+            47.60000014305115,
+            55.299999952316284,
+            53.799999952316284,
+            52.90000009536743,
+            55.69999980926514
+          ],
+          "build": [
+            20,
+            20.299999952316284,
+            16.399999856948853,
+            17.799999952316284,
+            22.09999990463257,
+            17.59999990463257,
+            17.399999856948853,
+            16.09999990463257,
+            16.09999990463257,
+            16,
+            15.700000047683716,
+            15.800000190734863
+          ],
+          "preview": [
+            0,
+            0.10000014305114746,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "menu": [
+            0,
+            0.20000004768371582,
+            0.10000014305114746,
+            0.09999990463256836,
+            0.10000014305114746,
+            0.10000014305114746,
+            0.10000014305114746,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "total": [
+            67.5,
+            70.60000014305115,
+            71.40000009536743,
+            71.29999995231628,
+            76.10000014305115,
+            70,
+            75.40000009536743,
+            64.29999995231628,
+            71.39999985694885,
+            69.89999985694885,
+            68.90000009536743,
+            71.70000004768372
+          ]
+        },
+        "picks": [
+          "MaidOutfit1",
+          "ChineseDress1",
+          "TennisShirt1",
+          "AdultBabyDress4",
+          "LaceBabydoll",
+          "Yukata1",
+          "WeddingDress1",
+          "LatexHobbleDress",
+          "CorsetShirt",
+          "Blouse1",
+          "RetroGirdle",
+          "FrilledShirt"
+        ],
+        "allowResults": [
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "verified": true,
+        "summary": {
+          "allow": {
+            "n": 12,
+            "median": 0.1,
+            "mean": 0.117,
+            "min": 0,
+            "max": 0.2,
+            "p95": 0.2
+          },
+          "setItem": {
+            "n": 12,
+            "median": 0,
+            "mean": 0.075,
+            "min": 0,
+            "max": 0.4,
+            "p95": 0.4
+          },
+          "refresh": {
+            "n": 12,
+            "median": 53.8,
+            "mean": 52.842,
+            "min": 47.3,
+            "max": 57.8,
+            "p95": 57.8
+          },
+          "build": {
+            "n": 12,
+            "median": 17.4,
+            "mean": 17.608,
+            "min": 15.7,
+            "max": 22.1,
+            "p95": 22.1
+          },
+          "preview": {
+            "n": 12,
+            "median": 0,
+            "mean": 0.008,
+            "min": 0,
+            "max": 0.1,
+            "p95": 0.1
+          },
+          "menu": {
+            "n": 12,
+            "median": 0.1,
+            "mean": 0.058,
+            "min": 0,
+            "max": 0.2,
+            "p95": 0.2
+          },
+          "total": {
+            "n": 12,
+            "median": 71.3,
+            "mean": 70.708,
+            "min": 64.3,
+            "max": 76.1,
+            "p95": 76.1
+          }
+        }
+      },
+      "equipWarm": {
+        "ok": true,
+        "times": {
+          "allow": [
+            0,
+            0.09999990463256836,
+            0,
+            0.10000014305114746,
+            0.09999990463256836,
+            0,
+            0.09999990463256836,
+            0,
+            0.10000014305114746,
+            0.10000014305114746,
+            0,
+            0.19999980926513672
+          ],
+          "setItem": [
+            0.10000014305114746,
+            0,
+            0,
+            0.09999990463256836,
+            0.09999990463256836,
+            0.09999990463256836,
+            0,
+            0.39999985694885254,
+            0,
+            0,
+            0.2999999523162842,
+            0
+          ],
+          "refresh": [
+            60.299999952316284,
+            56.60000014305115,
+            57.5,
+            55.90000009536743,
+            53.200000047683716,
+            54.40000009536743,
+            58.700000047683716,
+            71.40000009536743,
+            65.59999990463257,
+            53.5,
+            60,
+            58.40000009536743
+          ],
+          "build": [
+            15.599999904632568,
+            16.09999990463257,
+            15.599999904632568,
+            17.199999809265137,
+            16.40000009536743,
+            15.400000095367432,
+            15.299999952316284,
+            15.399999856948853,
+            15.200000047683716,
+            15.699999809265137,
+            15.700000047683716,
+            30.700000047683716
+          ],
+          "preview": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "menu": [
+            0.10000014305114746,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0.09999990463256836,
+            0,
+            0,
+            0
+          ],
+          "total": [
+            76.10000014305115,
+            72.79999995231628,
+            73.09999990463257,
+            73.29999995231628,
+            69.79999995231628,
+            69.90000009536743,
+            74.09999990463257,
+            87.19999980926514,
+            81,
+            69.29999995231628,
+            76,
+            89.29999995231628
+          ]
+        },
+        "picks": [
+          "MaidOutfit1",
+          "ChineseDress1",
+          "TennisShirt1",
+          "AdultBabyDress4",
+          "LaceBabydoll",
+          "Yukata1",
+          "WeddingDress1",
+          "LatexHobbleDress",
+          "CorsetShirt",
+          "Blouse1",
+          "RetroGirdle",
+          "FrilledShirt"
+        ],
+        "allowResults": [
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "verified": true,
+        "summary": {
+          "allow": {
+            "n": 12,
+            "median": 0.1,
+            "mean": 0.067,
+            "min": 0,
+            "max": 0.2,
+            "p95": 0.2
+          },
+          "setItem": {
+            "n": 12,
+            "median": 0.1,
+            "mean": 0.092,
+            "min": 0,
+            "max": 0.4,
+            "p95": 0.4
+          },
+          "refresh": {
+            "n": 12,
+            "median": 58.4,
+            "mean": 58.792,
+            "min": 53.2,
+            "max": 71.4,
+            "p95": 71.4
+          },
+          "build": {
+            "n": 12,
+            "median": 15.7,
+            "mean": 17.025,
+            "min": 15.2,
+            "max": 30.7,
+            "p95": 30.7
+          },
+          "preview": {
+            "n": 12,
+            "median": 0,
+            "mean": 0,
+            "min": 0,
+            "max": 0,
+            "p95": 0
+          },
+          "menu": {
+            "n": 12,
+            "median": 0,
+            "mean": 0.017,
+            "min": 0,
+            "max": 0.1,
+            "p95": 0.1
+          },
+          "total": {
+            "n": 12,
+            "median": 74.1,
+            "mean": 75.992,
+            "min": 69.3,
+            "max": 89.3,
+            "p95": 89.3
+          }
+        }
+      },
+      "warmWait": {
+        "waitedMs": 8110,
+        "supported": true,
+        "timedOut": false,
+        "stalled": true,
+        "final": {
+          "status": "active",
+          "stats": {
+            "hookRegistered": true,
+            "started": true,
+            "unavailable": false,
+            "pending": 0,
+            "warmed": 0,
+            "loaded": 0,
+            "failed": 0,
+            "timedOut": 0,
+            "skippedExisting": 0,
+            "skippedBudget": 0,
+            "deferred": 13,
+            "errors": 0,
+            "estimatedLoadedBytes": 0,
+            "trackLimit": 256,
+            "tracked": 0,
+            "maxEstimatedBytes": 115343360,
+            "selectionPending": 27,
+            "selectionCancelled": 324,
+            "taskSlices": 0,
+            "maxTaskMs": 0,
+            "avgTaskMs": 0,
+            "budgetExceeded": 0,
+            "deferredInteraction": 12,
+            "deferredBusy": 0,
+            "deferredNoIdle": 1
+          }
+        }
+      },
+      "dialogGrid": {
+        "ok": true,
+        "times": {
+          "build": [
+            15.299999952316284,
+            17.59999990463257,
+            21.799999952316284,
+            18,
+            19.399999856948853,
+            17,
+            15.400000095367432,
+            15.600000143051147,
+            17.700000047683716,
+            15.5,
+            15.599999904632568,
+            15.200000047683716
+          ],
+          "disallowLoop": [
+            1,
+            1,
+            0.9000000953674316,
+            0.7999999523162842,
+            0.9000000953674316,
+            0.7999999523162842,
+            0.6999998092651367,
+            0.8999998569488525,
+            0.8999998569488525,
+            0.8000001907348633,
+            0.7999999523162842,
+            0.7999999523162842
+          ],
+          "disallowItems": [
+            20,
+            20,
+            20,
+            20,
+            20,
+            20,
+            20,
+            20,
+            20,
+            20,
+            20,
+            20
+          ],
+          "remove": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0.10000014305114746,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "wear": [
+            0.09999990463256836,
+            0,
+            0.20000004768371582,
+            0.10000014305114746,
+            0.09999990463256836,
+            0.10000014305114746,
+            0.09999990463256836,
+            0,
+            0,
+            0,
+            0.10000014305114746,
+            0
+          ],
+          "refresh": [
+            51.90000009536743,
+            57.60000014305115,
+            56.09999990463257,
+            51.799999952316284,
+            50.60000014305115,
+            52.799999952316284,
+            54.40000009536743,
+            60.60000014305115,
+            50.60000014305115,
+            56,
+            51.5,
+            49.40000009536743
+          ],
+          "rebuild": [
+            15.700000047683716,
+            16.09999990463257,
+            16,
+            17,
+            17.199999809265137,
+            15.400000095367432,
+            17.700000047683716,
+            26.59999990463257,
+            15.5,
+            15.799999952316284,
+            15.5,
+            15.5
+          ],
+          "total": [
+            84,
+            92.29999995231628,
+            95,
+            87.70000004768372,
+            88.19999980926514,
+            86.10000014305115,
+            88.40000009536743,
+            103.70000004768372,
+            84.70000004768372,
+            88.10000014305115,
+            83.5,
+            80.90000009536743
+          ]
+        },
+        "picks": [
+          "SimpleStripeTShirt",
+          "StudentOutfit2",
+          "OffTheShoulderTop",
+          "BartenderVest",
+          "AdultBabyDress1",
+          "Robe1",
+          "LaceBabydoll",
+          "NunRobes",
+          "BondageDress2",
+          "WeddingDress2",
+          "HeavyLeatherDress",
+          "VirginKiller1"
+        ],
+        "verified": true,
+        "summary": {
+          "build": {
+            "n": 12,
+            "median": 17,
+            "mean": 17.008,
+            "min": 15.2,
+            "max": 21.8,
+            "p95": 21.8
+          },
+          "disallowLoop": {
+            "n": 12,
+            "median": 0.9,
+            "mean": 0.858,
+            "min": 0.7,
+            "max": 1,
+            "p95": 1
+          },
+          "disallowItems": {
+            "n": 12,
+            "median": 20,
+            "mean": 20,
+            "min": 20,
+            "max": 20,
+            "p95": 20
+          },
+          "remove": {
+            "n": 12,
+            "median": 0,
+            "mean": 0.008,
+            "min": 0,
+            "max": 0.1,
+            "p95": 0.1
+          },
+          "wear": {
+            "n": 12,
+            "median": 0.1,
+            "mean": 0.067,
+            "min": 0,
+            "max": 0.2,
+            "p95": 0.2
+          },
+          "refresh": {
+            "n": 12,
+            "median": 52.8,
+            "mean": 53.608,
+            "min": 49.4,
+            "max": 60.6,
+            "p95": 60.6
+          },
+          "rebuild": {
+            "n": 12,
+            "median": 16,
+            "mean": 17,
+            "min": 15.4,
+            "max": 26.6,
+            "p95": 26.6
+          },
+          "total": {
+            "n": 12,
+            "median": 88.1,
+            "mean": 88.55,
+            "min": 80.9,
+            "max": 103.7,
+            "p95": 103.7
+          }
+        }
+      },
+      "frameProxy": {
+        "ok": true,
+        "kind": "build",
+        "iterations": 10,
+        "elapsedMs": 397.8,
+        "samples": 13,
+        "medianMs": 33.4,
+        "p95Ms": 50.1,
+        "maxMs": 50.1,
+        "over50ms": 1
+      },
+      "equipFrameProxy": {
+        "ok": true,
+        "kind": "equip",
+        "iterations": 6,
+        "elapsedMs": 594.5,
+        "samples": 8,
+        "medianMs": 83.4,
+        "p95Ms": 133.4,
+        "maxMs": 133.4,
+        "over50ms": 6
+      },
+      "cacheChecks": {
+        "appearanceEqual": true,
+        "appearanceGroups": 53,
+        "appearanceFreshMap": true,
+        "appearanceFreshArray": true,
+        "sortReturn": "undefined",
+        "sortEqual": true,
+        "assetIsArray": true,
+        "dialogInventoryArray": true
+      },
+      "finalModules": [
+        {
+          "id": "chat-retention",
+          "stats": {
+            "activeRendered": 0,
+            "activeLimit": 50,
+            "archiveSize": 0,
+            "archiveLimit": 300,
+            "archiveEvicted": 0,
+            "appended": 0,
+            "retired": 0,
+            "separatorsRetired": 0,
+            "restored": 0,
+            "restoredVisible": false,
+            "searchCalls": 0,
+            "pruningDisabled": false
+          }
+        },
+        {
+          "id": "memory",
+          "stats": {
+            "sentHistory": {
+              "length": 1
+            },
+            "onlineCharacters": 0,
+            "imageCaches": {
+              "draw": 53,
+              "glDraw": 156
+            },
+            "heapMB": 70.2
+          }
+        },
+        {
+          "id": "rendering",
+          "stats": {
+            "hookRegistered": true,
+            "pending": false,
+            "scheduled": false,
+            "lastPassAt": 0
+          }
+        },
+        {
+          "id": "rendering-text",
+          "stats": {
+            "hookRegistered": true,
+            "cacheSize": 0,
+            "cacheLimit": 2048,
+            "cacheBytes": 0,
+            "hits": 0,
+            "misses": 0,
+            "evictions": 0,
+            "wrapSizeHookRegistered": true,
+            "wrapSize": {
+              "hookRegistered": true,
+              "cacheSize": 0,
+              "cacheLimit": 2048,
+              "cacheBytes": 0,
+              "hits": 0,
+              "misses": 0,
+              "evictions": 0
+            }
+          }
+        },
+        {
+          "id": "runtime",
+          "stats": {
+            "hookRegistered": true,
+            "skipped": 984,
+            "basePumps": 1
+          }
+        },
+        {
+          "id": "networking",
+          "stats": {
+            "saturated": false,
+            "connected": null,
+            "lastChatQueuedAt": null,
+            "chatPending": 0,
+            "echoTracking": true
+          }
+        },
+        {
+          "id": "menu-cache",
+          "stats": {
+            "hooks": {
+              "appearanceMap": true,
+              "inventorySort": true,
+              "replaceAppearance": true
+            },
+            "appearance": {
+              "size": 3,
+              "limit": 16,
+              "hits": 5,
+              "misses": 3,
+              "evictions": 0,
+              "bypasses": 0,
+              "estimatedBytes": 60110
+            },
+            "inventorySort": {
+              "fastSorts": 76,
+              "delegated": 0
+            },
+            "replaceAppearance": {
+              "fastPathHits": 19972,
+              "baseCalls": 58,
+              "estimatedBytes": 1104
+            }
+          }
+        },
+        {
+          "id": "menu-preload",
+          "stats": {
+            "started": true,
+            "finished": true,
+            "unavailable": false,
+            "prefetched": 11,
+            "deferred": 0,
+            "errors": 0,
+            "remaining": 0
+          }
+        },
+        {
+          "id": "warmup",
+          "stats": {
+            "hookRegistered": true,
+            "started": true,
+            "unavailable": false,
+            "pending": 0,
+            "warmed": 0,
+            "loaded": 0,
+            "failed": 0,
+            "timedOut": 0,
+            "skippedExisting": 0,
+            "skippedBudget": 0,
+            "deferred": 37,
+            "errors": 0,
+            "estimatedLoadedBytes": 0,
+            "trackLimit": 256,
+            "tracked": 0,
+            "maxEstimatedBytes": 115343360,
+            "selectionPending": 27,
+            "selectionCancelled": 1863,
+            "taskSlices": 0,
+            "maxTaskMs": 0,
+            "avgTaskMs": 0,
+            "budgetExceeded": 0,
+            "deferredInteraction": 36,
+            "deferredBusy": 0,
+            "deferredNoIdle": 1
+          }
+        }
+      ],
+      "memory": {
+        "afterStartup": {
+          "point": "afterStartup",
+          "cdpHeap": {
+            "usedSize": 45717432,
+            "totalSize": 98791424
+          },
+          "domCounters": {
+            "documents": 3,
+            "nodes": 553,
+            "jsEventListeners": 99
+          },
+          "performanceMemory": {
+            "usedJSHeapSize": 56083767,
+            "totalJSHeapSize": 108973707,
+            "jsHeapSizeLimit": 4395630592
+          },
+          "bcoCaches": {
+            "budgetBytes": 314572800,
+            "totalBytes": 34330,
+            "pressureEvents": 0,
+            "evictions": 0,
+            "roomClears": 0,
+            "categories": [
+              {
+                "id": "menu",
+                "budgetBytes": 62914560,
+                "bytes": 0,
+                "caches": []
+              },
+              {
+                "id": "appearance",
+                "budgetBytes": 62914560,
+                "bytes": 34330,
+                "caches": [
+                  {
+                    "id": "menu-cache.appearance",
+                    "category": "appearance",
+                    "priority": 3,
+                    "scope": "room",
+                    "bytes": 33210,
+                    "entries": 2,
+                    "hits": 0,
+                    "misses": 2,
+                    "evictions": 0,
+                    "lastUsed": 1798620439219,
+                    "cleared": 0
+                  },
+                  {
+                    "id": "menu-cache.replaceAppearance",
+                    "category": "appearance",
+                    "priority": 3,
+                    "scope": "session",
+                    "bytes": 1120,
+                    "entries": 1,
+                    "hits": 809,
+                    "misses": 57,
+                    "evictions": 0,
+                    "lastUsed": 1798620439244,
+                    "cleared": 0
+                  }
+                ]
+              },
+              {
+                "id": "text",
+                "budgetBytes": 36700160,
+                "bytes": 0,
+                "caches": [
+                  {
+                    "id": "rendering-text.wrap",
+                    "category": "text",
+                    "priority": 3,
+                    "scope": "session",
+                    "bytes": 0,
+                    "entries": 0,
+                    "hits": 0,
+                    "misses": 0,
+                    "evictions": 0,
+                    "lastUsed": 1798620434992,
+                    "cleared": 0
+                  },
+                  {
+                    "id": "rendering-text.wrapSize",
+                    "category": "text",
+                    "priority": 3,
+                    "scope": "session",
+                    "bytes": 0,
+                    "entries": 0,
+                    "hits": 0,
+                    "misses": 0,
+                    "evictions": 0,
+                    "lastUsed": 1798620434992,
+                    "cleared": 0
+                  }
+                ]
+              },
+              {
+                "id": "images",
+                "budgetBytes": 115343360,
+                "bytes": 0,
+                "caches": [
+                  {
+                    "id": "image-warm.images",
+                    "category": "images",
+                    "priority": 1,
+                    "scope": "room",
+                    "bytes": 0,
+                    "entries": 0,
+                    "hits": 0,
+                    "misses": 0,
+                    "evictions": 0,
+                    "lastUsed": 1798620434996,
+                    "cleared": 0
+                  }
+                ]
+              },
+              {
+                "id": "warmup",
+                "budgetBytes": 36700160,
+                "bytes": 0,
+                "caches": []
+              }
+            ],
+            "browserMemory": {
+              "source": "performance.memory",
+              "usedJSHeapSize": 56083767,
+              "totalJSHeapSize": 108973707,
+              "jsHeapSizeLimit": 4395630592
+            }
+          }
+        },
+        "afterEquipCold": {
+          "point": "afterEquipCold",
+          "cdpHeap": {
+            "usedSize": 69755668,
+            "totalSize": 107442176
+          },
+          "domCounters": {
+            "documents": 3,
+            "nodes": 564,
+            "jsEventListeners": 99
+          },
+          "performanceMemory": {
+            "usedJSHeapSize": 80389574,
+            "totalJSHeapSize": 117637850,
+            "jsHeapSizeLimit": 4395630592
+          },
+          "bcoCaches": {
+            "budgetBytes": 314572800,
+            "totalBytes": 61214,
+            "pressureEvents": 0,
+            "evictions": 0,
+            "roomClears": 0,
+            "categories": [
+              {
+                "id": "menu",
+                "budgetBytes": 62914560,
+                "bytes": 0,
+                "caches": []
+              },
+              {
+                "id": "appearance",
+                "budgetBytes": 62914560,
+                "bytes": 61214,
+                "caches": [
+                  {
+                    "id": "menu-cache.appearance",
+                    "category": "appearance",
+                    "priority": 3,
+                    "scope": "room",
+                    "bytes": 60110,
+                    "entries": 3,
+                    "hits": 0,
+                    "misses": 3,
+                    "evictions": 0,
+                    "lastUsed": 1798620439967,
+                    "cleared": 0
+                  },
+                  {
+                    "id": "menu-cache.replaceAppearance",
+                    "category": "appearance",
+                    "priority": 3,
+                    "scope": "session",
+                    "bytes": 1104,
+                    "entries": 1,
+                    "hits": 4438,
+                    "misses": 58,
+                    "evictions": 0,
+                    "lastUsed": 1798620440033,
+                    "cleared": 0
+                  }
+                ]
+              },
+              {
+                "id": "text",
+                "budgetBytes": 36700160,
+                "bytes": 0,
+                "caches": [
+                  {
+                    "id": "rendering-text.wrap",
+                    "category": "text",
+                    "priority": 3,
+                    "scope": "session",
+                    "bytes": 0,
+                    "entries": 0,
+                    "hits": 0,
+                    "misses": 0,
+                    "evictions": 0,
+                    "lastUsed": 1798620434992,
+                    "cleared": 0
+                  },
+                  {
+                    "id": "rendering-text.wrapSize",
+                    "category": "text",
+                    "priority": 3,
+                    "scope": "session",
+                    "bytes": 0,
+                    "entries": 0,
+                    "hits": 0,
+                    "misses": 0,
+                    "evictions": 0,
+                    "lastUsed": 1798620434992,
+                    "cleared": 0
+                  }
+                ]
+              },
+              {
+                "id": "images",
+                "budgetBytes": 115343360,
+                "bytes": 0,
+                "caches": [
+                  {
+                    "id": "image-warm.images",
+                    "category": "images",
+                    "priority": 1,
+                    "scope": "room",
+                    "bytes": 0,
+                    "entries": 27,
+                    "hits": 0,
+                    "misses": 0,
+                    "evictions": 0,
+                    "lastUsed": 1798620444750,
+                    "cleared": 0
+                  }
+                ]
+              },
+              {
+                "id": "warmup",
+                "budgetBytes": 36700160,
+                "bytes": 0,
+                "caches": []
+              }
+            ],
+            "browserMemory": {
+              "source": "performance.memory",
+              "usedJSHeapSize": 80389574,
+              "totalJSHeapSize": 117637850,
+              "jsHeapSizeLimit": 4395630592
+            }
+          }
+        },
+        "afterWarmWait": {
+          "point": "afterWarmWait",
+          "cdpHeap": {
+            "usedSize": 43632204,
+            "totalSize": 107704320
+          },
+          "domCounters": {
+            "documents": 3,
+            "nodes": 564,
+            "jsEventListeners": 99
+          },
+          "performanceMemory": {
+            "usedJSHeapSize": 54260121,
+            "totalJSHeapSize": 117900057,
+            "jsHeapSizeLimit": 4395630592
+          },
+          "bcoCaches": {
+            "budgetBytes": 314572800,
+            "totalBytes": 61214,
+            "pressureEvents": 0,
+            "evictions": 0,
+            "roomClears": 0,
+            "categories": [
+              {
+                "id": "menu",
+                "budgetBytes": 62914560,
+                "bytes": 0,
+                "caches": []
+              },
+              {
+                "id": "appearance",
+                "budgetBytes": 62914560,
+                "bytes": 61214,
+                "caches": [
+                  {
+                    "id": "menu-cache.appearance",
+                    "category": "appearance",
+                    "priority": 3,
+                    "scope": "room",
+                    "bytes": 60110,
+                    "entries": 3,
+                    "hits": 0,
+                    "misses": 3,
+                    "evictions": 0,
+                    "lastUsed": 1798620439967,
+                    "cleared": 0
+                  },
+                  {
+                    "id": "menu-cache.replaceAppearance",
+                    "category": "appearance",
+                    "priority": 3,
+                    "scope": "session",
+                    "bytes": 1104,
+                    "entries": 1,
+                    "hits": 4438,
+                    "misses": 58,
+                    "evictions": 0,
+                    "lastUsed": 1798620440033,
+                    "cleared": 0
+                  }
+                ]
+              },
+              {
+                "id": "text",
+                "budgetBytes": 36700160,
+                "bytes": 0,
+                "caches": [
+                  {
+                    "id": "rendering-text.wrap",
+                    "category": "text",
+                    "priority": 3,
+                    "scope": "session",
+                    "bytes": 0,
+                    "entries": 0,
+                    "hits": 0,
+                    "misses": 0,
+                    "evictions": 0,
+                    "lastUsed": 1798620434992,
+                    "cleared": 0
+                  },
+                  {
+                    "id": "rendering-text.wrapSize",
+                    "category": "text",
+                    "priority": 3,
+                    "scope": "session",
+                    "bytes": 0,
+                    "entries": 0,
+                    "hits": 0,
+                    "misses": 0,
+                    "evictions": 0,
+                    "lastUsed": 1798620434992,
+                    "cleared": 0
+                  }
+                ]
+              },
+              {
+                "id": "images",
+                "budgetBytes": 115343360,
+                "bytes": 0,
+                "caches": [
+                  {
+                    "id": "image-warm.images",
+                    "category": "images",
+                    "priority": 1,
+                    "scope": "room",
+                    "bytes": 0,
+                    "entries": 27,
+                    "hits": 0,
+                    "misses": 0,
+                    "evictions": 0,
+                    "lastUsed": 1798620444750,
+                    "cleared": 0
+                  }
+                ]
+              },
+              {
+                "id": "warmup",
+                "budgetBytes": 36700160,
+                "bytes": 0,
+                "caches": []
+              }
+            ],
+            "browserMemory": {
+              "source": "performance.memory",
+              "usedJSHeapSize": 54260121,
+              "totalJSHeapSize": 117900057,
+              "jsHeapSizeLimit": 4395630592
+            }
+          }
+        },
+        "afterEquipWarm": {
+          "point": "afterEquipWarm",
+          "cdpHeap": {
+            "usedSize": 45180056,
+            "totalSize": 107704320
+          },
+          "domCounters": {
+            "documents": 3,
+            "nodes": 566,
+            "jsEventListeners": 99
+          },
+          "performanceMemory": {
+            "usedJSHeapSize": 55806161,
+            "totalJSHeapSize": 117900077,
+            "jsHeapSizeLimit": 4395630592
+          },
+          "bcoCaches": {
+            "budgetBytes": 314572800,
+            "totalBytes": 61214,
+            "pressureEvents": 0,
+            "evictions": 0,
+            "roomClears": 0,
+            "categories": [
+              {
+                "id": "menu",
+                "budgetBytes": 62914560,
+                "bytes": 0,
+                "caches": []
+              },
+              {
+                "id": "appearance",
+                "budgetBytes": 62914560,
+                "bytes": 61214,
+                "caches": [
+                  {
+                    "id": "menu-cache.appearance",
+                    "category": "appearance",
+                    "priority": 3,
+                    "scope": "room",
+                    "bytes": 60110,
+                    "entries": 3,
+                    "hits": 0,
+                    "misses": 3,
+                    "evictions": 0,
+                    "lastUsed": 1798620439967,
+                    "cleared": 0
+                  },
+                  {
+                    "id": "menu-cache.replaceAppearance",
+                    "category": "appearance",
+                    "priority": 3,
+                    "scope": "session",
+                    "bytes": 1104,
+                    "entries": 1,
+                    "hits": 7666,
+                    "misses": 58,
+                    "evictions": 0,
+                    "lastUsed": 1798620440033,
+                    "cleared": 0
+                  }
+                ]
+              },
+              {
+                "id": "text",
+                "budgetBytes": 36700160,
+                "bytes": 0,
+                "caches": [
+                  {
+                    "id": "rendering-text.wrap",
+                    "category": "text",
+                    "priority": 3,
+                    "scope": "session",
+                    "bytes": 0,
+                    "entries": 0,
+                    "hits": 0,
+                    "misses": 0,
+                    "evictions": 0,
+                    "lastUsed": 1798620434992,
+                    "cleared": 0
+                  },
+                  {
+                    "id": "rendering-text.wrapSize",
+                    "category": "text",
+                    "priority": 3,
+                    "scope": "session",
+                    "bytes": 0,
+                    "entries": 0,
+                    "hits": 0,
+                    "misses": 0,
+                    "evictions": 0,
+                    "lastUsed": 1798620434992,
+                    "cleared": 0
+                  }
+                ]
+              },
+              {
+                "id": "images",
+                "budgetBytes": 115343360,
+                "bytes": 0,
+                "caches": [
+                  {
+                    "id": "image-warm.images",
+                    "category": "images",
+                    "priority": 1,
+                    "scope": "room",
+                    "bytes": 0,
+                    "entries": 27,
+                    "hits": 0,
+                    "misses": 0,
+                    "evictions": 0,
+                    "lastUsed": 1798620457560,
+                    "cleared": 0
+                  }
+                ]
+              },
+              {
+                "id": "warmup",
+                "budgetBytes": 36700160,
+                "bytes": 0,
+                "caches": []
+              }
+            ],
+            "browserMemory": {
+              "source": "performance.memory",
+              "usedJSHeapSize": 55806161,
+              "totalJSHeapSize": 117900077,
+              "jsHeapSizeLimit": 4395630592
+            }
+          }
+        },
+        "afterDialogGrid": {
+          "point": "afterDialogGrid",
+          "cdpHeap": {
+            "usedSize": 68692780,
+            "totalSize": 107704320
+          },
+          "domCounters": {
+            "documents": 3,
+            "nodes": 566,
+            "jsEventListeners": 99
+          },
+          "performanceMemory": {
+            "usedJSHeapSize": 79319220,
+            "totalJSHeapSize": 117906976,
+            "jsHeapSizeLimit": 4395630592
+          },
+          "bcoCaches": {
+            "budgetBytes": 314572800,
+            "totalBytes": 61214,
+            "pressureEvents": 0,
+            "evictions": 0,
+            "roomClears": 0,
+            "categories": [
+              {
+                "id": "menu",
+                "budgetBytes": 62914560,
+                "bytes": 0,
+                "caches": []
+              },
+              {
+                "id": "appearance",
+                "budgetBytes": 62914560,
+                "bytes": 61214,
+                "caches": [
+                  {
+                    "id": "menu-cache.appearance",
+                    "category": "appearance",
+                    "priority": 3,
+                    "scope": "room",
+                    "bytes": 60110,
+                    "entries": 3,
+                    "hits": 0,
+                    "misses": 3,
+                    "evictions": 0,
+                    "lastUsed": 1798620439967,
+                    "cleared": 0
+                  },
+                  {
+                    "id": "menu-cache.replaceAppearance",
+                    "category": "appearance",
+                    "priority": 3,
+                    "scope": "session",
+                    "bytes": 1104,
+                    "entries": 1,
+                    "hits": 14338,
+                    "misses": 58,
+                    "evictions": 0,
+                    "lastUsed": 1798620440033,
+                    "cleared": 0
+                  }
+                ]
+              },
+              {
+                "id": "text",
+                "budgetBytes": 36700160,
+                "bytes": 0,
+                "caches": [
+                  {
+                    "id": "rendering-text.wrap",
+                    "category": "text",
+                    "priority": 3,
+                    "scope": "session",
+                    "bytes": 0,
+                    "entries": 0,
+                    "hits": 0,
+                    "misses": 0,
+                    "evictions": 0,
+                    "lastUsed": 1798620434992,
+                    "cleared": 0
+                  },
+                  {
+                    "id": "rendering-text.wrapSize",
+                    "category": "text",
+                    "priority": 3,
+                    "scope": "session",
+                    "bytes": 0,
+                    "entries": 0,
+                    "hits": 0,
+                    "misses": 0,
+                    "evictions": 0,
+                    "lastUsed": 1798620434992,
+                    "cleared": 0
+                  }
+                ]
+              },
+              {
+                "id": "images",
+                "budgetBytes": 115343360,
+                "bytes": 0,
+                "caches": [
+                  {
+                    "id": "image-warm.images",
+                    "category": "images",
+                    "priority": 1,
+                    "scope": "room",
+                    "bytes": 0,
+                    "entries": 27,
+                    "hits": 0,
+                    "misses": 0,
+                    "evictions": 0,
+                    "lastUsed": 1798620461771,
+                    "cleared": 0
+                  }
+                ]
+              },
+              {
+                "id": "warmup",
+                "budgetBytes": 36700160,
+                "bytes": 0,
+                "caches": []
+              }
+            ],
+            "browserMemory": {
+              "source": "performance.memory",
+              "usedJSHeapSize": 79319220,
+              "totalJSHeapSize": 117906976,
+              "jsHeapSizeLimit": 4395630592
+            }
+          }
+        },
+        "final": {
+          "point": "final",
+          "cdpHeap": {
+            "usedSize": 63984612,
+            "totalSize": 107704320
+          },
+          "domCounters": {
+            "documents": 3,
+            "nodes": 584,
+            "jsEventListeners": 99
+          },
+          "performanceMemory": {
+            "usedJSHeapSize": 74793975,
+            "totalJSHeapSize": 117909391,
+            "jsHeapSizeLimit": 4395630592
+          },
+          "bcoCaches": {
+            "budgetBytes": 314572800,
+            "totalBytes": 61214,
+            "pressureEvents": 0,
+            "evictions": 0,
+            "roomClears": 0,
+            "categories": [
+              {
+                "id": "menu",
+                "budgetBytes": 62914560,
+                "bytes": 0,
+                "caches": []
+              },
+              {
+                "id": "appearance",
+                "budgetBytes": 62914560,
+                "bytes": 61214,
+                "caches": [
+                  {
+                    "id": "menu-cache.appearance",
+                    "category": "appearance",
+                    "priority": 3,
+                    "scope": "room",
+                    "bytes": 60110,
+                    "entries": 3,
+                    "hits": 5,
+                    "misses": 3,
+                    "evictions": 0,
+                    "lastUsed": 1798620439967,
+                    "cleared": 0
+                  },
+                  {
+                    "id": "menu-cache.replaceAppearance",
+                    "category": "appearance",
+                    "priority": 3,
+                    "scope": "session",
+                    "bytes": 1104,
+                    "entries": 1,
+                    "hits": 19972,
+                    "misses": 58,
+                    "evictions": 0,
+                    "lastUsed": 1798620440033,
+                    "cleared": 0
+                  }
+                ]
+              },
+              {
+                "id": "text",
+                "budgetBytes": 36700160,
+                "bytes": 0,
+                "caches": [
+                  {
+                    "id": "rendering-text.wrap",
+                    "category": "text",
+                    "priority": 3,
+                    "scope": "session",
+                    "bytes": 0,
+                    "entries": 0,
+                    "hits": 0,
+                    "misses": 0,
+                    "evictions": 0,
+                    "lastUsed": 1798620434992,
+                    "cleared": 0
+                  },
+                  {
+                    "id": "rendering-text.wrapSize",
+                    "category": "text",
+                    "priority": 3,
+                    "scope": "session",
+                    "bytes": 0,
+                    "entries": 0,
+                    "hits": 0,
+                    "misses": 0,
+                    "evictions": 0,
+                    "lastUsed": 1798620434992,
+                    "cleared": 0
+                  }
+                ]
+              },
+              {
+                "id": "images",
+                "budgetBytes": 115343360,
+                "bytes": 0,
+                "caches": [
+                  {
+                    "id": "image-warm.images",
+                    "category": "images",
+                    "priority": 1,
+                    "scope": "room",
+                    "bytes": 0,
+                    "entries": 27,
+                    "hits": 0,
+                    "misses": 0,
+                    "evictions": 0,
+                    "lastUsed": 1798620463329,
+                    "cleared": 0
+                  }
+                ]
+              },
+              {
+                "id": "warmup",
+                "budgetBytes": 36700160,
+                "bytes": 0,
+                "caches": []
+              }
+            ],
+            "browserMemory": {
+              "source": "performance.memory",
+              "usedJSHeapSize": 74793975,
+              "totalJSHeapSize": 117909391,
+              "jsHeapSizeLimit": 4395630592
+            }
+          }
+        }
+      },
+      "longTasks": {
+        "supported": true,
+        "count": 56,
+        "totalMs": 4293,
+        "maxMs": 107
+      },
+      "errors": [],
+      "refreshProbe": {
+        "ok": true
+      },
+      "usableCloth": {
+        "ok": true,
+        "total": 134,
+        "usable": 131,
+        "rejected": 3,
+        "first": [
+          "RavenLeatherTop",
+          "SimpleStripeTShirt",
+          "CollegeOutfit1",
+          "MaidOutfit1",
+          "MaidOutfit2"
+        ]
+      },
+      "errorCount": 0,
+      "consoleWarningCount": 0
+    }
+  },
+  "warmingBenefit": {
+    "candidateWarmOff": {
+      "label": "v15-warm-off",
+      "warm": false,
+      "open": {
+        "count": 134,
+        "mode": "Cloth",
+        "buildMs": 28.5
+      },
+      "openWaitMs": 1017,
+      "warmWait": null,
+      "pages": {
+        "0": {
+          "before": {
+            "ok": true,
+            "offset": 0,
+            "visible": 9,
+            "loaded": 9,
+            "warmup": {
+              "status": "active",
+              "stats": {
+                "hookRegistered": true,
+                "started": true,
+                "unavailable": false,
+                "pending": 0,
+                "warmed": 0,
+                "loaded": 0,
+                "failed": 0,
+                "timedOut": 0,
+                "skippedExisting": 0,
+                "skippedBudget": 0,
+                "deferred": 0,
+                "errors": 0,
+                "estimatedLoadedBytes": 0,
+                "trackLimit": 256,
+                "tracked": 0,
+                "maxEstimatedBytes": 115343360,
+                "selectionPending": 27,
+                "selectionCancelled": 0,
+                "taskSlices": 0,
+                "maxTaskMs": 0,
+                "avgTaskMs": 0,
+                "budgetExceeded": 0,
+                "deferredInteraction": 0,
+                "deferredBusy": 0,
+                "deferredNoIdle": 0
+              }
+            }
+          },
+          "measure": {
+            "ok": true,
+            "drawError": null,
+            "offset": 0,
+            "visible": 9,
+            "loadedBefore": 9,
+            "triggered": 9,
+            "loadedAfter": 9,
+            "allLoaded": true,
+            "drawMs": 1.7,
+            "timeToVisibleLoadedMs": 1.7
+          }
+        },
+        "9": {
+          "before": {
+            "ok": true,
+            "offset": 9,
+            "visible": 9,
+            "loaded": 0,
+            "warmup": {
+              "status": "active",
+              "stats": {
+                "hookRegistered": true,
+                "started": true,
+                "unavailable": false,
+                "pending": 0,
+                "warmed": 0,
+                "loaded": 0,
+                "failed": 0,
+                "timedOut": 0,
+                "skippedExisting": 0,
+                "skippedBudget": 0,
+                "deferred": 0,
+                "errors": 0,
+                "estimatedLoadedBytes": 0,
+                "trackLimit": 256,
+                "tracked": 0,
+                "maxEstimatedBytes": 115343360,
+                "selectionPending": 27,
+                "selectionCancelled": 0,
+                "taskSlices": 0,
+                "maxTaskMs": 0,
+                "avgTaskMs": 0,
+                "budgetExceeded": 0,
+                "deferredInteraction": 0,
+                "deferredBusy": 0,
+                "deferredNoIdle": 0
+              }
+            }
+          },
+          "measure": {
+            "ok": true,
+            "drawError": null,
+            "offset": 9,
+            "visible": 9,
+            "loadedBefore": 0,
+            "triggered": 9,
+            "loadedAfter": 9,
+            "allLoaded": true,
+            "drawMs": 10.8,
+            "timeToVisibleLoadedMs": 707.5
+          }
+        },
+        "18": {
+          "before": {
+            "ok": true,
+            "offset": 18,
+            "visible": 9,
+            "loaded": 0,
+            "warmup": {
+              "status": "active",
+              "stats": {
+                "hookRegistered": true,
+                "started": true,
+                "unavailable": false,
+                "pending": 0,
+                "warmed": 0,
+                "loaded": 0,
+                "failed": 0,
+                "timedOut": 0,
+                "skippedExisting": 0,
+                "skippedBudget": 0,
+                "deferred": 0,
+                "errors": 0,
+                "estimatedLoadedBytes": 0,
+                "trackLimit": 256,
+                "tracked": 0,
+                "maxEstimatedBytes": 115343360,
+                "selectionPending": 27,
+                "selectionCancelled": 0,
+                "taskSlices": 0,
+                "maxTaskMs": 0,
+                "avgTaskMs": 0,
+                "budgetExceeded": 0,
+                "deferredInteraction": 0,
+                "deferredBusy": 0,
+                "deferredNoIdle": 0
+              }
+            }
+          },
+          "measure": {
+            "ok": true,
+            "drawError": null,
+            "offset": 18,
+            "visible": 9,
+            "loadedBefore": 0,
+            "triggered": 9,
+            "loadedAfter": 9,
+            "allLoaded": true,
+            "drawMs": 6.1,
+            "timeToVisibleLoadedMs": 693.3
+          }
+        }
+      },
+      "errorCount": 0
+    },
+    "candidateWarmOn": {
+      "label": "v15-warm-on",
+      "warm": true,
+      "open": {
+        "count": 134,
+        "mode": "Cloth",
+        "buildMs": 26.2
+      },
+      "openWaitMs": null,
+      "warmWait": {
+        "waitedMs": 8265,
+        "page0LoadedAtMs": 776,
+        "pending": 27,
+        "progressed": 0,
+        "done": 0,
+        "timedOut": false,
+        "stalled": true,
+        "stats": {
+          "hookRegistered": true,
+          "started": true,
+          "unavailable": false,
+          "pending": 0,
+          "warmed": 0,
+          "loaded": 0,
+          "failed": 0,
+          "timedOut": 0,
+          "skippedExisting": 0,
+          "skippedBudget": 0,
+          "deferred": 1,
+          "errors": 0,
+          "estimatedLoadedBytes": 0,
+          "trackLimit": 256,
+          "tracked": 0,
+          "maxEstimatedBytes": 115343360,
+          "selectionPending": 27,
+          "selectionCancelled": 0,
+          "taskSlices": 0,
+          "maxTaskMs": 0,
+          "avgTaskMs": 0,
+          "budgetExceeded": 0,
+          "deferredInteraction": 0,
+          "deferredBusy": 0,
+          "deferredNoIdle": 1
+        }
+      },
+      "pages": {
+        "0": {
+          "before": {
+            "ok": true,
+            "offset": 0,
+            "visible": 9,
+            "loaded": 9,
+            "warmup": {
+              "status": "active",
+              "stats": {
+                "hookRegistered": true,
+                "started": true,
+                "unavailable": false,
+                "pending": 0,
+                "warmed": 0,
+                "loaded": 0,
+                "failed": 0,
+                "timedOut": 0,
+                "skippedExisting": 0,
+                "skippedBudget": 0,
+                "deferred": 1,
+                "errors": 0,
+                "estimatedLoadedBytes": 0,
+                "trackLimit": 256,
+                "tracked": 0,
+                "maxEstimatedBytes": 115343360,
+                "selectionPending": 27,
+                "selectionCancelled": 0,
+                "taskSlices": 0,
+                "maxTaskMs": 0,
+                "avgTaskMs": 0,
+                "budgetExceeded": 0,
+                "deferredInteraction": 0,
+                "deferredBusy": 0,
+                "deferredNoIdle": 1
+              }
+            }
+          },
+          "measure": {
+            "ok": true,
+            "drawError": null,
+            "offset": 0,
+            "visible": 9,
+            "loadedBefore": 9,
+            "triggered": 9,
+            "loadedAfter": 9,
+            "allLoaded": true,
+            "drawMs": 2.3,
+            "timeToVisibleLoadedMs": 2.4
+          }
+        },
+        "9": {
+          "before": {
+            "ok": true,
+            "offset": 9,
+            "visible": 9,
+            "loaded": 0,
+            "warmup": {
+              "status": "active",
+              "stats": {
+                "hookRegistered": true,
+                "started": true,
+                "unavailable": false,
+                "pending": 0,
+                "warmed": 0,
+                "loaded": 0,
+                "failed": 0,
+                "timedOut": 0,
+                "skippedExisting": 0,
+                "skippedBudget": 0,
+                "deferred": 1,
+                "errors": 0,
+                "estimatedLoadedBytes": 0,
+                "trackLimit": 256,
+                "tracked": 0,
+                "maxEstimatedBytes": 115343360,
+                "selectionPending": 27,
+                "selectionCancelled": 0,
+                "taskSlices": 0,
+                "maxTaskMs": 0,
+                "avgTaskMs": 0,
+                "budgetExceeded": 0,
+                "deferredInteraction": 0,
+                "deferredBusy": 0,
+                "deferredNoIdle": 1
+              }
+            }
+          },
+          "measure": {
+            "ok": true,
+            "drawError": null,
+            "offset": 9,
+            "visible": 9,
+            "loadedBefore": 0,
+            "triggered": 9,
+            "loadedAfter": 9,
+            "allLoaded": true,
+            "drawMs": 10.2,
+            "timeToVisibleLoadedMs": 818.7
+          }
+        },
+        "18": {
+          "before": {
+            "ok": true,
+            "offset": 18,
+            "visible": 9,
+            "loaded": 0,
+            "warmup": {
+              "status": "active",
+              "stats": {
+                "hookRegistered": true,
+                "started": true,
+                "unavailable": false,
+                "pending": 0,
+                "warmed": 0,
+                "loaded": 0,
+                "failed": 0,
+                "timedOut": 0,
+                "skippedExisting": 0,
+                "skippedBudget": 0,
+                "deferred": 1,
+                "errors": 0,
+                "estimatedLoadedBytes": 0,
+                "trackLimit": 256,
+                "tracked": 0,
+                "maxEstimatedBytes": 115343360,
+                "selectionPending": 27,
+                "selectionCancelled": 0,
+                "taskSlices": 0,
+                "maxTaskMs": 0,
+                "avgTaskMs": 0,
+                "budgetExceeded": 0,
+                "deferredInteraction": 0,
+                "deferredBusy": 0,
+                "deferredNoIdle": 1
+              }
+            }
+          },
+          "measure": {
+            "ok": true,
+            "drawError": null,
+            "offset": 18,
+            "visible": 9,
+            "loadedBefore": 0,
+            "triggered": 9,
+            "loadedAfter": 9,
+            "allLoaded": true,
+            "drawMs": 6.3,
+            "timeToVisibleLoadedMs": 623
+          }
+        }
+      },
+      "errorCount": 0
+    }
+  },
+  "finishedAt": "2026-12-30T08:48:22.239Z"
+}

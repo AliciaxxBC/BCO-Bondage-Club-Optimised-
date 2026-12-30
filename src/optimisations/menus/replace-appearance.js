@@ -33,6 +33,7 @@
  * errors propagate unchanged.
  */
 import { CACHE_CATEGORIES, CACHE_PRIORITIES } from '../../shared/cache-manager.js';
+import { targetIsExclusive } from './compat-gate.js';
 
 /** Hook target name. */
 export const REPLACE_APPEARANCE_TARGET = 'InventoryReplaceAppearance';
@@ -68,7 +69,9 @@ function itemsAreValid(items, assetTable) {
 }
 
 /**
- * Fast hit check for the exact item references stored in a snapshot:
+ * Fast hit check for one snapshot side (incoming items or helper Appearance),
+ * combining reference comparison and normalization validation in one pass:
+ * - every item is the exact same object in the same order as the snapshot;
  * - every item's `Asset` reference is unchanged (so validity against the
  *   unchanged snapshot Asset table still holds without an O(Asset) scan);
  * - every normalization branch in R135 `InventoryWearItems` would be skipped,
@@ -76,37 +79,33 @@ function itemsAreValid(items, assetTable) {
  *
  * Used on both the incoming items and the helper's current `Appearance`
  * (mandatory fallback items are part of the rebuild too), so an in-place
- * mutation of either group cannot take the fast path.
+ * mutation of either group cannot take the fast path. Any mismatch returns
+ * false and the base function runs unchanged.
  *
  * @param {unknown[]} items
- * @param {unknown[]} assets
+ * @param {unknown[]} snapshotInput
+ * @param {unknown[]} snapshotAssets
  * @returns {boolean}
  */
-function itemsAreNormalizedWithAssets(items, assets) {
-  if (!Array.isArray(items) || !Array.isArray(assets) || items.length !== assets.length) return false;
+function snapshotMatchesItems(items, snapshotInput, snapshotAssets) {
+  if (
+    !Array.isArray(items) ||
+    items.length !== snapshotInput.length ||
+    items.length !== snapshotAssets.length
+  ) {
+    return false;
+  }
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
+    if (item !== snapshotInput[i]) return false;
     if (!isObject(item)) return false;
-    if (item.Asset !== assets[i]) return false;
+    if (item.Asset !== snapshotAssets[i]) return false;
     if (!isObject(item.Property)) return false;
     if (!Array.isArray(item.Color)) return false;
-    if (typeof item.Difficulty !== 'number' || !Number.isFinite(item.Difficulty)) return false;
-    if (!(item.Craft === undefined || isObject(item.Craft))) return false;
-  }
-  return true;
-}
-
-/**
- * Same references, same length, same order.
- *
- * @param {unknown[] | undefined} left
- * @param {unknown[] | undefined} right
- * @returns {boolean}
- */
-function sameRefs(left, right) {
-  if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) return false;
-  for (let i = 0; i < left.length; i++) {
-    if (left[i] !== right[i]) return false;
+    const difficulty = item.Difficulty;
+    if (typeof difficulty !== 'number' || !Number.isFinite(difficulty)) return false;
+    const craft = item.Craft;
+    if (!(craft === undefined || isObject(craft))) return false;
   }
   return true;
 }
@@ -118,9 +117,13 @@ const CACHE_SCOPE = 'session';
 /**
  * Create the `InventoryReplaceAppearance` helper fast-path controller.
  *
- * @param {{ win?: any, cacheManager?: any }} [options]
+ * @param {{ win?: any, cacheManager?: any, compat?: any }} [options]
  */
-export function createReplaceAppearanceController({ win = null, cacheManager = null } = {}) {
+export function createReplaceAppearanceController({
+  win = null,
+  cacheManager = null,
+  compat = null,
+} = {}) {
   /**
    * Per-helper snapshot from the last successful base call. `assetTable`,
    * length and first/last anchors guard the cached validity of the item Asset
@@ -221,7 +224,8 @@ export function createReplaceAppearanceController({ win = null, cacheManager = n
           Array.isArray(C.Appearance) &&
           (options === undefined || options === null) &&
           Array.isArray(items) &&
-          Array.isArray(assetTable)
+          Array.isArray(assetTable) &&
+          targetIsExclusive(compat, REPLACE_APPEARANCE_TARGET)
         ) {
           const snapshot = helperSnapshots.get(C);
           if (
@@ -230,10 +234,8 @@ export function createReplaceAppearanceController({ win = null, cacheManager = n
             snapshot.assetLength === assetTable.length &&
             snapshot.assetFirst === assetTable[0] &&
             snapshot.assetLast === assetTable[assetTable.length - 1] &&
-            sameRefs(snapshot.input, items) &&
-            sameRefs(snapshot.output, C.Appearance) &&
-            itemsAreNormalizedWithAssets(items, snapshot.assets) &&
-            itemsAreNormalizedWithAssets(C.Appearance, snapshot.outputAssets)
+            snapshotMatchesItems(items, snapshot.input, snapshot.assets) &&
+            snapshotMatchesItems(C.Appearance, snapshot.output, snapshot.outputAssets)
           ) {
             fastPathHits += 1;
             return undefined;

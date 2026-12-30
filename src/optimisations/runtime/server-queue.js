@@ -21,6 +21,7 @@
 
 /** Hook target name. */
 import { readServerSendQueue } from '../../shared/server-queue.js';
+import { targetIsExclusive } from '../../shared/addon-compat.js';
 
 /** Hook target name. */
 export const SERVER_QUEUE_PROCESS_TARGET = 'ServerSendQueueProcess';
@@ -53,13 +54,30 @@ export function readSendQueue(win) {
  *   the cached lexical queue, then to delegating to the base function.
  * - The skip rule is unchanged: skip only when the queue is readable and has
  *   length 0; otherwise call `next(args)` exactly once.
+ * - v1.5 compatibility gate: when an optional `compat` service
+ *   (`ctx.compat`, `isTargetExclusive(target)`) is present, the skip is only
+ *   taken when the service reports no other mod hooks this target. When the
+ *   service is absent (unit tests), throws, or reports an external hook, the
+ *   hook delegates to `next(args)` once so the other addon's hook chain still
+ *   runs. BCO never inspects or changes the queue in that case either.
  *
- * @param {{ win: any, diagnostics?: any }} deps
+ * @param {{ win: any, diagnostics?: any, compat?: any }} deps
  */
-export function createQueuePumpSkipper({ win, diagnostics }) {
+export function createQueuePumpSkipper({ win, diagnostics, compat = null }) {
   let skipped = 0;
   let basePumps = 0;
   let disposed = false;
+
+  /**
+   * True when BCO may skip the idle base pump. Uses the shared compatibility
+   * gate: with no compat service the historical skip rule applies; a present
+   * service must report the target as exclusive, and errors delegate.
+   *
+   * @returns {boolean}
+   */
+  function fastPathAllowed() {
+    return targetIsExclusive(compat, SERVER_QUEUE_PROCESS_TARGET);
+  }
 
   /** Bound once; null when diagnostics has no counter. */
   let counter = null;
@@ -138,7 +156,7 @@ export function createQueuePumpSkipper({ win, diagnostics }) {
      * @param {(args: unknown[]) => unknown} next
      */
     hook(args, next) {
-      if (!disposed) {
+      if (!disposed && fastPathAllowed()) {
         const queue = readQueue();
         if (queue !== null && queue.length === 0) {
           skipped += 1;
@@ -175,7 +193,11 @@ export function createRuntimeModule() {
     init(ctx) {
       try {
         if (skipper) skipper.dispose();
-        skipper = createQueuePumpSkipper({ win: ctx.win, diagnostics: ctx.diagnostics });
+        skipper = createQueuePumpSkipper({
+          win: ctx.win,
+          diagnostics: ctx.diagnostics,
+          compat: ctx.compat || null,
+        });
         const instance = skipper;
         hookRegistered =
           ctx.hook(SERVER_QUEUE_PROCESS_TARGET, RUNTIME_QUEUE_PRIORITY, instance.hook) === true;

@@ -36,12 +36,24 @@ const BASE_STATS = {
   trackLimit: BCO_LIMITS.IMAGE_WARM_MAX_ENTRIES,
   tracked: 0,
   maxEstimatedBytes: BCO_LIMITS.IMAGE_WARM_MAX_ESTIMATED_BYTES,
+  selectionPending: 0,
+  selectionCancelled: 0,
+  taskSlices: 0,
+  maxTaskMs: 0,
+  avgTaskMs: 0,
+  budgetExceeded: 0,
+  deferredInteraction: 0,
+  deferredBusy: 0,
+  deferredNoIdle: 0,
 };
 
 function makeController(overrides = {}) {
   const stats = { ...BASE_STATS, ...(overrides.stats || {}) };
   return {
-    enqueue: vi.fn((urls) => (overrides.enqueueResult !== undefined ? overrides.enqueueResult : urls.length)),
+    requestSelection: vi.fn((request) =>
+      overrides.requestResult !== undefined ? overrides.requestResult : true,
+    ),
+    enqueue: vi.fn(),
     start: vi.fn(),
     clearPending: vi.fn(),
     dispose: vi.fn(),
@@ -204,12 +216,12 @@ describe('warmup hook behaviour', () => {
 
     const baseResult = { ok: true };
     let received = null;
+    const thisArg = { token: 'this' };
     const base = vi.fn(function (...receivedArgs) {
       expect(this).toBe(thisArg);
       received = receivedArgs;
       return baseResult;
     });
-    const thisArg = { token: 'this' };
     const args = [{ CharacterID: 'C' }, { Name: 'Cloth' }, true];
     const result = invoke(callback, args, base, thisArg);
 
@@ -219,53 +231,88 @@ describe('warmup hook behaviour', () => {
     expect(module.getStats().hookRegistered).toBe(true);
   });
 
-  it('runs warming only after the base returns, with selection order and a single start', () => {
+  it('records a selection request after the base returns and does no synchronous URL work', () => {
     const win = makeWin();
     const order = [];
     const controller = makeController();
-    controller.enqueue = vi.fn((urls) => {
-      order.push('enqueue');
-      return urls.length;
+    controller.requestSelection = vi.fn((request) => {
+      order.push('requestSelection');
+      void request;
+      return true;
     });
-    controller.start = vi.fn(() => order.push('start'));
     mocks.factory = () => controller;
 
     const { ctx, hooks } = createCtx(win);
     const module = createWarmupModule();
     module.init(ctx);
     const callback = hooks.DialogInventoryBuild.callback;
+    const C = { CharacterID: 'C1' };
+    const focusGroup = { Name: 'Cloth' };
     const base = vi.fn(() => {
       order.push('base');
+      win.DialogInventory = [
+        { Asset: makeAsset('Hoodie') },
+        { Asset: makeAsset('Dress', { groupName: 'ClothLower' }) },
+      ];
       return 'result';
     });
 
-    const result = invoke(callback, [{ CharacterID: 'C1' }], base);
+    const result = invoke(callback, [C, focusGroup, false], base);
     expect(result).toBe('result');
     expect(base).toHaveBeenCalledTimes(1);
-    expect(order).toEqual(['base', 'enqueue', 'start']);
-    expect(controller.enqueue).toHaveBeenCalledTimes(1);
-    expect(controller.enqueue).toHaveBeenCalledWith([
-      'Assets/Female3DCG/Cloth/Preview/Hoodie.png',
-      'Assets/Female3DCG/ClothLower/Preview/Dress.png',
-    ]);
-    expect(controller.start).toHaveBeenCalledTimes(1);
+    expect(order).toEqual(['base', 'requestSelection']);
+    expect(controller.requestSelection).toHaveBeenCalledTimes(1);
+    expect(controller.requestSelection).toHaveBeenCalledWith({
+      C,
+      items: win.DialogInventory,
+      focusGroup: 'Cloth',
+    });
+    // No synchronous preview path, hidden check, enqueue or start.
+    expect(win.AssetGetPreviewPath).not.toHaveBeenCalled();
+    expect(win.CharacterAppearanceItemIsHidden).not.toHaveBeenCalled();
+    expect(controller.enqueue).not.toHaveBeenCalled();
+    expect(controller.start).not.toHaveBeenCalled();
   });
 
-  it('does not call start when the controller adds no new URLs', () => {
+  it('accepts a string focus group and uses null when it is missing or unreadable', () => {
     const win = makeWin();
-    const controller = makeController({ enqueueResult: 0 });
+    const controller = makeController();
     mocks.factory = () => controller;
     const { ctx, hooks } = createCtx(win);
     const module = createWarmupModule();
     module.init(ctx);
+    const callback = hooks.DialogInventoryBuild.callback;
 
-    const result = invoke(hooks.DialogInventoryBuild.callback, [{}], () => 'ok');
+    invoke(callback, [{ CharacterID: 'C' }, 'Cloth'], () => undefined);
+    expect(controller.requestSelection).toHaveBeenLastCalledWith({
+      C: { CharacterID: 'C' },
+      items: win.DialogInventory,
+      focusGroup: 'Cloth',
+    });
+
+    invoke(callback, [{ CharacterID: 'C' }], () => undefined);
+    expect(controller.requestSelection).toHaveBeenLastCalledWith({
+      C: { CharacterID: 'C' },
+      items: win.DialogInventory,
+      focusGroup: null,
+    });
+
+    const hostileGroup = {};
+    Object.defineProperty(hostileGroup, 'Name', {
+      get() {
+        throw new Error('group name failed');
+      },
+    });
+    const result = invoke(callback, [{ CharacterID: 'C' }, hostileGroup], () => 'ok');
     expect(result).toBe('ok');
-    expect(controller.enqueue).toHaveBeenCalledTimes(1);
-    expect(controller.start).not.toHaveBeenCalled();
+    expect(controller.requestSelection).toHaveBeenLastCalledWith({
+      C: { CharacterID: 'C' },
+      items: win.DialogInventory,
+      focusGroup: null,
+    });
   });
 
-  it('does not warm when DialogInventory is empty or not an array', () => {
+  it('does not request selection when DialogInventory is empty or not an array', () => {
     for (const bad of [[], null, undefined, {}, 'nope']) {
       const win = makeWin({ DialogInventory: bad });
       mocks.calls.length = 0;
@@ -276,12 +323,11 @@ describe('warmup hook behaviour', () => {
       module.init(ctx);
       const result = invoke(hooks.DialogInventoryBuild.callback, [{}], () => 'r');
       expect(result).toBe('r');
-      expect(controller.enqueue).not.toHaveBeenCalled();
-      expect(controller.start).not.toHaveBeenCalled();
+      expect(controller.requestSelection).not.toHaveBeenCalled();
     }
   });
 
-  it('only warms on the Character/Appearance screen', () => {
+  it('only requests selection on the Character/Appearance screen', () => {
     for (const overrides of [
       { CurrentModule: 'Room', CurrentScreen: 'Appearance' },
       { CurrentModule: 'Character', CurrentScreen: 'Wardrobe' },
@@ -296,67 +342,22 @@ describe('warmup hook behaviour', () => {
       module.init(ctx);
       const result = invoke(hooks.DialogInventoryBuild.callback, [{}], () => 'r');
       expect(result).toBe('r');
-      expect(controller.enqueue).not.toHaveBeenCalled();
+      expect(controller.requestSelection).not.toHaveBeenCalled();
     }
   });
 
-  it('skips warming when AssetGetPreviewPath or the inventory helper is unavailable', () => {
-    const winMissingHelper = makeWin({ AssetGetPreviewPath: undefined });
-    const controllerA = makeController();
-    mocks.factory = () => controllerA;
-    const envA = createCtx(winMissingHelper);
-    const moduleA = createWarmupModule();
-    moduleA.init(envA.ctx);
-    expect(invoke(envA.hooks.DialogInventoryBuild.callback, [{}], () => 'a')).toBe('a');
-    expect(controllerA.enqueue).not.toHaveBeenCalled();
-
-    const winMissingHidden = makeWin({ CharacterAppearanceItemIsHidden: undefined });
-    const controllerB = makeController();
-    mocks.factory = () => controllerB;
-    const envB = createCtx(winMissingHidden);
-    const moduleB = createWarmupModule();
-    moduleB.init(envB.ctx);
-    expect(invoke(envB.hooks.DialogInventoryBuild.callback, [{}], () => 'b')).toBe('b');
-    expect(controllerB.enqueue).toHaveBeenCalledTimes(1);
-  });
-
-  it('skips hidden items in the hook selection', () => {
-    const win = makeWin({
-      DialogInventory: [
-        { Asset: makeAsset('Hidden') },
-        { Asset: makeAsset('Visible') },
-      ],
-      CharacterAppearanceItemIsHidden: vi.fn((name) => name === 'Hidden'),
-    });
+  it('skips the request when AssetGetPreviewPath is unavailable', () => {
+    const win = makeWin({ AssetGetPreviewPath: undefined });
     const controller = makeController();
     mocks.factory = () => controller;
     const { ctx, hooks } = createCtx(win);
     const module = createWarmupModule();
     module.init(ctx);
-    invoke(hooks.DialogInventoryBuild.callback, [{}], () => undefined);
-    expect(controller.enqueue).toHaveBeenCalledWith([
-      'Assets/Female3DCG/Cloth/Preview/Visible.png',
-    ]);
+    expect(invoke(hooks.DialogInventoryBuild.callback, [{}], () => 'a')).toBe('a');
+    expect(controller.requestSelection).not.toHaveBeenCalled();
   });
 
-  it('caps a large dialog to IMAGE_WARM_MAX_PER_BUILD URLs', () => {
-    const win = makeWin({
-      DialogInventory: Array.from({ length: 60 }, (_, index) => ({
-        Asset: makeAsset(`Item${index}`),
-      })),
-    });
-    const controller = makeController();
-    mocks.factory = () => controller;
-    const { ctx, hooks } = createCtx(win);
-    const module = createWarmupModule();
-    module.init(ctx);
-    invoke(hooks.DialogInventoryBuild.callback, [{}], () => undefined);
-    const urls = controller.enqueue.mock.calls[0][0];
-    expect(urls).toHaveLength(BCO_LIMITS.IMAGE_WARM_MAX_PER_BUILD);
-    expect(urls[0]).toBe('Assets/Female3DCG/Cloth/Preview/Item0.png');
-  });
-
-  it('propagates base errors unchanged and does not warm', () => {
+  it('propagates base errors unchanged and does not request selection', () => {
     const win = makeWin();
     const controller = makeController();
     mocks.factory = () => controller;
@@ -369,15 +370,14 @@ describe('warmup hook behaviour', () => {
     });
     expect(() => invoke(hooks.DialogInventoryBuild.callback, [{}], base)).toThrow(baseError);
     expect(base).toHaveBeenCalledTimes(1);
-    expect(controller.enqueue).not.toHaveBeenCalled();
-    expect(controller.start).not.toHaveBeenCalled();
+    expect(controller.requestSelection).not.toHaveBeenCalled();
   });
 
-  it('swallows its own selection/enqueue errors and returns the base result', () => {
+  it('swallows its own selection-request errors and returns the base result', () => {
     const win = makeWin();
     const controller = makeController();
-    controller.enqueue = vi.fn(() => {
-      throw new Error('enqueue failed');
+    controller.requestSelection = vi.fn(() => {
+      throw new Error('request failed');
     });
     mocks.factory = () => controller;
     const { ctx, hooks } = createCtx(win);
@@ -386,7 +386,7 @@ describe('warmup hook behaviour', () => {
 
     const result = invoke(hooks.DialogInventoryBuild.callback, [{}], () => 'base-result');
     expect(result).toBe('base-result');
-    expect(controller.start).not.toHaveBeenCalled();
+    expect(controller.requestSelection).toHaveBeenCalledTimes(1);
   });
 
   it('tolerates hostile game getters after the base call', () => {
@@ -403,7 +403,7 @@ describe('warmup hook behaviour', () => {
     const module = createWarmupModule();
     module.init(ctx);
     expect(invoke(hooks.DialogInventoryBuild.callback, [{}], () => 'ok')).toBe('ok');
-    expect(controller.enqueue).not.toHaveBeenCalled();
+    expect(controller.requestSelection).not.toHaveBeenCalled();
   });
 
   it('does not touch a controller that was disposed during the base call', () => {
@@ -420,12 +420,12 @@ describe('warmup hook behaviour', () => {
     });
     expect(result).toBe('after-dispose');
     expect(controller.dispose).toHaveBeenCalledTimes(1);
-    expect(controller.enqueue).not.toHaveBeenCalled();
+    expect(controller.requestSelection).not.toHaveBeenCalled();
   });
 });
 
 describe('warmup lifecycle and stats', () => {
-  it('clearCache clears pending warm URLs without disposing the controller', () => {
+  it('clearCache clears pending warm work without disposing the controller', () => {
     const win = makeWin();
     const controller = makeController();
     mocks.factory = () => controller;
@@ -488,15 +488,14 @@ describe('warmup lifecycle and stats', () => {
     expect(second.dispose).not.toHaveBeenCalled();
     expect(module.getStats().hookRegistered).toBe(true);
 
-    // A stale hook callback reference also must not enqueue to the new controller.
+    // A stale hook callback reference also must not request selection on the new controller.
     invoke(firstCallback, [{}], () => 'stale');
-    expect(first.enqueue).not.toHaveBeenCalled();
-    expect(second.enqueue).not.toHaveBeenCalled();
+    expect(first.requestSelection).not.toHaveBeenCalled();
+    expect(second.requestSelection).not.toHaveBeenCalled();
 
     // New callback drives the new controller.
     invoke(hooks.DialogInventoryBuild.callback, [{}], () => 'fresh');
-    expect(second.enqueue).toHaveBeenCalledTimes(1);
-    expect(second.start).toHaveBeenCalledTimes(1);
+    expect(second.requestSelection).toHaveBeenCalledTimes(1);
   });
 
   it('getStats spreads controller stats with hookRegistered and tolerates failures', () => {
@@ -508,21 +507,7 @@ describe('warmup lifecycle and stats', () => {
     module.init(ctx);
     expect(module.getStats()).toEqual({
       hookRegistered: true,
-      started: false,
-      unavailable: false,
-      pending: 0,
-      warmed: 0,
-      loaded: 0,
-      failed: 0,
-      timedOut: 0,
-      skippedExisting: 0,
-      skippedBudget: 0,
-      deferred: 0,
-      errors: 0,
-      estimatedLoadedBytes: 0,
-      trackLimit: BCO_LIMITS.IMAGE_WARM_MAX_ENTRIES,
-      tracked: 0,
-      maxEstimatedBytes: BCO_LIMITS.IMAGE_WARM_MAX_ESTIMATED_BYTES,
+      ...BASE_STATS,
     });
 
     controller.getStats = vi.fn(() => {

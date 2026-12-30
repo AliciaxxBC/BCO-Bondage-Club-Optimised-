@@ -4,7 +4,7 @@
  * This file is owned by the lead integrator. Modules may import it read-only.
  * `BCO_VERSION` must match package.json (scripts/build.mjs enforces this).
  */
-export const BCO_VERSION = '1.4.0';
+export const BCO_VERSION = '1.5.0';
 export const BCO_NAME = 'BCO';
 export const BCO_FULL_NAME = 'Bondage Club Optimised';
 export const BCO_REPOSITORY = 'https://github.com/AliciaxxBC/BCO-Bondage-Club-Optimised-';
@@ -76,8 +76,22 @@ export const BCO_LIMITS = Object.freeze({
   IMAGE_WARM_MAX_PER_BUILD: 27,
   /** Cap (bytes) for estimated decoded bytes of tracked warmed images. */
   IMAGE_WARM_MAX_ESTIMATED_BYTES: 110 * 1024 * 1024,
+  /** Defensive maximum accepted length of a preview URL passed to warming. */
+  IMAGE_WARM_MAX_URL_LENGTH: 1024,
+  /** Defensive maximum length of a constructed preview URL accepted by selection. */
+  IMAGE_WARM_MAX_PREVIEW_URL_LENGTH: 512,
   /** requestIdleCallback timeout (ms) for one image warming step. */
   IMAGE_WARM_IDLE_TIMEOUT_MS: 2000,
+  /** Soft target (ms) of main-thread work per warm-up idle slice. */
+  WARMUP_TASK_BUDGET_MS: 4,
+  /** Minimum remaining idle time (ms) before a warm-up slice may start. */
+  WARMUP_IDLE_MIN_REMAINING_MS: 1,
+  /** Maximum preview candidates inspected per selection slice (adaptive: 1..N). */
+  WARMUP_SELECT_BATCH_ITEMS: 8,
+  /** Quiet time (ms) after the last user input before warm-up may run. */
+  WARMUP_INTERACTION_QUIET_MS: 750,
+  /** Maximum age (ms) of the addon-hook compatibility cache before a lazy refresh. */
+  ADDON_COMPAT_REFRESH_MS: 2000,
   /** Retry delay (ms) while a screen is loading. */
   IMAGE_WARM_BUSY_RETRY_MS: 750,
   /** Recheck delay (ms) while the previous warmed image is still decoding. */

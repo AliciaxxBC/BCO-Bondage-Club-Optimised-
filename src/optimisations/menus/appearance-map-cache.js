@@ -42,6 +42,7 @@
 
 import { BCO_LIMITS } from '../../shared/constants.js';
 import { CACHE_CATEGORIES, CACHE_PRIORITIES } from '../../shared/cache-manager.js';
+import { targetIsExclusive } from './compat-gate.js';
 
 /** Hook target name. */
 export const APPEARANCE_MAP_TARGET = 'AssetGetAllAppearanceForCharacter';
@@ -152,12 +153,13 @@ function computeKey(win, char) {
 /**
  * Create the `AssetGetAllAppearanceForCharacter` cache controller.
  *
- * @param {{ win?: any, limit?: number, cacheManager?: any }} [options]
+ * @param {{ win?: any, limit?: number, cacheManager?: any, compat?: any }} [options]
  */
 export function createAppearanceMapCache({
   win = null,
   limit = BCO_LIMITS.MENU_APPEARANCE_CACHE_ENTRIES,
   cacheManager = null,
+  compat = null,
 } = {}) {
   const maxEntries =
     Number.isFinite(limit) && limit >= 1
@@ -249,6 +251,10 @@ export function createAppearanceMapCache({
      */
     hook(args, next) {
       if (disposed) return next(args);
+      if (!targetIsExclusive(compat, APPEARANCE_MAP_TARGET)) {
+        bypasses += 1;
+        return next(args);
+      }
 
       let computed = null;
       try {

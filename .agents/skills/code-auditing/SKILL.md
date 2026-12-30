@@ -1,0 +1,52 @@
+---
+name: code-auditing
+description: Use for independent read-only review of BCO changes and releases. Covers adversarial checks, severity classes, evidence and the fix loop.
+---
+
+# Code Auditing
+
+Use this skill when reviewing a BCO change set or preparing for the release audit.
+
+## Stance
+
+Review as if you are trying to find a reason not to release. Be independent of implementation decisions. Read the code, diff, tests, benchmarks and docs yourself; do not trust summaries. Change no files during the audit.
+
+## Inputs
+
+- Original task and acceptance criteria; verified baseline commit/artifact.
+- Final integrated source and complete diff including untracked files.
+- Test results, build/distribution checks, benchmark reports/raw data.
+- Compatibility findings, hook ownership, architecture maps.
+- Known limitations and unverified areas.
+
+## Checks
+
+1. **Correctness:** item order, validation, refresh calls, return values, base errors, visuals, chat retention, replies, menus, protocol.
+2. **Equip responsiveness:** look for a new slowdown hidden behind a good menu benchmark. Check synchronous hook work, background image work during input, warm-up deferral stats, long tasks.
+3. **CPU:** slice budgets, polling/timers, allocations, scans, cache validation cost vs recomputation, monitor overhead.
+4. **Memory:** bounds, dummy allocation, cache estimates vs real memory, eviction, room/session scope, leaks.
+5. **Warm-up:** pause on interaction/busy/hidden/no-idle; stale cancellation; duplicate prevention; event-driven completion; no game cache mutation.
+6. **Cache invalidation:** inventory/appearance/asset/screen/room/addon/dispose; fresh copies; uncertainty falls back to base.
+7. **Addon compatibility:** every fast path gated; external hooks before/after BCO, outer/inner priority, patches, errors; no per-interaction scan.
+8. **SDK chaining:** one registration, `hookFunction` only, `this`/args/result/errors, missing targets, dispose removes hooks.
+9. **Queue:** order, 14/1200 ms rate limit, no duplicates/resends/timers/protocol changes.
+10. **Long session/lifecycle:** cleanup of timers/listeners/promises, re-init, accelerated memory tests, no progressive leak.
+11. **Benchmarks:** right artifacts/hashes, sample counts, spread, no excluded work, no synthetic data called live.
+12. **Build/dist:** artifact generated from source, version consistent, metadata, integrity checks, remote verification.
+13. **Docs:** accurate claims, evidence levels, no stale current facts or invented numbers.
+
+## Adversarial questions
+
+- Does a cache hit skip another addon's hook? Does a fast-path validation cost more than the base work?
+- Does warm-up run while the player clicks or on a loading screen? Does it re-request or scan unchanged inventory?
+- Can an exception escape a hook or hide a base error? Can a missing target break init?
+- Is any timer/rAF/listener left after dispose or room change? Is pending state bounded?
+- Does the fix change `CharacterRefresh`, inventory order, visuals or server messages?
+- Does the test merely assert a mock was called without exercising the real path?
+- Do benchmark numbers come from a different build than the committed artifact?
+
+## Findings and fix loop
+
+Classify: **P0** release blocker (correctness/compatibility/protocol), **P1** important performance/reliability defect, **P2** meaningful improvement/missing coverage, **P3** optional. Give exact file/line references and evidence.
+
+Fix valid P0/P1 and worthwhile P2 findings with the smallest safe change, add regression coverage, re-run affected checks/benchmarks, and record resolved and remaining findings. Do not repeatedly re-spawn the auditor for the same task.

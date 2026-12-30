@@ -618,3 +618,78 @@ describe('appearance map cache', () => {
     expect(() => throwingHandle.dispose()).not.toThrow();
   });
 });
+
+describe('appearance map cache addon compatibility gate', () => {
+  it('delegates every call and skips cache work when compat reports external hooks', () => {
+    const win = makeWin();
+    const char = makeChar();
+    const compat = { isTargetExclusive: vi.fn(() => false) };
+    const cache = createAppearanceMapCache({ win, compat });
+    const map = new Map([['Cloth', [{ Name: 'Shirt' }]]]);
+    const thisArg = { marker: 'gate-this' };
+    const base = vi.fn(function baseAppearanceMap(arg) {
+      expect(this).toBe(thisArg);
+      expect(arg).toBe(char);
+      return map;
+    });
+    const args = [char];
+
+    expect(invokeHook(cache.hook, base, args, thisArg)).toBe(map);
+    expect(invokeHook(cache.hook, base, args, thisArg)).toBe(map);
+
+    expect(base).toHaveBeenCalledTimes(2);
+    expect(base.mock.instances[0]).toBe(thisArg);
+    expect(compat.isTargetExclusive).toHaveBeenCalledTimes(2);
+    expect(compat.isTargetExclusive).toHaveBeenCalledWith(APPEARANCE_MAP_TARGET);
+    // The key helpers are not called when the gate already delegates.
+    expect(win.ChatSearchGetSpace).not.toHaveBeenCalled();
+    expect(win.ServerPlayerIsInChatRoom).not.toHaveBeenCalled();
+    expect(cache.getStats()).toEqual({
+      size: 0,
+      limit: BCO_LIMITS.MENU_APPEARANCE_CACHE_ENTRIES,
+      hits: 0,
+      misses: 0,
+      evictions: 0,
+      bypasses: 2,
+      estimatedBytes: 0,
+    });
+  });
+
+  it('caches normally when compat reports the target is exclusive', () => {
+    const win = makeWin();
+    const char = makeChar();
+    const compat = { isTargetExclusive: vi.fn(() => true) };
+    const cache = createAppearanceMapCache({ win, compat });
+    const map = new Map([['Cloth', [{ Name: 'Shirt' }]]]);
+    const base = vi.fn(() => map);
+    const args = [char];
+
+    invokeHook(cache.hook, base, args);
+    const hit = invokeHook(cache.hook, base, args);
+
+    expect(base).toHaveBeenCalledTimes(1);
+    expect(hit).toEqual(map);
+    expect(hit).not.toBe(map);
+    expect(compat.isTargetExclusive).toHaveBeenCalledWith(APPEARANCE_MAP_TARGET);
+    expect(cache.getStats()).toMatchObject({ size: 1, hits: 1, misses: 1, bypasses: 0 });
+  });
+
+  it('delegates conservatively when the compat check throws and base errors propagate', () => {
+    const win = makeWin();
+    const char = makeChar();
+    const compat = {
+      isTargetExclusive() {
+        throw new Error('compat unavailable');
+      },
+    };
+    const cache = createAppearanceMapCache({ win, compat });
+    const boom = new Error('base failed');
+    const base = vi.fn(() => {
+      throw boom;
+    });
+
+    expect(() => invokeHook(cache.hook, base, [char])).toThrow(boom);
+    expect(base).toHaveBeenCalledTimes(1);
+    expect(cache.getStats()).toMatchObject({ size: 0, hits: 0, misses: 0, bypasses: 1 });
+  });
+});

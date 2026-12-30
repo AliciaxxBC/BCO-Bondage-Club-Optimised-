@@ -16,8 +16,10 @@
  * The fast path is deliberately narrow: `win.DialogInventory` must be an array
  * whose elements are objects with string `SortOrder` values, exactly the shape
  * for which the base function cannot throw. Everything else delegates to the
- * base function, and base errors propagate unchanged.
+ * base function, and base errors propagate unchanged. When another mod hooks
+ * the target (`compat`), the hook delegates to the normal chain instead.
  */
+import { targetIsExclusive } from './compat-gate.js';
 
 /** Hook target name. */
 export const INVENTORY_SORT_TARGET = 'DialogInventorySort';
@@ -27,18 +29,22 @@ const COLLATOR_OPTIONS = Object.freeze({ numeric: true, sensitivity: 'base' });
 /**
  * Create the `DialogInventorySort` collator controller.
  *
- * @param {{ win?: any }} [options]
+ * @param {{ win?: any, compat?: any }} [options]
  */
-export function createInventorySortController({ win = null } = {}) {
-  let collator = null;
+export function createInventorySortController({ win = null, compat = null } = {}) {
+  /** Bound comparator from the one reused collator; null when unavailable. */
+  let compare = null;
   let collatorReady = false;
   let fastSorts = 0;
   let delegated = 0;
   let disposed = false;
 
-  /** Lazily create the collator once; null means the fast path is unavailable. */
-  function getCollator() {
-    if (collatorReady) return collator;
+  /**
+   * Lazily create the collator and bind its comparator once; null means the
+   * fast path is unavailable. A new closure is not allocated per compare.
+   */
+  function getCompare() {
+    if (collatorReady) return compare;
     collatorReady = true;
     try {
       let intl = null;
@@ -47,11 +53,16 @@ export function createInventorySortController({ win = null } = {}) {
       } else if (typeof Intl !== 'undefined' && Intl && typeof Intl.Collator === 'function') {
         intl = Intl;
       }
-      if (intl) collator = new intl.Collator(undefined, COLLATOR_OPTIONS);
+      if (intl) {
+        const collator = new intl.Collator(undefined, COLLATOR_OPTIONS);
+        if (collator && typeof collator.compare === 'function') {
+          compare = collator.compare.bind(collator);
+        }
+      }
     } catch {
-      collator = null;
+      compare = null;
     }
-    return collator;
+    return compare;
   }
 
   return {
@@ -66,6 +77,10 @@ export function createInventorySortController({ win = null } = {}) {
      */
     hook(args, next) {
       if (disposed) return next(args);
+      if (!targetIsExclusive(compat, INVENTORY_SORT_TARGET)) {
+        delegated += 1;
+        return next(args);
+      }
 
       try {
         const list = win ? win.DialogInventory : undefined;
@@ -79,9 +94,9 @@ export function createInventorySortController({ win = null } = {}) {
             }
           }
           if (allStringSortOrders) {
-            const active = getCollator();
-            if (active !== null) {
-              list.sort((a, b) => active.compare(a.SortOrder, b.SortOrder));
+            const activeCompare = getCompare();
+            if (activeCompare !== null) {
+              list.sort((a, b) => activeCompare(a.SortOrder, b.SortOrder));
               fastSorts += 1;
               // R135 DialogInventorySort has no return statement (undefined).
               return undefined;
@@ -104,7 +119,7 @@ export function createInventorySortController({ win = null } = {}) {
     /** Disable the fast path and reset stats. Idempotent. */
     dispose() {
       disposed = true;
-      collator = null;
+      compare = null;
       collatorReady = false;
       fastSorts = 0;
       delegated = 0;

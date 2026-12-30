@@ -1,6 +1,6 @@
 {
   "name": "bco-bondage-club-optimised",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "Bondage Club Optimised (BCO) - a modular performance and reliability userscript for Bondage Club.",
   "private": true,
   "type": "module",
@@ -19,6 +19,7 @@
     "benchmark": "node scripts/benchmark.mjs",
     "benchmark:browser": "node scripts/benchmark-browser.mjs",
     "verify": "node scripts/verify-dist.mjs",
+    "check:ai": "node scripts/check-ai-infra.js",
     "check": "node scripts/build.mjs && vitest run && node scripts/verify-dist.mjs"
   },
   "devDependencies": {

@@ -41,6 +41,7 @@ function createFakeCtx(win, options = {}) {
     }),
     onDispose: vi.fn((fn) => disposeCallbacks.push(fn)),
     diagnostics,
+    compat: options.compat,
     now: () => 0,
   };
 
@@ -360,5 +361,107 @@ describe('createQueuePumpSkipper direct API', () => {
     expect(skipper.getStats()).toEqual({ skipped: 1, basePumps: 0, disposed: false });
     skipper.dispose();
     expect(skipper.getStats().disposed).toBe(true);
+  });
+});
+
+describe('runtime compatibility gate (external addon hooks)', () => {
+  it('skips the idle pump when the compat service reports the target exclusive', () => {
+    const win = { ServerSendRateLimitQueue: [] };
+    const calls = [];
+    const compat = {
+      isTargetExclusive(target) {
+        calls.push(target);
+        return true;
+      },
+    };
+    const env = createFakeCtx(win, { compat });
+    const module = createRuntimeModule();
+    module.init(env.ctx);
+    const base = vi.fn(() => 'sent');
+
+    expect(invokeHook(env.hooks.ServerSendQueueProcess.callback, base)).toBeUndefined();
+    expect(calls).toEqual(['ServerSendQueueProcess']);
+    expect(base).not.toHaveBeenCalled();
+    expect(module.getStats()).toEqual({ hookRegistered: true, skipped: 1, basePumps: 0 });
+  });
+
+  it('delegates to the base chain when another mod hooks ServerSendQueueProcess', () => {
+    const win = { ServerSendRateLimitQueue: [] };
+    const compat = { isTargetExclusive: vi.fn(() => false) };
+    const env = createFakeCtx(win, { compat });
+    const module = createRuntimeModule();
+    module.init(env.ctx);
+    const args = ['original'];
+    const thisArg = { marker: 'ctx' };
+    const base = vi.fn(function baseProcess(a) {
+      expect(this).toBe(thisArg);
+      expect(a).toBe('original');
+      return 'base-result';
+    });
+
+    // Even with an empty queue the base chain must run so the other addon's
+    // hook (which may sit inside BCO, or around it expecting the base side
+    // effects) still runs.
+    expect(invokeHook(env.hooks.ServerSendQueueProcess.callback, base, args, thisArg)).toBe('base-result');
+    expect(base).toHaveBeenCalledTimes(1);
+    expect(base.mock.instances[0]).toBe(thisArg);
+    expect(args).toEqual(['original']);
+    expect(compat.isTargetExclusive).toHaveBeenCalledWith('ServerSendQueueProcess');
+    expect(env.counters.get('runtime.idlePumpsSkipped') || 0).toBe(0);
+    expect(env.counters.get('runtime.basePumps')).toBe(1);
+    expect(module.getStats()).toEqual({ hookRegistered: true, skipped: 0, basePumps: 1 });
+    expect(win.ServerSendRateLimitQueue).toEqual([]);
+  });
+
+  it('delegates when the compat service reports non-boolean, throws, or is malformed', () => {
+    const cases = [
+      { isTargetExclusive: () => undefined },
+      { isTargetExclusive: () => 'yes' },
+      { isTargetExclusive: () => { throw new Error('compat failed'); } },
+      {},
+      { isTargetExclusive: null },
+    ];
+    for (const compat of cases) {
+      const win = { ServerSendRateLimitQueue: [] };
+      const env = createFakeCtx(win, { compat });
+      const module = createRuntimeModule();
+      expect(() => module.init(env.ctx)).not.toThrow();
+      const base = vi.fn(() => 'sent');
+      expect(invokeHook(env.hooks.ServerSendQueueProcess.callback, base)).toBe('sent');
+      expect(base).toHaveBeenCalledTimes(1);
+      expect(module.getStats()).toEqual({ hookRegistered: true, skipped: 0, basePumps: 1 });
+    }
+  });
+
+  it('propagates base errors unchanged when the compat gate delegates', () => {
+    const win = { ServerSendRateLimitQueue: [] };
+    const env = createFakeCtx(win, { compat: { isTargetExclusive: () => false } });
+    const module = createRuntimeModule();
+    module.init(env.ctx);
+    const boom = new Error('base failed');
+    const base = vi.fn(() => {
+      throw boom;
+    });
+    expect(() => invokeHook(env.hooks.ServerSendQueueProcess.callback, base)).toThrow(boom);
+    expect(base).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses the gate on every call so a later addon load stops the skip', () => {
+    const win = { ServerSendRateLimitQueue: [] };
+    let exclusive = true;
+    const env = createFakeCtx(win, { compat: { isTargetExclusive: () => exclusive } });
+    const module = createRuntimeModule();
+    module.init(env.ctx);
+    const base = vi.fn(() => 'sent');
+    const callback = env.hooks.ServerSendQueueProcess.callback;
+
+    expect(invokeHook(callback, base)).toBeUndefined();
+    expect(base).not.toHaveBeenCalled();
+    exclusive = false;
+    expect(invokeHook(callback, base)).toBe('sent');
+    expect(base).toHaveBeenCalledTimes(1);
+    exclusive = true;
+    expect(invokeHook(callback, base)).toBeUndefined();
+    expect(module.getStats()).toEqual({ hookRegistered: true, skipped: 2, basePumps: 1 });
   });
 });

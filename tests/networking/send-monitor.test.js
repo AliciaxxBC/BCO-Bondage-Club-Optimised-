@@ -220,6 +220,62 @@ describe('networking send monitor', () => {
     expect(log.warn).toHaveLength(0);
   });
 
+  it('reads the rate-limit constant only when a backpressure episode starts', () => {
+    const queue = [];
+    let limitReads = 0;
+    const win = {
+      ServerSendRateLimitQueue: queue,
+      ServerSend() {
+        return 'send-result';
+      },
+    };
+    Object.defineProperty(win, 'ServerSendRateLimit', {
+      configurable: true,
+      enumerable: true,
+      get() {
+        limitReads += 1;
+        return 3;
+      },
+    });
+    const { ctx, hooks, log } = createFakeCtx(win);
+    const module = createNetworkingModule();
+    module.init(ctx);
+    const invokeSend = () => invoke(hooks.ServerSend, win.ServerSend, win, ['ChatRoomChat', { Type: 'Chat' }]);
+
+    // The base fake holds the message in the queue (rate window full).
+    queue.push({ Message: 'Held' });
+    invokeSend();
+    expect(limitReads).toBe(1);
+    expect(log.warn).toHaveLength(1);
+    expect(module.getStats().saturated).toBe(true);
+
+    // Sustained backpressure: more held sends must not re-read the constant or
+    // warn again, but queue size/max notes still track the queue.
+    queue.push({ Message: 'Held2' });
+    invokeSend();
+    queue.push({ Message: 'Held3' });
+    invokeSend();
+    expect(limitReads).toBe(1);
+    expect(log.warn).toHaveLength(1);
+    expect(log.notes['net.queueSize']).toBe(3);
+    expect(log.notes['net.queueMax']).toBe(3);
+    expect(module.getStats().saturated).toBe(true);
+
+    // Queue drains, then a new held send starts a new episode and reads once.
+    queue.length = 0;
+    invokeSend();
+    expect(module.getStats().saturated).toBe(false);
+    expect(limitReads).toBe(1);
+
+    queue.push({ Message: 'Held4' });
+    invokeSend();
+    expect(limitReads).toBe(2);
+    expect(log.warn).toHaveLength(2);
+    expect(log.counters['net.rateLimitEpisodes']).toBe(2);
+    // BCO still never added to or removed from the game's queue.
+    expect(queue.map((item) => item.Message)).toEqual(['Held4']);
+  });
+
   it('never breaks the base send when observation throws', () => {
     const win = {
       ServerSend(message, ...args) {

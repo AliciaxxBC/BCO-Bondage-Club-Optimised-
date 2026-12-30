@@ -377,6 +377,159 @@ node --expose-gc scripts/benchmark-v14-report.mjs
 The v1.3, v1.2 and v1.1 report generators remain unchanged for their matching
 historical dist versions.
 
+## v1.5 benchmarks (equip responsiveness recovery)
+
+v1.5 focuses on item-equipping responsiveness and warm-up CPU overhead. Two new
+generators were added; the v1.4 generators and reports stay unchanged for the
+v1.4 release.
+
+### Synthetic v1.5 benchmark (`scripts/benchmark-v15.mjs`)
+
+Node.js-only microbenchmarks on deterministic synthetic R135-shaped data (no
+browser, JSDOM, network or live game). Writes
+`benchmarks/v1.5-synthetic-results.md`:
+
+- **`InventoryReplaceAppearance` helper fast path:** v1.4-equivalent snapshot
+  validation (re-implemented from the verified v1.4.0 source logic) vs the
+  actual v1.5 controller hook with the same fresh filtered input, including
+  the base-call/hit counts and helper appearance equality.
+- **`DialogInventorySort`:** base `localeCompare` per comparison vs the reused
+  `Intl.Collator` hook; order and `undefined` return checked.
+- **Appearance map cache:** 2,970 synthetic assets / 45 groups / 420 owned
+  items with an R135-faithful `InventoryAvailable` cost model; cached hit vs
+  base recompute, fresh-copy and output equality checks, estimated bytes.
+- **`fragmentText` wrap cache:** 600 unique texts x 4 passes against an
+  R135-shaped `fragmentText` with `measureText` calls; result equality,
+  measureText reduction, 2,048-entry bound and eviction.
+- **Cache manager:** `report()` and `snapshot()` per-op cost with five
+  providers.
+- **Preview selection and warm-up controller (virtual clock):** full
+  synchronous `selectPreviewUrls` over 27 of 40 items (the work v1.4 ran in
+  every `DialogInventoryBuild` hook) vs the v1.5 incremental idle selection;
+  a virtual-clock run of `requestSelection` with one interaction event check
+  reports selection slices, warmed/loaded counts, `taskSlices` and
+  `deferredInteraction`.
+
+Reproduce: `node scripts/benchmark-v15.mjs` (optional env:
+`BCO_V15_HELPER_ITERS`, `BCO_V15_SORT_ITERS`, `BCO_V15_APPEARANCE_PASSES`,
+`BCO_V15_WARM_SELECT_ITERS`). Limits: Node.js and synthetic data only; no
+canvas, DOM, image decode or real game code beyond the imported BCO modules.
+The v1.4 validation column is a like-for-like re-implementation, not the old
+bundle running.
+
+### Live R135 equip/responsiveness comparison (`benchmarks/v1.5-live-results.md`)
+
+Headless Chrome via raw CDP on the real R135 page (`GameVersion = R135`, Mod
+SDK v1.2.0), **not logged in**, seeded synthetic player (420 owned appearance
+items, 8 outfits, fixed `Math.random` seed), fresh Chrome profile per variant,
+verified v1.4.0 baseline (`git show 6eebf7d:dist/bco.user.js` or
+`BCO_V14_ARTIFACT`) vs the final v1.5.0 artifact (`dist/bco.user.js` or
+`BCO_V15_ARTIFACT`). Writes raw JSON to `benchmarks/v1.5-live-raw.json`.
+
+Measured per variant:
+
+- **Appearance equip flow (primary):** the exact R135 `AppearanceClick`
+  sequence (`Screens/Character/Appearance/Appearance.js:1541-1563`) on the
+  Cloth group: `InventoryAllow` -> `CharacterAppearanceSetItem` ->
+  `CharacterRefresh` -> `DialogInventoryBuild` -> `AppearancePreviewBuild` ->
+  `AppearanceMenuBuild`, alternating usable Cloth assets for `N` samples
+  (default 12, `BCO_V15_APPLY_SAMPLES`) with a 300 ms pause between samples
+  (`BCO_V15_APPLY_GAP_MS`). Each step and the total report n, median, mean,
+  min, max and p95. Scenario A runs immediately after opening the Cloth group
+  (warm-up pending); scenario B runs after a bounded wait for warm-up to
+  settle (or stall/timeout) to separate background contention from pure BCO
+  path cost. Worn-item and rebuilt-inventory results are verified. Before each
+  timed sample the harness dispatches one synthetic untrusted `window`
+  `pointerdown` event to represent the click that starts the equip handler
+  (`BCO_V15_SIMULATE_INPUT=0` disables this); it is not a trusted input event
+  and is not timed.
+- **Dialog item-grid / struggle-apply workload:** scripted R135 `Dialog.js`
+  approximations: `DialogInventoryBuild(..., false, false, false)`, then
+  `InventoryDisallow` for up to 20 items (the `GetClickStatus` per-button
+  check), then `InventoryRemove` -> `InventoryWear(..., false)` ->
+  `CharacterRefresh(C, true, true)` -> `DialogInventoryBuild`, timed per step
+  and total with the same sample count. This is a scripted call sequence, not
+  a real dialog session.
+- **Menu regression checks:** Appearance reopen, repeated Cloth
+  `DialogInventoryBuild` and `DialogInventorySort` (median, spread, n).
+- **Warm-up overhead:** `warmup` module stats (`selectionPending`,
+  `taskSlices`, `maxTaskMs`, `avgTaskMs`, `budgetExceeded`,
+  `deferredInteraction`, `deferredBusy`, `deferredNoIdle`,
+  warmed/loaded/failed/skippedExisting/estimatedLoadedBytes), long tasks
+  (`PerformanceObserver('longtask')`) and headless rAF interval proxies around
+  repeated builds and repeated equips (proxies only, not FPS). v1.5 runs work
+  only on genuine idle callbacks (`didTimeout` false with enough remaining
+  time); timeout-only callbacks are deferred without work and without a retry
+  timer. Headless Chrome often grants no genuine idle, so warm-up can stay
+  deferred for the whole run; that is reported, not hidden.
+- **Warm-up benefit probe (separate fresh pages, optional):** candidate
+  warm-off (`AssetGetPreviewPath` throws only during `DialogInventoryBuild`)
+  vs warm-on (normal path, bounded wait for warm-up to settle/stall), calling
+  the real R135 `AppearanceRun()` at Cloth pages 0/9/18 and timing until the 9
+  visible previews load. If headless Chrome grants no genuine idle, the warm-on
+  page performs no warm-up work and the probe shows no preload benefit; the
+  deterministic integration tests cover genuine-idle warming instead. Skipped
+  with `BCO_V15_SKIP_WARMING_PROBE=1`.
+- **Correctness/startup:** 9 modules / 18 hooks, 0 patches, one BCO
+  registration, console errors/warnings, `menu-preload` 11/11,
+  appearance-map/sort equality with captured original functions,
+  `BCO.getDiagnostics().caches` and `BCO.getDiagnostics().compat` snapshots.
+  The raw JSON records baseline/candidate artifact bytes and sha256 hashes under
+  `artifacts`.
+
+Reproduce:
+
+```bash
+node scripts/build.mjs
+node scripts/benchmark-live-v15.mjs
+# faster local smoke (not for final results):
+BCO_V15_SKIP_WARMING_PROBE=1 BCO_V15_APPLY_SAMPLES=8 BCO_V15_WARM_WAIT_MS=15000 node scripts/benchmark-live-v15.mjs
+```
+
+Optional env: `BCO_BROWSER`, `BCO_V14_ARTIFACT`, `BCO_V14_GIT_REF`,
+`BCO_V15_ARTIFACT`, `BCO_V15_LIVE_OUT`, `BCO_V15_APPLY_SAMPLES`,
+`BCO_V15_APPLY_GAP_MS`, `BCO_V15_WARM_WAIT_MS` (default 45,000 ms),
+`BCO_V15_WARM_STALL_MS` (default 8,000 ms), `BCO_V15_SKIP_WARMING_PROBE=1`,
+`BCO_V15_ONLY_EQUIP=1`.
+
+Limits: headless Chrome without GPU, synthetic player, not logged in, one
+fresh profile per variant; no real addon install, no Violentmonkey install,
+no logged-in gameplay. Headless `requestIdleCallback` behavior differs from a
+real visible tab. The dialog workload is a scripted approximation of the R135
+functions, not a real click/dialog session. All live-page numbers must be
+recorded as **live R135 measurement with a synthetic player, not logged-in
+gameplay**; real user-observed gameplay evidence is separate and not produced
+by this harness.
+
+### v1.5 integration and verification
+
+- `tests/integration/v15.integration.test.js` covers the deferred warm-up hook
+  (no preview-path/hidden/image work inside `DialogInventoryBuild`), idle
+  slice budgets, interaction pause/resume, stale cancellation on screen
+  change/room leave/dispose, the R135 Appearance equip call order, fast-path
+  invalidation, base/external error propagation, external addon hook
+  preservation before/after BCO on every fast-path target, missing optional
+  game functions, dispose/re-init and traffic/history preservation.
+- Unit suites live in `tests/menus/`, `tests/runtime/`, `tests/compat/`,
+  `tests/warmup/`, `tests/images/`, `tests/cache/` and `tests/rendering/`.
+
+### Evidence levels used in v1.5 reports
+
+1. **Static R135 source facts** (downloaded R135 `Scripts/*.js` and
+   `Screens/Character/Appearance/Appearance.js`).
+2. **Unit tests** (Vitest, fake ctx/JSDOM where needed; no `src/core` imports in
+   unit tests).
+3. **JSDOM black-box integration** of the built userscript (not the live game,
+   no layout).
+4. **Node synthetic microbenchmarks** (`benchmarks/v1.5-synthetic-results.md`;
+   not browser or game timing).
+5. **Headless Chrome live R135 with a synthetic player, not logged in**
+   (`benchmarks/v1.5-live-results.md`; real R135 functions in a real browser,
+   but no login, no real player input and no real addons).
+6. **User-observed gameplay**: reported by the user separately; not measured
+   by these harnesses. Never label synthetic or headless results as logged-in
+   gameplay or real FPS.
+
 ## Limitations
 
 - **No layout engine in JSDOM.** JSDOM does not compute CSS layout, paint, scrolling, or

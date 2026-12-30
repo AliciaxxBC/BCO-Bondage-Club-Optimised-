@@ -29,7 +29,13 @@ const REQUIRED_HOST_FAMILIES = [
   'bondage-europe.com',
   'bondage-asia.com',
 ];
-const MAX_BYTES = 200 * 1024;
+/**
+ * Upper size guard for the readable (non-minified) userscript artifact.
+ * Raised from 200 KB to 256 KB in v1.5: the v1.5 build adds the bounded
+ * warm-up scheduler, preview selector, addon compatibility gate and wiring
+ * while scripts/build.mjs keeps minify:false for maintainability.
+ */
+const MAX_BYTES = 256 * 1024;
 
 const results = [];
 function check(name, condition, detail = '') {
@@ -94,7 +100,7 @@ async function run() {
   const buffer = fs.readFileSync(DIST_PATH);
   const code = buffer.toString('utf8');
   check('dist/bco.user.js exists', true, `${buffer.length} bytes, sha256 ${sha256(buffer).slice(0, 16)}...`);
-  check('artifact size under 200 KB', buffer.length <= MAX_BYTES, `${buffer.length} bytes`);
+  check('artifact size under 256 KB', buffer.length <= MAX_BYTES, `${buffer.length} bytes`);
 
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
   const meta = parseMetadata(code);

@@ -1,0 +1,20 @@
+BCO — AI ORIENTATION POINTER
+
+The maintained entry point is AGENTS.md. Start with:
+  AI/CURRENT-STATE.md   verified version, artifact, tests and benchmark snapshot
+  AI/ARCHITECTURE.md    bootstrap, core services, modules, hooks, warm-up flow
+  AI/OPTIMISATION-MAP.md  what each module optimises, invalidates and tests
+  AI/HOOK-COMPATIBILITY.md  SDK facts, hook table, addon compatibility matrix
+  AI/PERFORMANCE-RULES.md   CPU, warm-up, cache, networking and evidence rules
+  AI/KNOWN-PITFALLS.md   verified traps before changing hooks or caches
+  AI/DECISIONS/README.md  durable design decisions
+  AI/TASK-HANDOFF.md    short checkpoint for interrupted work (none active)
+  AI/workflows/         9 task, bug, performance, compat, benchmark, audit, release, handoff workflows
+  .agents/skills/       8 on-demand specialist skills (SKILL.md)
+  scripts/check-ai-infra.js  validates files, links, paths, budgets and version facts
+
+Detailed release history is in PROGRESS.md. Benchmarks are in benchmarks/.
+Live numbers belong only in AI/CURRENT-STATE.md and the benchmark reports.
+
+Source, package.json and dist/bco.user.js win over every document.
+Live logged-in gameplay, real addon installs and Violentmonkey installs are NOT TESTED.

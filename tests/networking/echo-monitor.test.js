@@ -709,6 +709,45 @@ describe('chat echo confirmation tracker', () => {
     expect(log.counters['net.chat.unconfirmed']).toBe(1);
   });
 
+  it('does not read Player for non-numeric message senders', () => {
+    let playerReads = 0;
+    const win = {};
+    Object.defineProperty(win, 'Player', {
+      configurable: true,
+      get() {
+        playerReads += 1;
+        return { MemberNumber: 1000 };
+      },
+    });
+    const tracker = createChatEchoTracker({ win, now: () => 1000 });
+    let nextCalls = 0;
+    const next = () => {
+      nextCalls += 1;
+      return 'ok';
+    };
+
+    // Malformed/missing/non-numeric Sender values cannot equal the numeric
+    // MemberNumber, so the tracker skips the player lookup entirely.
+    for (const bad of [
+      { Sender: '1000', Dictionary: [msgEntry('s-1')] },
+      { Sender: null, Dictionary: [msgEntry('s-2')] },
+      { Sender: undefined, Dictionary: [msgEntry('s-3')] },
+      { Dictionary: [msgEntry('s-4')] },
+    ]) {
+      expect(tracker.onChatRoomMessageHook([bad], next)).toBe('ok');
+    }
+    expect(nextCalls).toBe(4);
+    expect(playerReads).toBe(0);
+
+    // A numeric sender still reads Player and confirms the player's own echo.
+    // (trackSend for Chat does not need Player; only the echo hook reads it.)
+    tracker.trackSend(['ChatRoomChat', chatPayload('Chat', [msgEntry('own-num')])]);
+    expect(playerReads).toBe(0);
+    tracker.onChatRoomMessageHook([echoData('own-num', 1000)], next);
+    expect(playerReads).toBe(1);
+    expect(tracker.getStats().pending).toBe(0);
+  });
+
   it('never throws from tracker observation when diagnostics fail', () => {
     const throwingDiagnostics = {
       warn() {

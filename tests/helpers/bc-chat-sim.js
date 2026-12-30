@@ -265,6 +265,8 @@ export function createSim(options = {}) {
     dialogBuildCalls: 0,
     dialogStatus: null,
     gameReadyResolved: false,
+    // v1.5: bounded call-order trace for equip-flow integration tests.
+    callOrder: [],
     // v1.4 simulated game image cache (R135 Scripts/ImageCache.js shape).
     imageGets: [],
     imageGetsByUrl: Object.create(null),
@@ -276,6 +278,12 @@ export function createSim(options = {}) {
     hiddenItems: new Set(),
   };
   win.__sim = state;
+
+  /** Record one bounded call-order marker (v1.5 equip-flow tests only). */
+  const recordCall = (name) => {
+    if (state.callOrder.length >= 400) state.callOrder.splice(0, state.callOrder.length - 200);
+    state.callOrder.push(name);
+  };
 
   const mk = (tag, className, text) => {
     const el = doc.createElement(tag);
@@ -954,6 +962,14 @@ export function createSim(options = {}) {
   // BCO must only call the game's own DrawGetImage/DrawImageCache.get and must
   // never call delete/clear/unload on shared game entries.
   const makeCachedImage = (url) => {
+    let waiting = null;
+    const settle = (err) => {
+      if (!waiting) return;
+      const current = waiting;
+      waiting = null;
+      if (err) current.reject(err);
+      else current.resolve(entry);
+    };
     const entry = {
       url,
       state: 'uncached',
@@ -971,10 +987,29 @@ export function createSim(options = {}) {
       isDoneLoading() {
         return this.state === 'loaded' || this.state === 'failed';
       },
+      // R135 CachedImage.loaded(): resolves when loaded, rejects on failure or unload.
+      loaded() {
+        if (this.isLoaded()) return Promise.resolve(this);
+        if (this.isFailing()) return Promise.reject(new Error('Failed to load image ' + this.url));
+        if (!waiting) {
+          let resolve = () => {};
+          let reject = () => {};
+          const promise = new Promise((res, rej) => {
+            resolve = res;
+            reject = rej;
+          });
+          waiting = { promise, resolve, reject };
+        }
+        return waiting.promise;
+      },
+      _settle(err) {
+        settle(err);
+      },
       unload() {
         if (this.state === 'uncached') return;
         this.data = null;
         this.state = 'uncached';
+        settle(new Error('Image unloaded before it finished loading ' + this.url));
       },
     };
     return entry;
@@ -1002,6 +1037,7 @@ export function createSim(options = {}) {
         if (state.imageLoadMode === 'sync') {
           image.data = { width: 225, height: 275 };
           image.state = 'loaded';
+          image._settle();
         }
       }
       return image;
@@ -1194,11 +1230,76 @@ export function createSim(options = {}) {
     return helper;
   };
   fn.InventoryRemove = function InventoryRemove(C, AssetGroup) {
+    recordCall('InventoryRemove');
     const groups = Array.isArray(AssetGroup) ? AssetGroup : [AssetGroup];
     C._Appearance = (C.Appearance || []).filter((item) => !groups.includes(item.Asset.Group.Name));
     return [];
   };
+  fn.CharacterAppearanceSetItem = function CharacterAppearanceSetItem(C, group, asset, color = null, difficultyFactor = null) {
+    recordCall('CharacterAppearanceSetItem');
+    let initExtendedItem = true;
+    let difficulty = difficultyFactor ?? 0;
+    let itemColor = color;
+    if (isPlainObject(itemColor)) {
+      difficulty = itemColor.difficultyFactor ?? 0;
+      initExtendedItem = itemColor.initExtendedItem ?? true;
+      itemColor = itemColor.color;
+    }
+    void initExtendedItem;
+    const prevItem = win.InventoryGet(C, group);
+    if (prevItem) {
+      fn.InventoryRemove(C, prevItem.Asset.Group.Name, { refresh: false });
+    }
+    if (!asset) return null;
+    if (prevItem && Array.isArray(prevItem.Color) && !Array.isArray(itemColor)) {
+      itemColor = prevItem.Color;
+    }
+    let resolvedColor = null;
+    if (itemColor === 'Default') resolvedColor = [...(asset.DefaultColor || [])];
+    else if (Array.isArray(itemColor)) resolvedColor = itemColor;
+    const NA = fn.AppearanceItem.fromAsset(asset, resolvedColor ? { Color: resolvedColor } : {});
+    NA.Difficulty = (asset.Difficulty ?? 0) + difficulty;
+    if (!Array.isArray(C._Appearance)) C._Appearance = [];
+    C._Appearance.push(NA);
+    return NA;
+  };
+  fn.CharacterRefresh = function CharacterRefresh(C, Push = true, RefreshDialog = true) {
+    recordCall('CharacterRefresh');
+    void Push;
+    void RefreshDialog;
+    fn.CharacterLoadEffect(C);
+    fn.PoseRefresh(C);
+    if (C) C.MustDraw = false;
+    return undefined;
+  };
+  fn.InventoryWear = function InventoryWear(
+    C,
+    AssetName,
+    AssetGroup,
+    ItemColor = null,
+    Difficulty = null,
+    MemberNumber = null,
+    Craft = null,
+    Refresh = true,
+  ) {
+    recordCall('InventoryWear');
+    void MemberNumber;
+    void Craft;
+    const A = win.AssetGet(C.AssetFamily, AssetGroup, AssetName);
+    if (!A) return null;
+    const item = fn.CharacterAppearanceSetItem(
+      C,
+      AssetGroup,
+      A,
+      ItemColor === 'Default' ? null : ItemColor,
+      Difficulty ?? undefined,
+    );
+    if (!item) return null;
+    if (Refresh) fn.CharacterRefresh(C, true);
+    return item;
+  };
   fn.InventoryWearItems = function InventoryWearItems(C, items, options = undefined) {
+    recordCall('InventoryWearItems');
     items = Array.isArray(items) ? items : [items];
     if (!items.length) return [];
     const deduplicated = new Map(
@@ -1235,6 +1336,7 @@ export function createSim(options = {}) {
     return validated;
   };
   fn.InventoryReplaceAppearance = function InventoryReplaceAppearance(C, items, options = undefined) {
+    recordCall('InventoryReplaceAppearance');
     const { neverFallback = false } = options ?? {};
     const mandatoryItems = [];
     const newGroups = items.map((item) => item.Asset.Group.Name);
@@ -1256,6 +1358,7 @@ export function createSim(options = {}) {
     fn.InventoryWearItems(C, [...mandatoryItems, ...items], options);
   };
   fn.CharacterLoadEffect = function CharacterLoadEffect(C) {
+    recordCall('CharacterLoadEffect');
     const effects = new Set();
     const attributes = new Set();
     for (const item of C.Appearance || []) {
@@ -1268,6 +1371,7 @@ export function createSim(options = {}) {
     C.Attribute = Array.from(attributes);
   };
   fn.PoseRefresh = function PoseRefresh(C) {
+    recordCall('PoseRefresh');
     C.AllowedActivePoseMapping = {};
     C.PoseMapping = {};
   };
@@ -1290,6 +1394,7 @@ export function createSim(options = {}) {
     state.dialogStatus = message;
   };
   fn.InventoryDisallow = function InventoryDisallow(C, asset, prerequisites = asset.Prerequisite, allowActivePose = asset.AllowActivePose) {
+    recordCall('InventoryDisallow');
     if (typeof prerequisites === 'string') prerequisites = [prerequisites];
     if (!Array.isArray(prerequisites)) return null;
     const checkCharacter = win.CharacterLoadSimple('InventoryAllow');
@@ -1311,11 +1416,13 @@ export function createSim(options = {}) {
     return errMessage === null;
   };
   fn.DialogInventorySort = function DialogInventorySort() {
+    recordCall('DialogInventorySort');
     win.DialogInventory.sort((a, b) =>
       a.SortOrder.localeCompare(b.SortOrder, undefined, { numeric: true, sensitivity: 'base' }),
     );
   };
   fn.DialogInventoryBuild = function DialogInventoryBuild(C, focusGroup) {
+    recordCall('DialogInventoryBuild');
     state.dialogBuildCalls += 1;
     const focus = typeof focusGroup === 'string' ? win.AssetGroup.find((g) => g.Name === focusGroup) : focusGroup;
     win.DialogInventory = [];
@@ -1417,6 +1524,9 @@ export function createSim(options = {}) {
     'InventoryDisallow',
     'InventoryAllow',
     'DialogInventoryBuild',
+    'CharacterAppearanceSetItem',
+    'CharacterRefresh',
+    'InventoryWear',
   ];
   for (const name of MENU_HELPERS) win[name] = fn[name];
   win.AppearanceItem = fn.AppearanceItem;
@@ -1776,6 +1886,7 @@ export function createSim(options = {}) {
       if (!entry) return false;
       entry.data = data;
       entry.state = 'loaded';
+      if (typeof entry._settle === 'function') entry._settle();
       return true;
     },
 
@@ -1785,7 +1896,28 @@ export function createSim(options = {}) {
       if (!entry) return false;
       entry.data = null;
       entry.state = 'failed';
+      if (typeof entry._settle === 'function') entry._settle(new Error('Failed to load image ' + String(url)));
       return true;
+    },
+
+    /** v1.5: dispatch one real user input event (pointerdown/keydown/wheel/touchstart). */
+    interact(type = 'pointerdown') {
+      try {
+        const event = new win.Event(String(type), { bubbles: true, cancelable: true });
+        doc.body.dispatchEvent(event);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+
+    /** v1.5: bounded call-order trace for equip-flow assertions. */
+    callOrder() {
+      return state.callOrder.slice();
+    },
+
+    clearCallOrder() {
+      state.callOrder.length = 0;
     },
 
     /** v1.4: mark an item as hidden for CharacterAppearanceItemIsHidden(name, group). */

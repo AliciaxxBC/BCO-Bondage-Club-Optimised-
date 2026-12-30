@@ -13,9 +13,18 @@
  *   hookManager: ReturnType<typeof import('./hooks.js').createHookManager>,
  *   now?: () => number,
  *   caches?: ReturnType<typeof import('../shared/cache-manager.js').createCacheManager> | null,
+ *   compat?: ReturnType<typeof import('../shared/addon-compat.js').createAddonCompatGate> | null,
  * }} options
  */
-export function createRegistry({ win, api, diagnostics, hookManager, now, caches = null }) {
+export function createRegistry({
+  win,
+  api,
+  diagnostics,
+  hookManager,
+  now,
+  caches = null,
+  compat = null,
+}) {
   const clock = typeof now === 'function' ? now : () => Date.now();
   /**
    * @typedef {{
@@ -46,6 +55,7 @@ export function createRegistry({ win, api, diagnostics, hookManager, now, caches
     win,
     api,
     caches,
+    compat: compat ?? null,
     hook(target, priority, callback) {
       return hookManager.hook(target, priority, callback, record.id);
     },

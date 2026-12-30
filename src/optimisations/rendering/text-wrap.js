@@ -38,6 +38,7 @@
  * exposes a non-empty font string and otherwise falls back to `win.MainCanvas`.
  */
 import { BCO_LIMITS } from '../../shared/constants.js';
+import { targetIsExclusive } from '../../shared/addon-compat.js';
 import { CACHE_CATEGORIES, CACHE_PRIORITIES } from '../../shared/cache-manager.js';
 
 export const TEXT_WRAP_TARGET = 'fragmentText';
@@ -630,6 +631,8 @@ function readFontCanvas(win) {
  *   win?: any,
  *   diagnostics?: { error?: (message: string, error?: unknown) => void },
  *   limit?: number,
+ *   cacheManager?: any,
+ *   compat?: any,
  * }} [options]
  */
 export function createTextWrapController({
@@ -637,6 +640,7 @@ export function createTextWrapController({
   diagnostics,
   limit = BCO_LIMITS.RENDER_TEXT_CACHE_ENTRIES,
   cacheManager = null,
+  compat = null,
 } = {}) {
   const cache = createKeyedTextWrapCache({ limit });
   const managed = registerManagedTextCache(cacheManager, 'rendering-text.wrap', cache);
@@ -662,6 +666,7 @@ export function createTextWrapController({
    */
   function hook(args, next) {
     if (disposed) return next(args);
+    if (!targetIsExclusive(compat, TEXT_WRAP_TARGET)) return next(args);
 
     /** @type {string | null} */
     let font = null;
@@ -743,6 +748,8 @@ export function createTextWrapController({
  *   win?: any,
  *   diagnostics?: { error?: (message: string, error?: unknown) => void },
  *   limit?: number,
+ *   cacheManager?: any,
+ *   compat?: any,
  * }} [options]
  */
 export function createWrapSizeController({
@@ -750,6 +757,7 @@ export function createWrapSizeController({
   diagnostics,
   limit = BCO_LIMITS.RENDER_WRAP_SIZE_CACHE_ENTRIES,
   cacheManager = null,
+  compat = null,
 } = {}) {
   const cache = createKeyedWrapSizeCache({ limit });
   const managed = registerManagedTextCache(cacheManager, 'rendering-text.wrapSize', cache);
@@ -774,6 +782,7 @@ export function createWrapSizeController({
    */
   function hook(args, next) {
     if (disposed) return next(args);
+    if (!targetIsExclusive(compat, TEXT_WRAP_SIZE_TARGET)) return next(args);
 
     /** @type {{ font: string } | null} */
     let canvas = null;
@@ -906,12 +915,14 @@ export function createRenderingTextModule() {
           diagnostics: ctx.diagnostics,
           limit: BCO_LIMITS.RENDER_TEXT_CACHE_ENTRIES,
           cacheManager: ctx.caches,
+          compat: ctx.compat || null,
         });
         sizeController = createWrapSizeController({
           win: ctx.win,
           diagnostics: ctx.diagnostics,
           limit: BCO_LIMITS.RENDER_WRAP_SIZE_CACHE_ENTRIES,
           cacheManager: ctx.caches,
+          compat: ctx.compat || null,
         });
 
         const instance = controller;

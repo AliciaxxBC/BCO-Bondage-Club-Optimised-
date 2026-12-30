@@ -538,4 +538,62 @@ describe('menu-cache module integration through hooks', () => {
     expect(module.getStats().appearance).toMatchObject({ hits: 1, misses: 1 });
     expect(module.getStats().appearance.estimatedBytes).toBeGreaterThan(0);
   });
+
+  it('passes ctx.compat to all three controllers and delegates when not exclusive', () => {
+    const win = makeWin();
+    const compat = { isTargetExclusive: vi.fn(() => false) };
+    const env = createFakeCtx(win, { compat });
+    const module = createMenuCacheModule();
+    module.init(env.ctx);
+
+    const char = makeChar();
+    const map = new Map([['Cloth', [{ Name: 'Shirt' }]]]);
+    const appearanceBase = vi.fn(() => map);
+    invokeHook(env.hooks[APPEARANCE_MAP_TARGET].callback, appearanceBase, [char]);
+    invokeHook(env.hooks[APPEARANCE_MAP_TARGET].callback, appearanceBase, [char]);
+    expect(appearanceBase).toHaveBeenCalledTimes(2);
+
+    win.DialogInventory = [{ SortOrder: 'b' }, { SortOrder: 'a' }];
+    const sortBase = vi.fn(() => 'base-sort');
+    expect(invokeHook(env.hooks[INVENTORY_SORT_TARGET].callback, sortBase, [])).toBe('base-sort');
+    expect(sortBase).toHaveBeenCalledTimes(1);
+    expect(win.DialogInventory.map((item) => item.SortOrder)).toEqual(['b', 'a']);
+
+    const helper = { CharacterID: 'InventoryAllow', _Appearance: [], get Appearance() { return this._Appearance; } };
+    const item = { Asset: win.Asset[0], Property: {}, Color: ['#fff'], Difficulty: 0 };
+    const replaceBase = vi.fn((C, items) => {
+      C._Appearance = items.slice();
+      return 'base-replace';
+    });
+    expect(invokeHook(env.hooks[REPLACE_APPEARANCE_TARGET].callback, replaceBase, [helper, [item]])).toBe('base-replace');
+    expect(invokeHook(env.hooks[REPLACE_APPEARANCE_TARGET].callback, replaceBase, [helper, [item]])).toBe('base-replace');
+    expect(replaceBase).toHaveBeenCalledTimes(2);
+
+    const queried = compat.isTargetExclusive.mock.calls.map(([target]) => target);
+    expect(queried.sort()).toEqual(
+      [
+        APPEARANCE_MAP_TARGET,
+        APPEARANCE_MAP_TARGET,
+        INVENTORY_SORT_TARGET,
+        REPLACE_APPEARANCE_TARGET,
+        REPLACE_APPEARANCE_TARGET,
+      ].sort(),
+    );
+    expect(module.getStats()).toEqual({
+      hooks: { appearanceMap: true, inventorySort: true, replaceAppearance: true },
+      appearance: {
+        size: 0,
+        limit: BCO_LIMITS.MENU_APPEARANCE_CACHE_ENTRIES,
+        hits: 0,
+        misses: 0,
+        evictions: 0,
+        bypasses: 2,
+        estimatedBytes: 0,
+      },
+      inventorySort: { fastSorts: 0, delegated: 1 },
+      replaceAppearance: { fastPathHits: 0, baseCalls: 2, estimatedBytes: expect.any(Number) },
+    });
+    expect(module.getStats().replaceAppearance.estimatedBytes).toBeGreaterThan(0);
+    expect(env.errors).toEqual([]);
+  });
 });

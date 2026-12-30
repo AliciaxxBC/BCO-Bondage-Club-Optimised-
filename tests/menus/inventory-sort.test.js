@@ -254,3 +254,62 @@ describe('DialogInventorySort collator controller', () => {
     expect(second.getStats()).toEqual({ fastSorts: 1, delegated: 0 });
   });
 });
+
+describe('DialogInventorySort addon compatibility gate', () => {
+  it('delegates to the normal chain when compat reports external hooks', () => {
+    const list = [{ SortOrder: 'b' }, { SortOrder: 'a' }];
+    const win = { DialogInventory: list };
+    const compat = { isTargetExclusive: vi.fn(() => false) };
+    const controller = createInventorySortController({ win, compat });
+    const thisArg = { marker: 'gate-this' };
+    const args = ['original'];
+    const base = vi.fn(function baseSort(arg) {
+      expect(this).toBe(thisArg);
+      expect(arg).toBe('original');
+      return 'base-sorted';
+    });
+
+    const result = invokeHook(controller.hook, base, args, thisArg);
+
+    expect(result).toBe('base-sorted');
+    expect(base).toHaveBeenCalledTimes(1);
+    expect(base.mock.instances[0]).toBe(thisArg);
+    expect(list.map((item) => item.SortOrder)).toEqual(['b', 'a']);
+    expect(compat.isTargetExclusive).toHaveBeenCalledWith(INVENTORY_SORT_TARGET);
+    expect(controller.getStats()).toEqual({ fastSorts: 0, delegated: 1 });
+  });
+
+  it('delegates conservatively when the compat check throws and base errors propagate', () => {
+    const list = [{ SortOrder: 'b' }, { SortOrder: 'a' }];
+    const win = { DialogInventory: list };
+    const compat = {
+      isTargetExclusive() {
+        throw new Error('compat failed');
+      },
+    };
+    const controller = createInventorySortController({ win, compat });
+    const boom = new Error('base sort failed');
+    const base = vi.fn(() => {
+      throw boom;
+    });
+
+    expect(() => invokeHook(controller.hook, base, [])).toThrow(boom);
+    expect(base).toHaveBeenCalledTimes(1);
+    expect(list.map((item) => item.SortOrder)).toEqual(['b', 'a']);
+    expect(controller.getStats()).toEqual({ fastSorts: 0, delegated: 1 });
+  });
+
+  it('fast-sorts normally when compat reports the target is exclusive', () => {
+    const list = [{ SortOrder: 'Cloth10' }, { SortOrder: 'Cloth2' }];
+    const win = { DialogInventory: list };
+    const compat = { isTargetExclusive: vi.fn(() => true) };
+    const controller = createInventorySortController({ win, compat });
+    const base = vi.fn();
+
+    expect(invokeHook(controller.hook, base, [])).toBeUndefined();
+    expect(base).not.toHaveBeenCalled();
+    expect(list.map((item) => item.SortOrder)).toEqual(['Cloth2', 'Cloth10']);
+    expect(compat.isTargetExclusive).toHaveBeenCalledWith(INVENTORY_SORT_TARGET);
+    expect(controller.getStats()).toEqual({ fastSorts: 1, delegated: 0 });
+  });
+});
