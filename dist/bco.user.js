@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         BCO - Bondage Club Optimised
 // @namespace    https://github.com/AliciaxxBC/BCO-Bondage-Club-Optimised-
-// @version      1.5.1
+// @version      1.6.0
 // @description  Makes Bondage Club faster and more stable in long sessions. Same game, same look, same features.
 // @author       AliciaxxBC
 // @homepageURL  https://github.com/AliciaxxBC/BCO-Bondage-Club-Optimised-
@@ -26,7 +26,7 @@
 // License: MIT. Source: https://github.com/AliciaxxBC/BCO-Bondage-Club-Optimised-
 (() => {
   // src/shared/constants.js
-  var BCO_VERSION = "1.5.1";
+  var BCO_VERSION = "1.6.0";
   var BCO_NAME = "BCO";
   var BCO_FULL_NAME = "Bondage Club Optimised";
   var BCO_REPOSITORY = "https://github.com/AliciaxxBC/BCO-Bondage-Club-Optimised-";
@@ -43,8 +43,15 @@
     "https://www.bondage-asia.com/club/R*/*"
   ]);
   var BCO_LIMITS = Object.freeze({
-    /** Maximum number of dialogue/system messages kept as rendered DOM entries. */
+    /** Maximum number of dialogue/system messages kept as rendered DOM entries after a prune. */
     CHAT_ACTIVE_MESSAGES: 50,
+    /**
+     * Number of excess rendered messages that triggers one prune. Batching DOM
+     * removals avoids an extra browser layout after every single chat message.
+     * The rendered log therefore holds between CHAT_ACTIVE_MESSAGES and
+     * CHAT_ACTIVE_MESSAGES + CHAT_PRUNE_BATCH_MESSAGES - 1 messages.
+     */
+    CHAT_PRUNE_BATCH_MESSAGES: 25,
     /** Maximum number of lightweight retired-message records kept for replies and search. */
     CHAT_ARCHIVE_ENTRIES: 300,
     /** Maximum number of results returned by BCO.searchChat. */
@@ -273,7 +280,7 @@
   var HOOK_POLICIES = Object.freeze({
     ChatRoomAppendChat: Object.freeze({
       module: "chat-retention",
-      purpose: "Retire or protect chat messages before the base append",
+      purpose: "Retire or protect chat messages after the base append in bounded batches",
       dependencies: Object.freeze([])
     }),
     ChatRoomMessageGetById: Object.freeze({
@@ -1440,6 +1447,28 @@
       const text = String(value);
       return text === "" ? null : text;
     };
+    function insertEntry(entry) {
+      let removed = 0;
+      if (count === maxEntries) {
+        const old = slots[start];
+        if (old) {
+          if (old.msgId !== null && byMsgId.get(old.msgId) === old) {
+            byMsgId.delete(old.msgId);
+          }
+          evicted += 1;
+          removed = 1;
+        }
+        slots[start] = entry;
+        start = (start + 1) % maxEntries;
+      } else {
+        slots[(start + count) % maxEntries] = entry;
+        count += 1;
+      }
+      if (entry.msgId !== null) {
+        byMsgId.set(entry.msgId, entry);
+      }
+      return removed;
+    }
     return {
       get limit() {
         return maxEntries;
@@ -1451,12 +1480,12 @@
         return evicted;
       },
       /**
-       * Add a retired message record. Returns how many entries were evicted.
-       * Non-object input is ignored.
-       *
-       * @param {Partial<MessageRecord> | null | undefined} record
-       * @returns {number}
-       */
+        * Add a retired message record. Returns how many entries were evicted.
+        * Non-object input is ignored.
+        *
+        * @param {Partial<MessageRecord> | null | undefined} record
+      * @returns {number}
+      */
       put(record) {
         if (!record || typeof record !== "object") return 0;
         const entry = {
@@ -1468,26 +1497,20 @@
           name: toNullableString(record.name),
           content: toNullableString(record.content)
         };
-        let removed = 0;
-        if (count === maxEntries) {
-          const old = slots[start];
-          if (old) {
-            if (old.msgId !== null && byMsgId.get(old.msgId) === old) {
-              byMsgId.delete(old.msgId);
-            }
-            evicted += 1;
-            removed = 1;
-          }
-          slots[start] = entry;
-          start = (start + 1) % maxEntries;
-        } else {
-          slots[(start + count) % maxEntries] = entry;
-          count += 1;
-        }
-        if (entry.msgId !== null) {
-          byMsgId.set(entry.msgId, entry);
-        }
-        return removed;
+        return insertEntry(entry);
+      },
+      /**
+       * Internal fast path for records just built by `extractRecord` (all fields
+       * are already normalised strings or null and the object is not shared).
+       * Takes ownership of the record and avoids a second allocation per retired
+       * message. Returns the number of evicted entries (0 or 1).
+       *
+       * @param {MessageRecord | null | undefined} record
+       * @returns {number}
+       */
+      putExtracted(record) {
+        if (!record || typeof record !== "object") return 0;
+        return insertEntry(record);
       },
       /**
        * Look up an archived message record by its message id.
@@ -1615,13 +1638,18 @@
       return null;
     }
   }
+  function toNullableText(value) {
+    if (value === null || value === void 0) return null;
+    const text = String(value);
+    return text === "" ? null : text;
+  }
   function readLastText(el, selector) {
     try {
       if (!el || typeof el.querySelectorAll !== "function") return null;
       const nodes = el.querySelectorAll(selector);
       if (!nodes || nodes.length === 0) return null;
       const text = nodes[nodes.length - 1].textContent;
-      return text == null ? null : String(text);
+      return toNullableText(text);
     } catch {
       return null;
     }
@@ -1653,15 +1681,13 @@
     if (msgId === null) msgId = extractMsgId(el);
     let content = null;
     if (contentNode) {
-      const text = contentNode.textContent;
-      content = text == null ? null : String(text);
+      content = toNullableText(contentNode.textContent);
     } else {
       content = readLastText(el, `.${CONTENT_CLASS}`);
     }
     let name = null;
     if (nameNode) {
-      const text = nameNode.textContent;
-      name = text == null ? null : String(text);
+      name = toNullableText(nameNode.textContent);
     } else {
       name = readLastText(el, `.${NAME_CLASS}`);
     }
@@ -1754,9 +1780,12 @@
     diagnostics = {},
     activeLimit = BCO_LIMITS.CHAT_ACTIVE_MESSAGES,
     archiveLimit = BCO_LIMITS.CHAT_ARCHIVE_ENTRIES,
-    restoreVisibleMs = BCO_LIMITS.CHAT_RESTORE_VISIBLE_MS
+    restoreVisibleMs = BCO_LIMITS.CHAT_RESTORE_VISIBLE_MS,
+    pruneBatch = null
   }) {
     const limit = Number.isFinite(activeLimit) && activeLimit >= 1 ? Math.floor(activeLimit) : BCO_LIMITS.CHAT_ACTIVE_MESSAGES;
+    const defaultBatch = limit >= BCO_LIMITS.CHAT_ACTIVE_MESSAGES ? BCO_LIMITS.CHAT_PRUNE_BATCH_MESSAGES : 1;
+    const batch = Number.isFinite(pruneBatch) && pruneBatch >= 1 ? Math.min(Math.floor(pruneBatch), Math.max(1, limit)) : defaultBatch;
     const restoreMs = Number.isFinite(restoreVisibleMs) && restoreVisibleMs > 0 ? Math.floor(restoreVisibleMs) : BCO_LIMITS.CHAT_RESTORE_VISIBLE_MS;
     const archive = createMessageArchive({ limit: archiveLimit });
     let owner = null;
@@ -1764,13 +1793,18 @@
     let restoredNode = null;
     let restoreTimer = null;
     let listenerAttached = false;
+    let listenerTarget = null;
+    let indicatorListenerPending = true;
     let disposed = false;
     let pruningDisabled = false;
     let protectedFastPath = null;
     let pureState = null;
+    let leadingSeparatorState = null;
+    const retireScratch = [];
     const collapseButtons = /* @__PURE__ */ new WeakMap();
     const NO_SEPARATORS = Object.freeze([]);
     let reported = false;
+    let lastNotedArchiveSize = -1;
     let appended = 0;
     let retired = 0;
     let separatorsRetired = 0;
@@ -1788,6 +1822,12 @@
         if (typeof diagnostics.note === "function") diagnostics.note(name, value);
       } catch {
       }
+    }
+    function syncArchiveSizeNote() {
+      const size = archive.size;
+      if (size === lastNotedArchiveSize) return;
+      lastNotedArchiveSize = size;
+      note("chat.archiveSize", size);
     }
     function reportError2(message, error) {
       if (reported) return;
@@ -1884,6 +1924,7 @@
       restoredNode = null;
       pureState = null;
       protectedFastPath = null;
+      leadingSeparatorState = null;
       try {
         if (node.parentNode) node.parentNode.removeChild(node);
       } catch {
@@ -1906,8 +1947,10 @@
       owner = null;
       protectedFastPath = null;
       pureState = null;
+      leadingSeparatorState = null;
       lastNotedEvicted = archive.evicted;
       removeRestoredNode();
+      lastNotedArchiveSize = 0;
       note("chat.archiveSize", 0);
     }
     function ensureOwner(chatLog) {
@@ -1915,9 +1958,11 @@
         archive.clear();
         protectedFastPath = null;
         pureState = null;
+        leadingSeparatorState = null;
         removeRestoredNode();
         owner = chatLog;
         lastNotedEvicted = archive.evicted;
+        lastNotedArchiveSize = 0;
         note("chat.archiveSize", 0);
       }
     }
@@ -1940,6 +1985,7 @@
       archivedNodes.add(node);
       pureState = null;
       protectedFastPath = null;
+      leadingSeparatorState = null;
       const first = chatLog.firstElementChild;
       if (first) chatLog.insertBefore(node, first);
       else chatLog.appendChild(node);
@@ -2025,18 +2071,40 @@
       if (!doc || typeof doc.addEventListener !== "function") return;
       try {
         doc.addEventListener("click", onDocumentClick, true);
+        listenerTarget = doc;
         listenerAttached = true;
       } catch {
         listenerAttached = false;
+        listenerTarget = null;
+      }
+    }
+    function bindIndicatorListener() {
+      if (disposed || !listenerAttached || !indicatorListenerPending) return;
+      try {
+        const doc = getDocument();
+        const indicator = doc && typeof doc.getElementById === "function" ? doc.getElementById(REPLY_INDICATOR_ID) : null;
+        if (!indicator || indicator === listenerTarget) {
+          if (indicator && indicator === listenerTarget) indicatorListenerPending = false;
+          return;
+        }
+        if (listenerTarget && typeof listenerTarget.removeEventListener === "function") {
+          listenerTarget.removeEventListener("click", onDocumentClick, true);
+        }
+        if (typeof indicator.addEventListener !== "function") return;
+        indicator.addEventListener("click", onDocumentClick, true);
+        listenerTarget = indicator;
+        indicatorListenerPending = false;
+      } catch {
       }
     }
     function detachListener() {
       if (!listenerAttached) return;
       listenerAttached = false;
+      const target = listenerTarget;
+      listenerTarget = null;
       try {
-        const doc = getDocument();
-        if (doc && typeof doc.removeEventListener === "function") {
-          doc.removeEventListener("click", onDocumentClick, true);
+        if (target && typeof target.removeEventListener === "function") {
+          target.removeEventListener("click", onDocumentClick, true);
         }
       } catch {
       }
@@ -2055,19 +2123,21 @@
       for (let i = 0; i < retiring.length; i += 1) {
         const el = retiring[i];
         if (el.parentNode !== chatLog) continue;
-        archive.put(extractRecord(el));
+        archive.putExtracted(extractRecord(el));
         el.remove();
         removedMessages += 1;
         retired += 1;
-        counter("chat.retired");
       }
+      let removedSeparators = 0;
       for (let i = 0; i < plannedSeparators.length; i += 1) {
         const sep = plannedSeparators[i];
         if (sep.parentNode !== chatLog) continue;
         sep.remove();
+        removedSeparators += 1;
         separatorsRetired += 1;
-        counter("chat.separatorsRetired");
       }
+      if (removedMessages > 0) counter("chat.retired", removedMessages);
+      if (removedSeparators > 0) counter("chat.separatorsRetired", removedSeparators);
       if (!wasAtEnd && removedHeight > 0) {
         chatLog.scrollTop = Math.max(0, previousScrollTop - removedHeight);
       }
@@ -2076,73 +2146,175 @@
         lastNotedEvicted = archive.evicted;
         counter("chat.archiveEvicted", evictedDelta);
       }
-      note("chat.archiveSize", archive.size);
+      syncArchiveSizeNote();
       return removedMessages;
     }
-    function prunePure(chatLog) {
-      const countBefore = pureState.count;
-      const excess = countBefore + 1 - limit;
-      if (excess <= 0) return;
-      const retiring = [];
-      let el = chatLog.firstElementChild;
-      while (el && retiring.length < excess) {
-        const next = el.nextElementSibling;
-        retiring.push(el);
-        el = next;
+    function prunePureAfterAppend(chatLog, appendedEl) {
+      const state = pureState;
+      let valid = false;
+      try {
+        valid = !!state && appendedEl !== null && appendedEl.parentNode === chatLog && chatLog.lastElementChild === appendedEl && chatLog.children.length === state.count + 1 && isMessageElement(appendedEl) && !(typeof appendedEl.hasAttribute === "function" && appendedEl.hasAttribute("hidden")) && (state.count === 0 ? chatLog.firstElementChild === appendedEl : chatLog.firstElementChild === state.first && state.first !== null && state.first.parentNode === chatLog);
+      } catch {
+        valid = false;
       }
-      if (retiring.length === 0) return;
-      const removed = retireElements(chatLog, retiring, NO_SEPARATORS);
-      const remaining = countBefore - removed;
-      pureState.count = remaining;
-      if (remaining <= 0) {
-        pureState.first = null;
-        pureState.last = null;
-      } else {
-        pureState.first = chatLog.firstElementChild;
-        pureState.last = chatLog.lastElementChild;
-      }
-    }
-    function pruneBeforeAppend(chatLog) {
-      ensureOwner(chatLog);
-      removeRestoredNode();
-      if (pruningDisabled) {
-        protectedFastPath = null;
+      if (!valid) {
         pureState = null;
         return false;
       }
-      if (pureState) {
-        let stillValid = false;
-        if (pureState.count === 0) {
-          stillValid = chatLog.children.length === 0;
-        } else {
-          stillValid = chatLog.children.length === pureState.count && chatLog.firstElementChild === pureState.first && chatLog.lastElementChild === pureState.last && pureState.first.parentNode === chatLog && pureState.last.parentNode === chatLog;
-        }
-        if (stillValid) {
-          protectedFastPath = null;
-          prunePure(chatLog);
-          return true;
-        }
-        pureState = null;
-      }
-      if (protectedFastPath) {
-        const sep = protectedFastPath.separator;
-        let stillValid = !!sep && chatLog.firstElementChild === sep && sep.parentNode === chatLog && sep.isConnected !== false && chatLog.children.length === protectedFastPath.childCount;
-        if (stillValid) {
-          const button = protectedFastPath.button;
-          try {
-            if (button && button.isConnected !== false && typeof button.getAttribute === "function") {
-              stillValid = button.getAttribute("aria-expanded") === "false";
-            } else {
-              stillValid = isSeparatorCollapsed(sep);
-              protectedFastPath.button = readCollapseButton(sep);
-            }
-          } catch {
-            stillValid = false;
+      const excess = state.count + 1 - limit;
+      if (excess >= batch) {
+        retireScratch.length = 0;
+        try {
+          let el = chatLog.firstElementChild;
+          while (el && retireScratch.length < excess) {
+            const next = el.nextElementSibling;
+            retireScratch.push(el);
+            el = next;
           }
+          if (retireScratch.length > 0) retireElements(chatLog, retireScratch, NO_SEPARATORS);
+        } finally {
+          retireScratch.length = 0;
         }
-        if (stillValid) return false;
-        protectedFastPath = null;
       }
+      protectedFastPath = null;
+      leadingSeparatorState = null;
+      pureState = {
+        count: chatLog.children.length,
+        first: chatLog.firstElementChild,
+        last: chatLog.lastElementChild
+      };
+      return true;
+    }
+    function pruneLeadingAfterAppend(chatLog, appendedEl) {
+      const state = leadingSeparatorState;
+      const sep = state ? state.separator : null;
+      let valid = false;
+      try {
+        valid = !!state && !!sep && sep.parentNode === chatLog && chatLog.firstElementChild === sep && sep.isConnected !== false && appendedEl !== null && appendedEl.parentNode === chatLog && chatLog.lastElementChild === appendedEl && chatLog.children.length === state.messageCount + 2 && isMessageElement(appendedEl) && !(typeof appendedEl.hasAttribute === "function" && appendedEl.hasAttribute("hidden"));
+      } catch {
+        valid = false;
+      }
+      if (!valid) {
+        leadingSeparatorState = null;
+        return false;
+      }
+      try {
+        const button = state.button;
+        if (!button || button.isConnected === false || button.getAttribute("aria-expanded") !== "true") {
+          leadingSeparatorState = null;
+          return false;
+        }
+      } catch {
+        leadingSeparatorState = null;
+        return false;
+      }
+      const excess = state.messageCount + 1 - limit;
+      let retireSeparator = false;
+      if (excess >= batch) {
+        retireSeparator = state.messageCount - excess <= 0 && sep !== getActiveSeparator();
+        retireScratch.length = 0;
+        try {
+          let el = sep.nextElementSibling;
+          while (el && retireScratch.length < excess) {
+            const next = el.nextElementSibling;
+            if (!isMessageElement(el)) {
+              leadingSeparatorState = null;
+              return false;
+            }
+            retireScratch.push(el);
+            el = next;
+          }
+          if (retireScratch.length < excess) {
+            leadingSeparatorState = null;
+            return false;
+          }
+          retireElements(chatLog, retireScratch, retireSeparator ? [sep] : NO_SEPARATORS);
+        } finally {
+          retireScratch.length = 0;
+        }
+      }
+      protectedFastPath = null;
+      pureState = null;
+      if (retireSeparator) {
+        leadingSeparatorState = null;
+        if (chatLog.firstElementChild) {
+          pureState = {
+            count: chatLog.children.length,
+            first: chatLog.firstElementChild,
+            last: chatLog.lastElementChild
+          };
+        }
+        return true;
+      }
+      leadingSeparatorState = {
+        separator: sep,
+        button: state.button,
+        messageCount: chatLog.children.length - 1,
+        last: chatLog.lastElementChild
+      };
+      return true;
+    }
+    function protectedShapeMatches(chatLog) {
+      const state = protectedFastPath;
+      const sep = state ? state.separator : null;
+      let valid = false;
+      try {
+        valid = !!state && !!sep && sep.parentNode === chatLog && chatLog.firstElementChild === sep && sep.isConnected !== false && chatLog.children.length === state.childCount;
+      } catch {
+        valid = false;
+      }
+      if (!valid) return false;
+      try {
+        const button = state.button;
+        if (button && button.isConnected !== false && typeof button.getAttribute === "function") {
+          return button.getAttribute("aria-expanded") === "false";
+        }
+        return isSeparatorCollapsed(sep);
+      } catch {
+        return false;
+      }
+    }
+    function keepProtectedAfterAppend(chatLog, appendedEl) {
+      const state = protectedFastPath;
+      const sep = state ? state.separator : null;
+      let valid = false;
+      try {
+        valid = !!state && !!sep && sep.parentNode === chatLog && chatLog.firstElementChild === sep && sep.isConnected !== false && appendedEl !== null && appendedEl.parentNode === chatLog && chatLog.lastElementChild === appendedEl && chatLog.children.length === state.childCount + 1 && isMessageElement(appendedEl);
+      } catch {
+        valid = false;
+      }
+      if (valid) {
+        try {
+          const button = state.button;
+          if (button && button.isConnected !== false && typeof button.getAttribute === "function") {
+            valid = button.getAttribute("aria-expanded") === "false";
+          } else {
+            valid = isSeparatorCollapsed(sep);
+            state.button = readCollapseButton(sep);
+          }
+        } catch {
+          valid = false;
+        }
+      }
+      if (!valid) {
+        protectedFastPath = null;
+        return false;
+      }
+      state.childCount += 1;
+      pureState = null;
+      leadingSeparatorState = null;
+      return true;
+    }
+    function pruneAfterAppend(chatLog, appendedEl) {
+      if (pruningDisabled) {
+        protectedFastPath = null;
+        pureState = null;
+        leadingSeparatorState = null;
+        return;
+      }
+      if (pureState && prunePureAfterAppend(chatLog, appendedEl)) return;
+      if (leadingSeparatorState && pruneLeadingAfterAppend(chatLog, appendedEl)) return;
+      if (protectedFastPath && keepProtectedAfterAppend(chatLog, appendedEl)) return;
       const children = chatLog.children;
       const childCount = children.length;
       let messageCount = 0;
@@ -2161,37 +2333,60 @@
         if (!collapsed) retirableCount += 1;
       }
       const allMessages = separatorCount === 0 && messageCount === childCount;
-      const excess = retirableCount + 1 - limit;
-      if (excess <= 0) {
+      const excess = retirableCount - limit;
+      if (excess < batch) {
+        protectedFastPath = null;
+        pureState = null;
+        leadingSeparatorState = null;
         if (allMessages) {
-          protectedFastPath = null;
           pureState = {
             count: childCount,
             first: chatLog.firstElementChild,
             last: chatLog.lastElementChild
           };
-          return true;
-        }
-        const first = chatLog.firstElementChild;
-        if (retirableCount === 0 && separatorCount === 1 && isSeparator(first) && first === children[0] && isSeparatorCollapsed(
-          /** @type {Element} */
-          first
-        )) {
-          protectedFastPath = {
-            separator: (
+        } else {
+          const first = chatLog.firstElementChild;
+          if (retirableCount === 0 && separatorCount === 1 && isSeparator(first) && isSeparatorCollapsed(
+            /** @type {Element} */
+            first
+          )) {
+            protectedFastPath = {
+              separator: (
+                /** @type {Element} */
+                first
+              ),
+              button: readCollapseButton(
+                /** @type {Element} */
+                first
+              ),
+              childCount
+            };
+          } else if (messageCount > 0 && separatorCount === 1 && retirableCount === messageCount && childCount === messageCount + 1 && isSeparator(first)) {
+            const sep = (
               /** @type {Element} */
               first
-            ),
-            button: readCollapseButton(
-              /** @type {Element} */
-              first
-            ),
-            childCount
-          };
-          pureState = null;
+            );
+            const button = readCollapseButton(sep);
+            let expanded = false;
+            try {
+              expanded = !!button && button.isConnected !== false && typeof button.getAttribute === "function" && button.getAttribute("aria-expanded") === "true";
+            } catch {
+              expanded = false;
+            }
+            if (expanded && button) {
+              leadingSeparatorState = {
+                separator: sep,
+                button,
+                messageCount,
+                last: chatLog.lastElementChild
+              };
+            }
+          }
         }
-        return false;
+        return;
       }
+      const firstBeforePrune = chatLog.firstElementChild;
+      const leadingShapeBeforePrune = !allMessages && separatorCount === 1 && retirableCount === messageCount && childCount === messageCount + 1 && !collapsed && isSeparator(firstBeforePrune);
       const retiring = [];
       let inCollapsedSection = false;
       for (let i = 0; i < childCount && retiring.length < excess; i += 1) {
@@ -2204,7 +2399,7 @@
         if (inCollapsedSection) continue;
         retiring.push(el);
       }
-      if (retiring.length === 0) return false;
+      if (retiring.length === 0) return;
       const activeSeparator = getActiveSeparator();
       const planned = new Set(retiring);
       const plannedSeparators = [];
@@ -2219,21 +2414,45 @@
         }
       }
       const removedMessages = retireElements(chatLog, retiring, plannedSeparators);
+      protectedFastPath = null;
+      pureState = null;
+      leadingSeparatorState = null;
       if (allMessages) {
-        protectedFastPath = null;
         pureState = {
           count: Math.max(0, childCount - removedMessages),
           first: chatLog.firstElementChild,
           last: chatLog.lastElementChild
         };
-        return true;
+        return;
       }
-      return false;
+      if (leadingShapeBeforePrune) {
+        const first = chatLog.firstElementChild;
+        const sep = first && isSeparator(first) ? (
+          /** @type {Element} */
+          first
+        ) : null;
+        const button = sep ? readCollapseButton(sep) : null;
+        let expanded = false;
+        try {
+          expanded = !!button && button.isConnected !== false && typeof button.getAttribute === "function" && button.getAttribute("aria-expanded") === "true";
+        } catch {
+          expanded = false;
+        }
+        if (sep && button && expanded) {
+          leadingSeparatorState = {
+            separator: sep,
+            button,
+            messageCount: Math.max(0, messageCount - removedMessages),
+            last: chatLog.lastElementChild
+          };
+        }
+      }
     }
     function handlePruneFailure(error) {
       pruningDisabled = true;
       pureState = null;
       protectedFastPath = null;
+      leadingSeparatorState = null;
       reportError2(
         "Chat retention pruning failed; pruning is disabled for this session.",
         error
@@ -2246,48 +2465,73 @@
       } catch {
         chatLog = null;
       }
-      let pureExpect = false;
+      let wasProtected = false;
+      let collapsedActiveBefore = null;
       if (chatLog) {
         try {
-          pureExpect = pruneBeforeAppend(chatLog) === true;
+          ensureOwner(chatLog);
+          removeRestoredNode();
+          if (protectedFastPath) {
+            wasProtected = protectedShapeMatches(chatLog);
+            if (!wasProtected) protectedFastPath = null;
+          }
+          try {
+            const activeSep = getActiveSeparator();
+            if (activeSep && isSeparatorCollapsed(activeSep)) collapsedActiveBefore = activeSep;
+          } catch {
+            collapsedActiveBefore = null;
+          }
         } catch (error) {
           handlePruneFailure(error);
-          pureExpect = false;
+          chatLog = null;
         }
       }
       let result;
       try {
         result = next(args);
       } catch (error) {
-        if (pureExpect) pureState = null;
+        pureState = null;
+        leadingSeparatorState = null;
+        protectedFastPath = null;
         throw error;
       }
       appended += 1;
+      if (indicatorListenerPending) bindIndicatorListener();
       counter("chat.appended");
-      const appendedEl = args && args.length ? args[0] : null;
-      if (protectedFastPath) {
-        if (isMessageElement(appendedEl)) {
-          protectedFastPath.childCount += 1;
-        } else {
-          protectedFastPath = null;
-        }
-      }
-      if (pureExpect && pureState && chatLog) {
-        let ok = false;
-        try {
-          ok = !!appendedEl && appendedEl.nodeType === 1 && appendedEl.parentNode === chatLog && chatLog.lastElementChild === appendedEl && chatLog.children.length === pureState.count + 1 && isMessageElement(appendedEl) && !(typeof appendedEl.hasAttribute === "function" && appendedEl.hasAttribute("hidden"));
-        } catch {
-          ok = false;
-        }
-        if (ok) {
-          if (pureState.count === 0) pureState.first = appendedEl;
-          pureState.last = appendedEl;
-          pureState.count += 1;
+      if (!chatLog) return result;
+      try {
+        const currentLog = getChatLog();
+        if (currentLog && currentLog === chatLog && currentLog.isConnected !== false) {
+          const appendedEl = args && args.length ? args[0] : null;
+          if (collapsedActiveBefore) {
+            let uncollapsed = false;
+            try {
+              uncollapsed = getActiveSeparator() !== collapsedActiveBefore || !isSeparatorCollapsed(collapsedActiveBefore);
+            } catch {
+              uncollapsed = false;
+            }
+            if (uncollapsed) {
+              protectedFastPath = null;
+              pureState = null;
+              leadingSeparatorState = null;
+              return result;
+            }
+          }
+          if (wasProtected && protectedFastPath) {
+            if (keepProtectedAfterAppend(currentLog, appendedEl)) return result;
+            protectedFastPath = null;
+            pureState = null;
+            leadingSeparatorState = null;
+            return result;
+          }
+          pruneAfterAppend(currentLog, appendedEl);
         } else {
           pureState = null;
+          leadingSeparatorState = null;
+          protectedFastPath = null;
         }
-      } else if (pureExpect) {
-        pureState = null;
+      } catch (error) {
+        handlePruneFailure(error);
       }
       return result;
     }
@@ -2341,6 +2585,7 @@
       const result = next(args);
       try {
         removeRestoredNode();
+        indicatorListenerPending = true;
         const chatLog = getChatLog();
         if (!chatLog || chatLog.isConnected === false) {
           resetArchive();
@@ -2482,7 +2727,8 @@
             diagnostics: ctx.diagnostics,
             activeLimit: options.activeLimit ?? BCO_LIMITS.CHAT_ACTIVE_MESSAGES,
             archiveLimit: options.archiveLimit ?? BCO_LIMITS.CHAT_ARCHIVE_ENTRIES,
-            restoreVisibleMs: options.restoreVisibleMs ?? BCO_LIMITS.CHAT_RESTORE_VISIBLE_MS
+            restoreVisibleMs: options.restoreVisibleMs ?? BCO_LIMITS.CHAT_RESTORE_VISIBLE_MS,
+            pruneBatch: options.pruneBatch
           });
           controller.start();
           ctx.hook(
@@ -2773,7 +3019,12 @@
   var TARGET_FUNCTION = "ChatRoomChatInputChangeHandler";
   var HOOK_PRIORITY = 0;
   var FRAME_FALLBACK_MS = 16;
-  function createInputResizeCoalescer({ win, diagnostics, now = Date.now } = {}) {
+  function createInputResizeCoalescer({
+    win,
+    diagnostics,
+    now = Date.now,
+    compat = null
+  } = {}) {
     let pendingNext = null;
     let pendingArgs = null;
     let scheduled = false;
@@ -2871,6 +3122,9 @@
       if (!self || typeof self !== "object" || disposed) {
         return next(args);
       }
+      if (!targetIsExclusive(compat, TARGET_FUNCTION)) {
+        return next(args);
+      }
       count("rendering.inputEvents");
       pendingNext = next;
       pendingArgs = args;
@@ -2911,7 +3165,8 @@
           coalescer = createInputResizeCoalescer({
             win: ctx.win,
             diagnostics: ctx.diagnostics,
-            now: typeof ctx.now === "function" ? ctx.now : Date.now
+            now: typeof ctx.now === "function" ? ctx.now : Date.now,
+            compat: ctx.compat || null
           });
           const instance = coalescer;
           hookRegistered = ctx.hook(TARGET_FUNCTION, HOOK_PRIORITY, instance.hook) === true;
@@ -3665,9 +3920,9 @@
        * @param {(args: unknown[]) => unknown} next
        */
       hook(args, next) {
-        if (!disposed && fastPathAllowed()) {
+        if (!disposed) {
           const queue = readQueue();
-          if (queue !== null && queue.length === 0) {
+          if (queue !== null && queue.length === 0 && fastPathAllowed()) {
             skipped += 1;
             count("runtime.idlePumpsSkipped");
             return void 0;
@@ -3762,11 +4017,9 @@
   }
 
   // src/optimisations/networking/send-monitor.js
-  var CHAT_KIND_COUNTERS = Object.freeze({
-    Chat: "net.outbound.chat.kind.chat",
-    Whisper: "net.outbound.chat.kind.whisper",
-    Emote: "net.outbound.chat.kind.emote"
-  });
+  var CHAT_KIND_CHAT = "net.outbound.chat.kind.chat";
+  var CHAT_KIND_WHISPER = "net.outbound.chat.kind.whisper";
+  var CHAT_KIND_EMOTE = "net.outbound.chat.kind.emote";
   function createSendMonitor({ win, diagnostics, now, chatTracker = null }) {
     const clock = typeof now === "function" ? now : () => Date.now();
     let saturated = false;
@@ -3781,11 +4034,11 @@
         const payload = args[1];
         const kind = payload && typeof payload === "object" ? payload.Type : void 0;
         if (kind === "Chat") {
-          diagnostics.counter(CHAT_KIND_COUNTERS.Chat);
+          diagnostics.counter(CHAT_KIND_CHAT);
         } else if (kind === "Whisper") {
-          diagnostics.counter(CHAT_KIND_COUNTERS.Whisper);
+          diagnostics.counter(CHAT_KIND_WHISPER);
         } else if (kind === "Emote") {
-          diagnostics.counter(CHAT_KIND_COUNTERS.Emote);
+          diagnostics.counter(CHAT_KIND_EMOTE);
         }
         lastChatQueuedAt = clock();
         diagnostics.note("net.lastChatQueuedAt", lastChatQueuedAt);
@@ -3939,7 +4192,8 @@
   }
 
   // src/optimisations/networking/echo-monitor.js
-  var TRACKED_CHAT_TYPES = /* @__PURE__ */ new Set(["Chat", "Emote"]);
+  var CHAT_TYPE = "Chat";
+  var EMOTE_TYPE = "Emote";
   var WHISPER_TYPE = "Whisper";
   function readPlayerMemberNumber(win) {
     try {
@@ -3964,14 +4218,13 @@
       if (!data || typeof data !== "object") return null;
       const dictionary = data.Dictionary;
       if (!Array.isArray(dictionary)) return null;
-      let found = null;
-      for (let i = 0; i < dictionary.length; i += 1) {
+      for (let i = dictionary.length - 1; i >= 0; i -= 1) {
         const entry = dictionary[i];
         if (entry && typeof entry === "object" && entry.Tag === "MsgId" && typeof entry.MsgId === "string" && entry.MsgId.length > 0) {
-          found = entry.MsgId;
+          return entry.MsgId;
         }
       }
-      return found;
+      return null;
     } catch {
       return null;
     }
@@ -4093,7 +4346,7 @@
             target = null;
           }
           if (self === null || target !== self) return;
-        } else if (!TRACKED_CHAT_TYPES.has(type)) {
+        } else if (type !== CHAT_TYPE && type !== EMOTE_TYPE) {
           return;
         }
         let nowMs = null;
@@ -4108,7 +4361,7 @@
           const oldest = pending[0];
           if (oldest.at === null || nowMs - oldest.at >= ttl) pruneExpired(nowMs);
         }
-        pending.push({ data, type, at });
+        pending.push({ data, at });
         if (readMsgId(data) === null) {
           counter("net.chat.queued");
         }
@@ -4152,8 +4405,8 @@
           } catch {
           }
         }
-        try {
-          if (pending.length > 0) {
+        if (pending.length > 0) {
+          try {
             let nowMs = null;
             try {
               const value = Number(clock());
@@ -4165,8 +4418,8 @@
               const oldest = pending[0];
               if (oldest.at === null || nowMs - oldest.at >= ttl) pruneExpired(nowMs);
             }
+          } catch {
           }
-        } catch {
         }
         return result;
       },
@@ -4660,21 +4913,31 @@
     }
     return true;
   }
-  function snapshotMatchesItems(items, snapshotInput, snapshotAssets) {
+  function isNormalizedItem(item) {
+    return isObject2(item.Property) && Array.isArray(item.Color) && Number.isFinite(item.Difficulty) && (item.Craft === void 0 || isObject2(item.Craft));
+  }
+  function snapshotMatchesInput(items, snapshotInput, snapshotAssets) {
     if (!Array.isArray(items) || items.length !== snapshotInput.length || items.length !== snapshotAssets.length) {
       return false;
     }
     for (let i = 0; i < items.length; i++) {
       const item = items[i];
       if (item !== snapshotInput[i]) return false;
-      if (!isObject2(item)) return false;
       if (item.Asset !== snapshotAssets[i]) return false;
-      if (!isObject2(item.Property)) return false;
-      if (!Array.isArray(item.Color)) return false;
-      const difficulty = item.Difficulty;
-      if (typeof difficulty !== "number" || !Number.isFinite(difficulty)) return false;
-      const craft = item.Craft;
-      if (!(craft === void 0 || isObject2(craft))) return false;
+      if (!isNormalizedItem(item)) return false;
+    }
+    return true;
+  }
+  function snapshotMatchesOutput(items, snapshotOutput, snapshotOutputAssets, sharedWithInput) {
+    if (!Array.isArray(items) || items.length !== snapshotOutput.length || items.length !== snapshotOutputAssets.length) {
+      return false;
+    }
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (item !== snapshotOutput[i]) return false;
+      if (sharedWithInput[i]) continue;
+      if (item.Asset !== snapshotOutputAssets[i]) return false;
+      if (!isNormalizedItem(item)) return false;
     }
     return true;
   }
@@ -4747,16 +5010,33 @@
         const C = args ? args[0] : void 0;
         const items = args ? args[1] : void 0;
         const options = args ? args[2] : void 0;
-        let assetTable = null;
+        let helperCandidate = false;
         try {
-          assetTable = win ? win.Asset : void 0;
+          helperCandidate = isObject2(C) && C.CharacterID === HELPER_CHARACTER_ID && Array.isArray(C.Appearance) && (options === void 0 || options === null) && Array.isArray(items);
         } catch {
-          assetTable = null;
+          helperCandidate = false;
+        }
+        let exclusive = false;
+        if (helperCandidate) {
+          exclusive = targetIsExclusive(compat, REPLACE_APPEARANCE_TARGET);
+        }
+        let assetTable = null;
+        if (exclusive) {
+          try {
+            assetTable = win ? win.Asset : void 0;
+          } catch {
+            assetTable = null;
+          }
         }
         try {
-          if (isObject2(C) && C.CharacterID === HELPER_CHARACTER_ID && Array.isArray(C.Appearance) && (options === void 0 || options === null) && Array.isArray(items) && Array.isArray(assetTable) && targetIsExclusive(compat, REPLACE_APPEARANCE_TARGET)) {
+          if (exclusive && Array.isArray(assetTable)) {
             const snapshot = helperSnapshots.get(C);
-            if (snapshot && snapshot.assetTable === assetTable && snapshot.assetLength === assetTable.length && snapshot.assetFirst === assetTable[0] && snapshot.assetLast === assetTable[assetTable.length - 1] && snapshotMatchesItems(items, snapshot.input, snapshot.assets) && snapshotMatchesItems(C.Appearance, snapshot.output, snapshot.outputAssets)) {
+            if (snapshot && snapshot.assetTable === assetTable && snapshot.assetLength === assetTable.length && snapshot.assetFirst === assetTable[0] && snapshot.assetLast === assetTable[assetTable.length - 1] && snapshotMatchesInput(items, snapshot.input, snapshot.assets) && snapshotMatchesOutput(
+              C.Appearance,
+              snapshot.output,
+              snapshot.outputAssets,
+              snapshot.sharedWithInput
+            )) {
               fastPathHits += 1;
               return void 0;
             }
@@ -4764,10 +5044,12 @@
         } catch {
         }
         let eligible = false;
-        try {
-          eligible = isObject2(C) && C.CharacterID === HELPER_CHARACTER_ID && Array.isArray(C.Appearance) && (options === void 0 || options === null) && Array.isArray(items) && Array.isArray(assetTable) && itemsAreValid(items, assetTable);
-        } catch {
-          eligible = false;
+        if (exclusive && Array.isArray(assetTable)) {
+          try {
+            eligible = itemsAreValid(items, assetTable);
+          } catch {
+            eligible = false;
+          }
         }
         baseCalls += 1;
         const result = next(args);
@@ -4777,8 +5059,17 @@
               const assets = new Array(items.length);
               for (let i = 0; i < items.length; i++) assets[i] = items[i].Asset;
               const outputAssets = new Array(C.Appearance.length);
+              const sharedWithInput = new Array(C.Appearance.length);
+              const inputIndexByItem = /* @__PURE__ */ new Map();
+              for (let i = 0; i < items.length; i++) {
+                if (!inputIndexByItem.has(items[i])) inputIndexByItem.set(items[i], i);
+              }
               for (let i = 0; i < C.Appearance.length; i++) {
-                outputAssets[i] = isObject2(C.Appearance[i]) ? C.Appearance[i].Asset : void 0;
+                const outputItem = C.Appearance[i];
+                const outputAsset = isObject2(outputItem) ? outputItem.Asset : void 0;
+                outputAssets[i] = outputAsset;
+                const inputIndex = inputIndexByItem.get(outputItem);
+                sharedWithInput[i] = inputIndex !== void 0 && outputItem === items[inputIndex] && outputAsset === assets[inputIndex];
               }
               const previous = helperSnapshots.get(C);
               const previousBytes = previous && typeof previous.bytes === "number" ? previous.bytes : 0;
@@ -4788,6 +5079,7 @@
                 output: C.Appearance.slice(),
                 assets,
                 outputAssets,
+                sharedWithInput,
                 assetTable,
                 assetLength: assetTable.length,
                 assetFirst: assetTable[0],
@@ -5090,9 +5382,15 @@
         pending = entry;
         try {
           const handle = win.requestIdleCallback(
-            () => {
+            (deadline) => {
               if (pending === entry) pending = null;
-              if (!disposed) runStep();
+              if (disposed) return;
+              if (!deadline || deadline.didTimeout === true) {
+                stats.deferred += 1;
+                stopWithoutWork();
+                return;
+              }
+              runStep();
             },
             { timeout: BCO_LIMITS.MENU_PRELOAD_IDLE_TIMEOUT_MS }
           );

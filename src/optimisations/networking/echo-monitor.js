@@ -35,7 +35,8 @@
 import { BCO_LIMITS } from '../../shared/constants.js';
 
 /** Chat payload kinds tracked directly; Whisper is handled separately. */
-const TRACKED_CHAT_TYPES = new Set(['Chat', 'Emote']);
+const CHAT_TYPE = 'Chat';
+const EMOTE_TYPE = 'Emote';
 const WHISPER_TYPE = 'Whisper';
 
 /**
@@ -67,7 +68,9 @@ function readPlayerMemberNumber(win) {
 
 /**
  * Read the last `Tag: "MsgId"` dictionary entry from a chat message or payload.
- * Mirrors the game's extractor, which lets the last matching entry win.
+ * Mirrors the game's extractor, which lets the last matching entry win. The
+ * game appends its own MsgId at the end, so scanning from the end returns the
+ * same value and usually inspects only one entry.
  *
  * @param {any} data
  * @returns {string | null}
@@ -77,8 +80,7 @@ function readMsgId(data) {
     if (!data || typeof data !== 'object') return null;
     const dictionary = data.Dictionary;
     if (!Array.isArray(dictionary)) return null;
-    let found = null;
-    for (let i = 0; i < dictionary.length; i += 1) {
+    for (let i = dictionary.length - 1; i >= 0; i -= 1) {
       const entry = dictionary[i];
       if (
         entry &&
@@ -87,10 +89,10 @@ function readMsgId(data) {
         typeof entry.MsgId === 'string' &&
         entry.MsgId.length > 0
       ) {
-        found = entry.MsgId;
+        return entry.MsgId;
       }
     }
-    return found;
+    return null;
   } catch {
     return null;
   }
@@ -118,7 +120,7 @@ export function createChatEchoTracker({ win, diagnostics, now, ttlMs } = {}) {
       : 30000;
   const ttl = Number.isFinite(ttlMs) && ttlMs > 0 ? Math.floor(ttlMs) : defaultTtl;
 
-  /** @type {{ data: any, type: string, at: number | null }[]} */
+  /** @type {{ data: any, at: number | null }[]} */
   const pending = [];
   let tracking = true;
   let disposed = false;
@@ -274,7 +276,7 @@ export function createChatEchoTracker({ win, diagnostics, now, ttlMs } = {}) {
           target = null;
         }
         if (self === null || target !== self) return;
-      } else if (!TRACKED_CHAT_TYPES.has(type)) {
+      } else if (type !== CHAT_TYPE && type !== EMOTE_TYPE) {
         return;
       }
 
@@ -297,7 +299,7 @@ export function createChatEchoTracker({ win, diagnostics, now, ttlMs } = {}) {
         if (oldest.at === null || nowMs - oldest.at >= ttl) pruneExpired(nowMs);
       }
 
-      pending.push({ data, type, at });
+      pending.push({ data, at });
       if (readMsgId(data) === null) {
         counter('net.chat.queued');
       }
@@ -355,8 +357,10 @@ export function createChatEchoTracker({ win, diagnostics, now, ttlMs } = {}) {
           // Observation must never affect the chat pipeline.
         }
       }
-      try {
-        if (pending.length > 0) {
+      // Most room messages have no pending outbound chat. Skip the expiry
+      // check and its guard block when there is nothing to inspect.
+      if (pending.length > 0) {
+        try {
           let nowMs = null;
           try {
             const value = Number(clock());
@@ -368,9 +372,9 @@ export function createChatEchoTracker({ win, diagnostics, now, ttlMs } = {}) {
             const oldest = pending[0];
             if (oldest.at === null || nowMs - oldest.at >= ttl) pruneExpired(nowMs);
           }
+        } catch {
+          // Observation must never affect the chat pipeline.
         }
-      } catch {
-        // Observation must never affect the chat pipeline.
       }
       return result;
     },

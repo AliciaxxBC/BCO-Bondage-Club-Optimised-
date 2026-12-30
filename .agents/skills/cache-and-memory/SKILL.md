@@ -23,8 +23,8 @@ If a cache costs more CPU than it saves, narrow or remove it. A cache must never
 | --- | --- | --- | --- |
 | `fragmentText` lines | `rendering-text.wrap` / session | 2,048 entries | Key = font + text + width; clear/dispose; compat gate delegates |
 | `GetWrapTextSize` final font | `rendering-text.wrapSize` / session | 2,048 entries | Key = font + text + width + maxLine; miss/base error stores nothing |
-| `AssetGetAllAppearanceForCharacter` maps | `menu-cache.appearance` / room | 16 entries LRU | Inventory signature, font/module/screen/chat space, asset table ref/length, room leave, dispose; hits return fresh Map/arrays |
-| `InventoryReplaceAppearance` helper snapshot | `menu-cache.replaceAppearance` / session | WeakMap per helper | Any input/output ref/order/asset/normalization change; new successful base call replaces snapshot |
+| `AssetGetAllAppearanceForCharacter` maps | `menu-cache.appearance` / room | 16 entries LRU | Stored structured inputs (inventory items, font/module/screen/chat space), asset table ref/length, room leave, dispose; hits return fresh Map/arrays |
+| `InventoryReplaceAppearance` helper snapshot | `menu-cache.replaceAppearance` / session | WeakMap per helper | Any input/output ref/order/asset/normalization change; new successful base call replaces snapshot; v1.6 tracks shared input/output items and assets in the snapshot (same bound) |
 | Image warm queue/tracking | `image-warm.images` / room | 64 pending, 256 tracked, 110 MiB estimated | Context/group/build change, room leave, dispose; game cache untouched |
 | Warm-up scheduler | not a data cache | one handle | Cancel on stale context/room/dispose |
 
@@ -33,7 +33,8 @@ The cache manager (`src/shared/cache-manager.js`) owns no data; providers regist
 ## Memory rules
 
 - 300 MiB total and category budgets are **soft headroom and an upper guardrail**, never an allocation target. Never create dummy data or force GC.
-- Shipped production caches stay far below the total. Only `rendering-text.wrap`, `rendering-text.wrapSize`, `menu-cache.appearance` and `menu-cache.replaceAppearance` are registered; the `menu`, `images` and `warmup` categories have no providers in v1.5.1 (the optional disabled `warmup` source would register an `images` provider).
+- Shipped production caches stay far below the total. Only `rendering-text.wrap`, `rendering-text.wrapSize`, `menu-cache.appearance` and `menu-cache.replaceAppearance` are registered; the `menu`, `images` and `warmup` categories have no providers (the optional disabled `warmup` source would register an `images` provider).
+- v1.6 adds no cache. Chat retention's 50–74 active DOM window and 300-record archive are unchanged bounded state; the bounded helper snapshot adds one small array per helper. Empty queries must not allocate signature strings or maps.
 - Image byte estimate is `width * height * 4` for loaded entries; it is a rough estimate, not measured RAM.
 - Report BCO-managed estimates separately from JS heap and browser memory APIs. `browserMemory` is optional, read-only and never drives control flow.
 - Never touch game-owned caches: no deleting, clearing, unloading or creating duplicate `Image` objects. `image-warm` only calls `win.DrawGetImage`/`DrawImageCache.get`.

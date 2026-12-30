@@ -55,7 +55,8 @@ Workers edit only their scope. The lead defines shared interfaces before paralle
 
 ## Performance and responsiveness rules
 
-- **Production has no preview warm-up since v1.5.1.** R135 `ImageCache` marks characters wearing a newly loaded asset `MustDraw = true`; background preview loads can therefore add redraw work during play. Do not import or register the optional `warmup` module without new live interaction evidence and a design that avoids that redraw churn. Never do preview-path, hidden-check, URL or queue work synchronously inside an interaction hook such as `DialogInventoryBuild`.
+- **Chat retention runs after the base append and prunes in batches.** `ChatRoomAppendChat` must call `next(args)` before retiring messages; removing DOM before the game append forces extra browser layout. Batch size is `CHAT_PRUNE_BATCH_MESSAGES` (25), so the unprotected active log holds 50–74 messages and is exactly 50 at batch boundaries. Never prune a collapsed section; skipped pruning after an uncollapse append is intentional. See `chat-performance`.
+- **Production has no preview warm-up since v1.5.1.** R135 `ImageCache` marks characters wearing a newly loaded asset `MustDraw = true`; background preview loads can therefore add redraw work during play. Do not import or register the optional `warmup` module without new live interaction evidence and a design that avoids that redraw churn. Never do preview-path, hidden-check, URL or queue work synchronously inside an interaction hook such as `DialogInventoryBuild`. `menu-preload` yields permanently when the browser offers no genuine idle (timeout-only callback); do not add retry timers for it.
 - The optional disabled warm-up experiment uses `src/shared/warmup-scheduler.js`: one handle, target 2–4 ms per slice (`WARMUP_TASK_BUDGET_MS`), adaptive selection batches, pause during active input (`WARMUP_INTERACTION_QUIET_MS`), screen loading, hidden documents and when the browser gives no genuine idle time; timeout callbacks defer with no work or retry timer. If ever re-enabled, cancel stale work on context change, room leave and dispose.
 - Cache only expensive, frequently reused work. Keep hits cheap; no expensive validation on every call. Invalidate on inventory, appearance, asset table, screen, room, addon mutation, disposal and version change. If validity is uncertain, call the base function.
 - The configured cache budget is soft headroom, never a fill target. Report BCO-managed estimates separately from JS heap and browser memory.
@@ -67,10 +68,10 @@ Details and anti-patterns: [`AI/PERFORMANCE-RULES.md`](AI/PERFORMANCE-RULES.md) 
 
 Read only the skills and workflows that match the task. Paths:
 
-- Skills (`.agents/skills/<name>/SKILL.md`): [`.agents/skills/performance-engineering/SKILL.md`](.agents/skills/performance-engineering/SKILL.md), [`.agents/skills/bc-source-analysis/SKILL.md`](.agents/skills/bc-source-analysis/SKILL.md), [`.agents/skills/mod-sdk-compatibility/SKILL.md`](.agents/skills/mod-sdk-compatibility/SKILL.md), [`.agents/skills/cache-and-memory/SKILL.md`](.agents/skills/cache-and-memory/SKILL.md), [`.agents/skills/browser-runtime-profiling/SKILL.md`](.agents/skills/browser-runtime-profiling/SKILL.md), [`.agents/skills/benchmarking/SKILL.md`](.agents/skills/benchmarking/SKILL.md), [`.agents/skills/code-auditing/SKILL.md`](.agents/skills/code-auditing/SKILL.md), [`.agents/skills/release-management/SKILL.md`](.agents/skills/release-management/SKILL.md).
+- Skills (`.agents/skills/<name>/SKILL.md`): [`.agents/skills/performance-engineering/SKILL.md`](.agents/skills/performance-engineering/SKILL.md), [`.agents/skills/chat-performance/SKILL.md`](.agents/skills/chat-performance/SKILL.md), [`.agents/skills/action-appearance-performance/SKILL.md`](.agents/skills/action-appearance-performance/SKILL.md), [`.agents/skills/bc-source-analysis/SKILL.md`](.agents/skills/bc-source-analysis/SKILL.md), [`.agents/skills/mod-sdk-compatibility/SKILL.md`](.agents/skills/mod-sdk-compatibility/SKILL.md), [`.agents/skills/cache-and-memory/SKILL.md`](.agents/skills/cache-and-memory/SKILL.md), [`.agents/skills/browser-runtime-profiling/SKILL.md`](.agents/skills/browser-runtime-profiling/SKILL.md), [`.agents/skills/benchmarking/SKILL.md`](.agents/skills/benchmarking/SKILL.md), [`.agents/skills/code-auditing/SKILL.md`](.agents/skills/code-auditing/SKILL.md), [`.agents/skills/release-management/SKILL.md`](.agents/skills/release-management/SKILL.md).
 - Workflows in `AI/workflows/`: [`task-investigation.md`](AI/workflows/task-investigation.md), [`bug-investigation.md`](AI/workflows/bug-investigation.md), [`performance-investigation.md`](AI/workflows/performance-investigation.md), [`performance-implementation.md`](AI/workflows/performance-implementation.md), [`addon-compatibility-review.md`](AI/workflows/addon-compatibility-review.md), [`benchmark-and-regression.md`](AI/workflows/benchmark-and-regression.md), [`independent-review.md`](AI/workflows/independent-review.md), [`release-verification.md`](AI/workflows/release-verification.md), [`agent-handoff.md`](AI/workflows/agent-handoff.md).
 
-Skill names: `performance-engineering`, `bc-source-analysis`, `mod-sdk-compatibility`, `cache-and-memory`, `browser-runtime-profiling`, `benchmarking`, `code-auditing`, `release-management`.
+Skill names: `performance-engineering`, `chat-performance`, `action-appearance-performance`, `bc-source-analysis`, `mod-sdk-compatibility`, `cache-and-memory`, `browser-runtime-profiling`, `benchmarking`, `code-auditing`, `release-management`.
 
 ## Commands
 
@@ -82,8 +83,8 @@ npm run build                 # rebuild dist/bco.user.js from source
 npm run verify                # distribution checks (node scripts/verify-dist.mjs)
 npm run benchmark:browser     # headless Chromium layout proxy -> benchmarks/browser-results.md
 node --expose-gc scripts/benchmark.mjs
-node scripts/benchmark-v15.mjs            # synthetic v1.5 microbenchmarks
-BCO_V14_GIT_REF=cf895db BCO_V15_LIVE_OUT=benchmarks/v1.5.1-live-raw.json node scripts/benchmark-live-v15.mjs  # headless live R135 v1.2 vs v1.5.1 (not logged in)
+node scripts/benchmark-v15.mjs            # synthetic v1.5 microbenchmarks (historical helper surface)
+BCO_V16_VARIANTS='plain=none;v1.2=git:cf895db;v1.5.1=git:ab4b1a3;candidate=file:dist/bco.user.js' BCO_V16_CHAT_SAMPLES=24 BCO_V16_WRAP_ROUNDS=8 BCO_V16_ACTION_SAMPLES=12 BCO_V16_GAP_MS=250 BCO_V16_OUT=benchmarks/v1.6-live-raw.json node scripts/benchmark-live-v16.mjs  # headless live R135 chat/action comparison (not logged in)
 node scripts/check-ai-infra.js            # AI knowledge-base validator
 ```
 
@@ -104,7 +105,7 @@ To resume: read this file, `AI/CURRENT-STATE.md` and `AI/TASK-HANDOFF.md`; check
 
 1. Inspect Git state and remote; never discard user work, force-push or reset.
 2. Update `src/shared/constants.js`, `package.json` and `package-lock.json` together.
-3. Update affected code, tests, `AI/` maps, `AI/CURRENT-STATE.md`, `PROGRESS.md`, `README.md`, `docs/` and the current contract.
+3. Update affected code, tests, `AI/` maps, `AI/CURRENT-STATE.md`, `PROGRESS.md`, `README.md`, `docs/` and the current contract (`docs/V16-CONTRACT.md`).
 4. Run `npm run check`; run focused tests and the relevant benchmarks on the final build; run `node scripts/check-ai-infra.js`.
 5. Run one independent read-only audit; fix worthwhile findings and re-check.
 6. Inspect the full diff; commit source, tests, docs and generated `dist/bco.user.js` together.

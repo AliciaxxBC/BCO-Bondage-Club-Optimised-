@@ -18,7 +18,10 @@
  *   while `CommonSetScreenWrapped` loads a screen.
  *
  * This module waits for essential startup, then asks the game's prefetch
- * helpers for one verified file per idle callback. It never runs during screen
+ * helpers for one verified file per genuine idle callback. A timeout-only
+ * `requestIdleCallback` (didTimeout === true) means the browser has no idle
+ * time: the module stops without prefetching more files and arms no retry, so
+ * it cannot compete with busy gameplay. It also never runs during screen
  * loading (it defers with one bounded retry timer), never uses polling or
  * permanent timers, and stops immediately on disposal. No game functions are
  * hooked and no UI or diagnostics counters are added.
@@ -188,9 +191,17 @@ export function createMenuPreloadController({ win = null, targets = MENU_PREFETC
       pending = entry;
       try {
         const handle = win.requestIdleCallback(
-          () => {
+          (deadline) => {
             if (pending === entry) pending = null;
-            if (!disposed) runStep();
+            if (disposed) return;
+            if (!deadline || deadline.didTimeout === true) {
+              // No genuine idle time. Stop quietly instead of starting network
+              // work during active play; only a fresh init can schedule again.
+              stats.deferred += 1;
+              stopWithoutWork();
+              return;
+            }
+            runStep();
           },
           { timeout: BCO_LIMITS.MENU_PRELOAD_IDLE_TIMEOUT_MS },
         );

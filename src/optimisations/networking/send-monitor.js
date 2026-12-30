@@ -19,11 +19,9 @@
 import { readRateLimit, readRateLimitQueue } from './server-state.js';
 
 /** Fixed, bounded set of chat payload kinds that matter for void diagnosis. */
-const CHAT_KIND_COUNTERS = Object.freeze({
-  Chat: 'net.outbound.chat.kind.chat',
-  Whisper: 'net.outbound.chat.kind.whisper',
-  Emote: 'net.outbound.chat.kind.emote',
-});
+const CHAT_KIND_CHAT = 'net.outbound.chat.kind.chat';
+const CHAT_KIND_WHISPER = 'net.outbound.chat.kind.whisper';
+const CHAT_KIND_EMOTE = 'net.outbound.chat.kind.emote';
 
 /**
  * @param {{ win: any, diagnostics: any, now?: () => number, chatTracker?: any }} deps
@@ -44,11 +42,11 @@ export function createSendMonitor({ win, diagnostics, now, chatTracker = null })
       const payload = args[1];
       const kind = payload && typeof payload === 'object' ? payload.Type : undefined;
       if (kind === 'Chat') {
-        diagnostics.counter(CHAT_KIND_COUNTERS.Chat);
+        diagnostics.counter(CHAT_KIND_CHAT);
       } else if (kind === 'Whisper') {
-        diagnostics.counter(CHAT_KIND_COUNTERS.Whisper);
+        diagnostics.counter(CHAT_KIND_WHISPER);
       } else if (kind === 'Emote') {
-        diagnostics.counter(CHAT_KIND_COUNTERS.Emote);
+        diagnostics.counter(CHAT_KIND_EMOTE);
       }
       lastChatQueuedAt = clock();
       diagnostics.note('net.lastChatQueuedAt', lastChatQueuedAt);

@@ -23,12 +23,12 @@ compatibility specialist and linked from `AGENTS.md`. Verified game/addon facts 
 
 | # | Module | Target | Priority | Can skip `next`? | Notes |
 | --- | --- | --- | ---: | --- | --- |
-| 1 | `chat-retention` | `ChatRoomAppendChat` | -10000 | No | Always calls next once; retires/protects before base append. |
+| 1 | `chat-retention` | `ChatRoomAppendChat` | -10000 | No | Always calls next once; prunes/protects after base append in batches of 25. |
 | 2 | `chat-retention` | `ChatRoomMessageGetById` | 0 | No | Calls base first; archive fallback only when base returns null. |
 | 3 | `chat-retention` | `ChatRoomScrollToReplyID` | 0 | No | Restores archived node, then calls base scroll. |
 | 4 | `chat-retention` | `ChatRoomClearAllElements` | 0 | No | Resets archive state around base call. |
 | 5 | `memory` | `ChatRoomLeave` | -100 | No | Cleanup only after base leave when `ChatRoomData == null`. |
-| 6 | `rendering` | `ChatRoomChatInputChangeHandler` | 0 | No | Calls base once; coalesces later resize to one rAF. |
+| 6 | `rendering` | `ChatRoomChatInputChangeHandler` | 0 | **Defers** (one rAF) | Delegates synchronously for every event when an external hook/patch exists. |
 | 7 | `rendering-text` | `fragmentText` | 0 | **Yes** (cache hit) | Delegates when an external hook/patch exists. |
 | 8 | `rendering-text` | `GetWrapTextSize` | 0 | **Yes** (cache hit) | Delegates when an external hook/patch exists. |
 | 9 | `runtime` | `ServerSendQueueProcess` | -10000 | **Yes** (empty queue) | Delegates when an external hook/patch exists. |
@@ -45,11 +45,13 @@ compatibility specialist and linked from `AGENTS.md`. Verified game/addon facts 
 `warmup` source and its policy entry remain in the repository for future experiments only;
 importing it would add one module and hook. Production has 8 modules / 17 hooks.
 
-Non-SDK listeners: `chat-retention` installs one passive `document` `click` capture listener and
-removes it on dispose; it never stops/prepends the event. No production module installs
-input listeners or idle handles. The optional disabled warm-up scheduler would install four
-passive capture listeners (`pointerdown`, `keydown`, `wheel`, `touchstart`) for its quiet
-pause; they are not registered in the shipped build (see `src/shared/warmup-scheduler.js`).
+Non-SDK listeners: `chat-retention` installs one passive click capture listener and removes it
+on dispose; it never stops/prepends the event. It moves from temporary `document` capture to
+`#chat-room-reply-indicator` once the chat UI exists, so unrelated document clicks (menus,
+inventory, action items, canvas) do no BCO work. No production module installs input listeners
+or idle handles. The optional disabled warm-up scheduler would install four passive capture
+listeners (`pointerdown`, `keydown`, `wheel`, `touchstart`) for its quiet pause; they are not
+registered in the shipped build (see `src/shared/warmup-scheduler.js`).
 
 ## 3. Fast-path compatibility gate (`src/shared/addon-compat.js`)
 
@@ -64,9 +66,10 @@ returns `{ isTargetExclusive, hasExternalHooks, refresh, snapshot, dispose }`.
   injected clock. Only a fast-path hook call triggers a read; there are no timers or listeners.
 - `snapshot()` returns a detached `{ available, checkedAt, externalTargets }` for diagnostics.
   `dispose()` clears cached metadata and later calls stay conservative.
-- Fast-path controllers (`rendering-text`, `menu-cache`, `runtime`) check the gate before
-  skipping `next`. If the gate is absent (standalone unit tests) or returns `false`, they call
-  `next(args)` once and return its result. Base errors propagate unchanged.
+- Fast-path controllers (`rendering-text`, `menu-cache`, `runtime`, and the `rendering` input
+  coalescer) check the gate before skipping or deferring `next`. If the gate is absent
+  (standalone unit tests) or returns `false`, they call `next(args)` once and return its result;
+  the input coalescer then runs every event synchronously. Base errors propagate unchanged.
 
 ## 4. Compatibility matrix
 

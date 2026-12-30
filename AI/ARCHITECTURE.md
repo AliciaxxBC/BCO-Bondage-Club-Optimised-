@@ -54,7 +54,7 @@ Shared services (`src/shared/`):
 
 | Module | Source folder | Hooks (priority) | Non-hook resources |
 | --- | --- | --- | --- |
-| `chat-retention` | `src/optimisations/chat/` | `ChatRoomAppendChat` (-10000), `ChatRoomMessageGetById` (0), `ChatRoomScrollToReplyID` (0), `ChatRoomClearAllElements` (0) | One passive document click capture listener; one optional 6 s restore timeout; WeakMap separator controls |
+| `chat-retention` | `src/optimisations/chat/` | `ChatRoomAppendChat` (-10000, prune after base append), `ChatRoomMessageGetById` (0), `ChatRoomScrollToReplyID` (0), `ChatRoomClearAllElements` (0) | One passive click capture listener scoped to `#chat-room-reply-indicator` once the chat UI exists (temporary document capture before that); one optional 6 s restore timeout; WeakMap separator controls |
 | `memory` | `src/optimisations/memory/` | `ChatRoomLeave` (-100) | Clears game memo caches and room-scoped BCO caches after base leave when `ChatRoomData == null` |
 | `rendering` | `src/optimisations/rendering/` | `ChatRoomChatInputChangeHandler` (0) | One pending rAF handle |
 | `rendering-text` | `src/optimisations/rendering/text-wrap.js` | `fragmentText` (0), `GetWrapTextSize` (0) | Two bounded nested-Map caches (2,048 entries each), cache-manager ids `rendering-text.wrap` and `rendering-text.wrapSize` |
@@ -67,7 +67,7 @@ Total in production: **8 modules, 17 SDK hooks**. `src/core/hooks.js` owns the a
 
 ### Fast-path compatibility gate
 
-Six hooks may skip `next(args)`: `fragmentText` cache hit, `GetWrapTextSize` cache hit, `ServerSendQueueProcess` empty-queue skip, `AssetGetAllAppearanceForCharacter` cache hit, `DialogInventorySort` fast sort, `InventoryReplaceAppearance` helper fast path.
+Seven hooks may skip or defer `next(args)`: `fragmentText` cache hit, `GetWrapTextSize` cache hit, `ServerSendQueueProcess` empty-queue skip, `AssetGetAllAppearanceForCharacter` cache hit, `DialogInventorySort` fast sort, `InventoryReplaceAppearance` helper fast path, and `ChatRoomChatInputChangeHandler` rAF coalescing deferral.
 
 Each controller receives `ctx.compat`. Before skipping, it calls `compat.isTargetExclusive(target)`:
 
@@ -78,13 +78,17 @@ Each controller receives `ctx.compat`. Before skipping, it calls `compat.isTarge
 
 All other hooks always call `next(args)` once. See [`HOOK-COMPATIBILITY.md`](HOOK-COMPATIBILITY.md).
 
-## v1.5.1 appearance equip flow (no production warm-up)
+## v1.6 chat retention (post-append batches)
+
+R135 `ChatRoomAppendChat` reads scroll state before appending, so BCO now calls `next(args)` first and prunes after the base append. Pruning triggers when unprotected excess reaches `CHAT_PRUNE_BATCH_MESSAGES` (25) and retires 25 oldest unprotected messages; the active log holds 50–74 messages and is exactly 50 at batch boundaries. Collapsed sections remain protected and never counted. If the append uncollapses the active separator, that append's temporary excess is kept and the next append trims it. Cache shapes validate the appended node, count and anchors, or fall back to one full scan. See [`../docs/V16-CONTRACT.md`](../docs/V16-CONTRACT.md).
+
+## Appearance equip flow (no production warm-up)
 
 R135 Appearance equip click (`Screens/Character/Appearance/Appearance.js:1541-1563`) runs:
 
 `InventoryAllow` → `InventoryDisallow` (`InventoryReplaceAppearance`, `CharacterLoadEffect`, `PoseRefresh`) → `CharacterAppearanceSetItem` → `CharacterRefresh` → `DialogInventoryBuild` → `AppearancePreviewBuild` → `AppearanceMenuBuild`.
 
-In v1.5.1, BCO does **not** hook `DialogInventoryBuild`. That function runs the base game implementation, which calls `DialogInventorySort` (a gated BCO fast path); BCO schedules no preview selection, preview path lookup, hidden-item check, image request or idle callback from it or from input events. The only main-thread BCO work on the equip path is the narrow `InventoryReplaceAppearance` helper snapshot, the collator sort and the appearance map cache.
+BCO does **not** hook `DialogInventoryBuild`. That function runs the base game implementation, which calls `DialogInventorySort` (a gated BCO fast path); BCO schedules no preview selection, preview path lookup, hidden-item check, image request or idle callback from it or from input events. The only main-thread BCO work on the equip path is the narrow `InventoryReplaceAppearance` helper snapshot, the collator sort and the appearance map cache.
 
 ### Optional disabled warm-up experiment
 

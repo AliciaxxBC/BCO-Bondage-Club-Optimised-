@@ -196,36 +196,37 @@ describe('BCO v1.2 - chat fast paths, wrappers and archive ring', () => {
     const { window: win } = sim;
     const chatLog = sim.document.getElementById('TextAreaChatLog');
 
-    for (let i = 0; i < 120; i++) {
+    for (let i = 0; i < 125; i++) {
       sendFrom(sim, i % 2 ? BOB_MEMBER_NUMBER : ALICE_MEMBER_NUMBER, `message ${i}`, `m-${i}`);
     }
     expect(sim.countRenderedMessages()).toBe(50);
-    expect(sim.renderedMessageIds()).toEqual(Array.from({ length: 50 }, (_, k) => `m-${70 + k}`));
-    expect(sim.moduleStats('chat-retention').archiveSize).toBe(70);
+    expect(sim.renderedMessageIds()).toEqual(Array.from({ length: 50 }, (_, k) => `m-${75 + k}`));
+    expect(sim.moduleStats('chat-retention').archiveSize).toBe(75);
 
     // External DOM removal while the pure-log fast path is active.
-    const removed = sim.findRenderedMessageElement('m-70');
+    const removed = sim.findRenderedMessageElement('m-75');
     expect(removed).toBeTruthy();
     removed.remove();
     expect(sim.countRenderedMessages()).toBe(49);
 
-    // 49 + 1 new message = 50: nothing needs to retire, and the removed message is not archived.
-    sendFrom(sim, ALICE_MEMBER_NUMBER, 'message 120', 'm-120');
+    // One new message fills the gap without a prune batch; the removed message is not archived.
+    sendFrom(sim, ALICE_MEMBER_NUMBER, 'message 125', 'm-125');
     expect(sim.countRenderedMessages()).toBe(50);
-    expect(sim.renderedMessageIds()).toEqual(Array.from({ length: 50 }, (_, k) => `m-${71 + k}`));
-    expect(win.ChatRoomMessageGetById('m-70')).toBeNull();
-    expect(sim.moduleStats('chat-retention').archiveSize).toBe(70);
+    expect(sim.renderedMessageIds()).toEqual(Array.from({ length: 50 }, (_, k) => `m-${76 + k}`));
+    expect(win.ChatRoomMessageGetById('m-75')).toBeNull();
+    expect(sim.moduleStats('chat-retention').archiveSize).toBe(75);
 
     // Subsequent appends resume normal retirement from the true oldest rendered node.
-    sendFrom(sim, BOB_MEMBER_NUMBER, 'message 121', 'm-121');
-    sendFrom(sim, ALICE_MEMBER_NUMBER, 'message 122', 'm-122');
+    for (let i = 126; i <= 150; i += 1) {
+      sendFrom(sim, i % 2 ? BOB_MEMBER_NUMBER : ALICE_MEMBER_NUMBER, `message ${i}`, `m-${i}`);
+    }
     expect(sim.countRenderedMessages()).toBe(50);
-    expect(sim.renderedMessageIds()).toEqual(Array.from({ length: 50 }, (_, k) => `m-${73 + k}`));
-    expect(sim.moduleStats('chat-retention').archiveSize).toBe(72);
-    const archived = win.ChatRoomMessageGetById('m-71');
+    expect(sim.renderedMessageIds()).toEqual(Array.from({ length: 50 }, (_, k) => `m-${101 + k}`));
+    expect(sim.moduleStats('chat-retention').archiveSize).toBe(100);
+    const archived = win.ChatRoomMessageGetById('m-76');
     expect(archived).toBeTruthy();
-    expect(archived.textContent).toContain('message 71');
-    expect(win.ChatRoomMessageGetById('m-70')).toBeNull();
+    expect(archived.textContent).toContain('message 76');
+    expect(win.ChatRoomMessageGetById('m-75')).toBeNull();
     expect(chatLog.isConnected).toBe(true);
     expect(bcoErrors(sim)).toEqual([]);
   });
@@ -235,7 +236,7 @@ describe('BCO v1.2 - chat fast paths, wrappers and archive ring', () => {
     const { window: win, document: doc } = sim;
     const chatLog = doc.getElementById('TextAreaChatLog');
 
-    for (let i = 0; i < 80; i++) {
+    for (let i = 0; i < 100; i++) {
       sendFrom(sim, ALICE_MEMBER_NUMBER, `early ${i}`, `e-${i}`);
     }
     const wrapper = doc.createElement('div');
@@ -246,7 +247,7 @@ describe('BCO v1.2 - chat fast paths, wrappers and archive ring', () => {
     wrapper.appendChild(nested);
     chatLog.appendChild(wrapper);
 
-    for (let i = 0; i < 60; i++) {
+    for (let i = 0; i < 50; i++) {
       sendFrom(sim, BOB_MEMBER_NUMBER, `wrap ${i}`, `w-${i}`);
     }
 
@@ -254,17 +255,17 @@ describe('BCO v1.2 - chat fast paths, wrappers and archive ring', () => {
     expect(wrapper.parentNode).toBe(chatLog);
     expect(nested.isConnected).toBe(true);
     expect(sim.countRenderedMessages()).toBe(50);
-    expect(sim.renderedMessageIds()).toEqual(Array.from({ length: 50 }, (_, k) => `w-${10 + k}`));
-    expect(sim.moduleStats('chat-retention').archiveSize).toBe(90);
+    expect(sim.renderedMessageIds()).toEqual(Array.from({ length: 50 }, (_, k) => `w-${k}`));
+    expect(sim.moduleStats('chat-retention').archiveSize).toBe(100);
     expect(win.BCO.searchChat('addon content')).toEqual([]);
 
     // Removing the wrapper lets the log become pure again without losing retention.
     wrapper.remove();
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 25; i++) {
       sendFrom(sim, ALICE_MEMBER_NUMBER, `after ${i}`, `a-${i}`);
     }
     expect(sim.countRenderedMessages()).toBe(50);
-    expect(sim.renderedMessageIds()[49]).toBe('a-4');
+    expect(sim.renderedMessageIds()[49]).toBe('a-24');
     expect(bcoErrors(sim)).toEqual([]);
   });
 
@@ -313,16 +314,16 @@ describe('BCO v1.2 - chat fast paths, wrappers and archive ring', () => {
   it('searches active messages newest-first, then archived records, and clamps limits', async () => {
     const sim = track(await bootSim());
     const { window: win } = sim;
-    for (let i = 0; i < 120; i++) {
+    for (let i = 0; i < 125; i++) {
       sendFrom(sim, BOB_MEMBER_NUMBER, i % 2 === 0 ? `match ${i}` : `other ${i}`, `s-${i}`);
     }
     const limited = win.BCO.searchChat('match', { limit: 30 });
     expect(limited).toHaveLength(30);
-    expect(limited[0]).toMatchObject({ content: 'match 118', archived: false });
-    expect(limited[24]).toMatchObject({ content: 'match 70', archived: false });
-    expect(limited[25]).toMatchObject({ content: 'match 68', archived: true });
+    expect(limited[0]).toMatchObject({ content: 'match 124', archived: false });
+    expect(limited[24]).toMatchObject({ content: 'match 76', archived: false });
+    expect(limited[25]).toMatchObject({ content: 'match 74', archived: true });
     expect(win.BCO.searchChat('match', { limit: 0 })).toHaveLength(1);
-    expect(win.BCO.searchChat('match', { limit: 0 })[0].content).toBe('match 118');
+    expect(win.BCO.searchChat('match', { limit: 0 })[0].content).toBe('match 124');
     expect(win.BCO.searchChat('match', { limit: 9999 })).toHaveLength(50);
     expect(bcoErrors(sim)).toEqual([]);
   });
@@ -358,18 +359,18 @@ describe('BCO v1.2 - chat fast paths, wrappers and archive ring', () => {
     win = second.window;
     sep = second.addRoomSeparator('CollapsedB');
     second.collapseSeparator(sep);
-    for (let i = 0; i < 60; i++) {
+    for (let i = 0; i < 75; i++) {
       sendFrom(second, BOB_MEMBER_NUMBER, `click hidden ${i}`, `c-${i}`);
     }
-    expect(second.countRenderedMessages()).toBe(60);
-    expect(second.hiddenRenderedMessages()).toHaveLength(60);
+    expect(second.countRenderedMessages()).toBe(75);
+    expect(second.hiddenRenderedMessages()).toHaveLength(75);
     sep.querySelector('.chat-room-sep-collapse').dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
     expect(second.isSeparatorCollapsed(sep)).toBe(false);
     expect(second.hiddenRenderedMessages()).toHaveLength(0);
     sendFrom(second, ALICE_MEMBER_NUMBER, 'click after', 'click-after');
     expect(second.countRenderedMessages()).toBe(50);
     expect(second.renderedMessageIds()[49]).toBe('click-after');
-    expect(second.moduleStats('chat-retention').archiveSize).toBe(11);
+    expect(second.moduleStats('chat-retention').archiveSize).toBe(26);
     expect(bcoErrors(first)).toEqual([]);
     expect(bcoErrors(second)).toEqual([]);
   });
@@ -391,13 +392,13 @@ describe('BCO v1.2 - chat fast paths, wrappers and archive ring', () => {
     expect(sim.hiddenRenderedMessages()).toHaveLength(0);
     expect(sim.countRenderedMessages()).toBe(60);
 
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 15; i++) {
       sendFrom(sim, ALICE_MEMBER_NUMBER, `n ${i}`, `n-${i}`);
     }
     expect(sim.countRenderedMessages()).toBe(50);
     expect(sim.renderedMessageIds()).toEqual([
-      ...Array.from({ length: 45 }, (_, k) => `h-${15 + k}`),
-      ...Array.from({ length: 5 }, (_, k) => `n-${k}`),
+      ...Array.from({ length: 35 }, (_, k) => `h-${25 + k}`),
+      ...Array.from({ length: 15 }, (_, k) => `n-${k}`),
     ]);
     expect(sim.separatorMessageCount(sep1)).toBe(0);
     expect(sep2.isConnected).toBe(true);
@@ -537,7 +538,9 @@ describe('BCO v1.2 - accelerated simulated long session', () => {
         reenterSimulatedRoom(sim, characters);
       }
 
-      expect(sim.countRenderedMessages()).toBeLessThanOrEqual(50);
+      expect(sim.countRenderedMessages()).toBeLessThanOrEqual(
+        BCO_LIMITS.CHAT_ACTIVE_MESSAGES + BCO_LIMITS.CHAT_PRUNE_BATCH_MESSAGES - 1,
+      );
       expect(sim.hiddenRenderedMessages()).toHaveLength(0);
       expect(sim.restoredMessages()).toHaveLength(0);
       expect(sim.moduleStats('chat-retention').archiveSize).toBeLessThanOrEqual(BCO_LIMITS.CHAT_ARCHIVE_ENTRIES);

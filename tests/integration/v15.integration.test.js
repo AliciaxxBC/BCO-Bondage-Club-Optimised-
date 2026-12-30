@@ -178,8 +178,8 @@ describe('BCO v1.5.1 - startup, hooks and production warm-up removal', () => {
   it('starts 8/8 modules with 17 hooks, one registration, no patches and no warmup module', async () => {
     const sim = track(await bootSim());
     const { window: win } = sim;
-    expect(win.BCO.version).toBe('1.5.1');
-    expect(BCO_VERSION).toBe('1.5.1');
+    expect(win.BCO.version).toBe('1.6.0');
+    expect(BCO_VERSION).toBe('1.6.0');
     const diag = win.BCO.getDiagnostics();
     expect(diag.modules.map((m) => m.id)).toEqual([
       'chat-retention',

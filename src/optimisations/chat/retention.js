@@ -6,10 +6,12 @@
  * for read-only search through a bounded list of lightweight records.
  *
  * Ordering boundary (verified against Bondage Club R135 / R136Alpha1):
- * - Pruning runs at the start of the hooked `ChatRoomAppendChat` call, before
- *   the new message is appended. Older messages were already fully processed
- *   by every display hook (CRABS post-processing, music prompt cards, etc.).
- * - The new message is never touched by BCO.
+ * - Pruning runs after the base `ChatRoomAppendChat` call has appended,
+ *   scrolled and restored focus. This avoids a forced chat reflow inside the
+ *   base append and keeps the game's own layout reads identical to plain R135.
+ * - Older messages were already fully processed by every display hook (CRABS
+ *   post-processing, music prompt cards, etc.) before they retire. The new
+ *   message is never touched by BCO.
  * - Retired elements are read once into a plain record (strings only) and then
  *   detached. No detached DOM tree is kept in the archive.
  *
@@ -155,6 +157,19 @@ function extractMsgId(el) {
 }
 
 /**
+ * Normalise extracted text the same way `createMessageArchive.put` does:
+ * missing or empty text becomes null, everything else is a string.
+ *
+ * @param {unknown} value
+ * @returns {string | null}
+ */
+function toNullableText(value) {
+  if (value === null || value === undefined) return null;
+  const text = String(value);
+  return text === '' ? null : text;
+}
+
+/**
  * Read the last matching descendant's textContent, as the game's reply helpers do.
  *
  * @param {Element} el
@@ -167,7 +182,7 @@ function readLastText(el, selector) {
     const nodes = el.querySelectorAll(selector);
     if (!nodes || nodes.length === 0) return null;
     const text = nodes[nodes.length - 1].textContent;
-    return text == null ? null : String(text);
+    return toNullableText(text);
   } catch {
     return null;
   }
@@ -213,16 +228,14 @@ export function extractRecord(el) {
 
   let content = null;
   if (contentNode) {
-    const text = contentNode.textContent;
-    content = text == null ? null : String(text);
+    content = toNullableText(contentNode.textContent);
   } else {
     content = readLastText(el, `.${CONTENT_CLASS}`);
   }
 
   let name = null;
   if (nameNode) {
-    const text = nameNode.textContent;
-    name = text == null ? null : String(text);
+    name = toNullableText(nameNode.textContent);
   } else {
     name = readLastText(el, `.${NAME_CLASS}`);
   }
@@ -373,11 +386,20 @@ export function createChatRetention({
   activeLimit = BCO_LIMITS.CHAT_ACTIVE_MESSAGES,
   archiveLimit = BCO_LIMITS.CHAT_ARCHIVE_ENTRIES,
   restoreVisibleMs = BCO_LIMITS.CHAT_RESTORE_VISIBLE_MS,
+  pruneBatch = null,
 }) {
   const limit =
     Number.isFinite(activeLimit) && activeLimit >= 1
       ? Math.floor(activeLimit)
       : BCO_LIMITS.CHAT_ACTIVE_MESSAGES;
+  // Batch pruning only for the full production window; small custom windows
+  // (tests, embedders) keep trimming every message as before.
+  const defaultBatch =
+    limit >= BCO_LIMITS.CHAT_ACTIVE_MESSAGES ? BCO_LIMITS.CHAT_PRUNE_BATCH_MESSAGES : 1;
+  const batch =
+    Number.isFinite(pruneBatch) && pruneBatch >= 1
+      ? Math.min(Math.floor(pruneBatch), Math.max(1, limit))
+      : defaultBatch;
   const restoreMs =
     Number.isFinite(restoreVisibleMs) && restoreVisibleMs > 0
       ? Math.floor(restoreVisibleMs)
@@ -393,6 +415,8 @@ export function createChatRetention({
   /** @type {ReturnType<typeof setTimeout> | number | null} */
   let restoreTimer = null;
   let listenerAttached = false;
+  let listenerTarget = null;
+  let indicatorListenerPending = true;
   let disposed = false;
   let pruningDisabled = false;
   /**
@@ -413,11 +437,23 @@ export function createChatRetention({
    * @type {{ count: number, first: Element | null, last: Element | null } | null}
    */
   let pureState = null;
+  /**
+   * Steady-state shortcut for the common room log shape: one expanded leading
+   * separator followed only by normal unprotected messages. The cached count,
+   * separator and last-message anchor are verified on every append; any
+   * mismatch or collapse falls back to the full child scan. This avoids an
+   * O(n) child scan and Set allocation on every append in a normal room.
+   * @type {{ separator: Element, button: Element, messageCount: number, last: Element | null } | null}
+   */
+  let leadingSeparatorState = null;
+  /** Scratch list reused by the pure/leading steady-state retire paths. */
+  const retireScratch = [];
   /** Cached collapse control per separator (the DOM control is authoritative). */
   const collapseButtons = new WeakMap();
   /** Shared empty list for retireElements when there are no orphan separators. */
   const NO_SEPARATORS = Object.freeze([]);
   let reported = false;
+  let lastNotedArchiveSize = -1;
   let appended = 0;
   let retired = 0;
   let separatorsRetired = 0;
@@ -439,6 +475,14 @@ export function createChatRetention({
     } catch {
       /* diagnostics must never break chat */
     }
+  }
+
+  /** Update the diagnostics archive-size note only when the size changes. */
+  function syncArchiveSizeNote() {
+    const size = archive.size;
+    if (size === lastNotedArchiveSize) return;
+    lastNotedArchiveSize = size;
+    note('chat.archiveSize', size);
   }
 
   function reportError(message, error) {
@@ -569,6 +613,7 @@ export function createChatRetention({
     // Removing the temporary first child changes the cached log shape.
     pureState = null;
     protectedFastPath = null;
+    leadingSeparatorState = null;
     try {
       if (node.parentNode) node.parentNode.removeChild(node);
     } catch {
@@ -594,8 +639,10 @@ export function createChatRetention({
     owner = null;
     protectedFastPath = null;
     pureState = null;
+    leadingSeparatorState = null;
     lastNotedEvicted = archive.evicted;
     removeRestoredNode();
+    lastNotedArchiveSize = 0;
     note('chat.archiveSize', 0);
   }
 
@@ -605,9 +652,11 @@ export function createChatRetention({
       archive.clear();
       protectedFastPath = null;
       pureState = null;
+      leadingSeparatorState = null;
       removeRestoredNode();
       owner = chatLog;
       lastNotedEvicted = archive.evicted;
+      lastNotedArchiveSize = 0;
       note('chat.archiveSize', 0);
     }
   }
@@ -650,6 +699,7 @@ export function createChatRetention({
     // Inserting the temporary first child breaks both cached log shapes.
     pureState = null;
     protectedFastPath = null;
+    leadingSeparatorState = null;
     const first = chatLog.firstElementChild;
     if (first) chatLog.insertBefore(node, first);
     else chatLog.appendChild(node);
@@ -754,19 +804,51 @@ export function createChatRetention({
     if (!doc || typeof doc.addEventListener !== 'function') return;
     try {
       doc.addEventListener('click', onDocumentClick, true);
+      listenerTarget = doc;
       listenerAttached = true;
     } catch {
       listenerAttached = false;
+      listenerTarget = null;
+    }
+  }
+
+  /**
+   * Move the reply-indicator listener onto the indicator element once the
+   * chat UI exists. This keeps BCO out of every unrelated document click
+   * (menus, inventory, action items, canvas clicks) while keeping the capture
+   * order ahead of the game's own reply-button handler. Called at most once
+   * per append while the indicator is still missing.
+   */
+  function bindIndicatorListener() {
+    if (disposed || !listenerAttached || !indicatorListenerPending) return;
+    try {
+      const doc = getDocument();
+      const indicator =
+        doc && typeof doc.getElementById === 'function' ? doc.getElementById(REPLY_INDICATOR_ID) : null;
+      if (!indicator || indicator === listenerTarget) {
+        if (indicator && indicator === listenerTarget) indicatorListenerPending = false;
+        return;
+      }
+      if (listenerTarget && typeof listenerTarget.removeEventListener === 'function') {
+        listenerTarget.removeEventListener('click', onDocumentClick, true);
+      }
+      if (typeof indicator.addEventListener !== 'function') return;
+      indicator.addEventListener('click', onDocumentClick, true);
+      listenerTarget = indicator;
+      indicatorListenerPending = false;
+    } catch {
+      // Keep the current listener target on any failure.
     }
   }
 
   function detachListener() {
     if (!listenerAttached) return;
     listenerAttached = false;
+    const target = listenerTarget;
+    listenerTarget = null;
     try {
-      const doc = getDocument();
-      if (doc && typeof doc.removeEventListener === 'function') {
-        doc.removeEventListener('click', onDocumentClick, true);
+      if (target && typeof target.removeEventListener === 'function') {
+        target.removeEventListener('click', onDocumentClick, true);
       }
     } catch {
       // Best effort cleanup.
@@ -788,9 +870,10 @@ export function createChatRetention({
     const previousScrollTop = chatLog.scrollTop;
     const wasAtEnd = chatLog.scrollHeight - previousScrollTop - chatLog.clientHeight <= 1;
 
-    // Layout reads are only needed when the user is scrolled up: removing
-    // entries above the viewport must be compensated to keep the visible
-    // content in place. At the bottom the game autoscrolls to the new message.
+    // When the user is scrolled up, measure before any removal to compensate
+    // the viewport for content removed above it. At the bottom no scroll write
+    // is needed: the base append already pinned the log, and the browser
+    // clamps scrollTop to the new maximum without forcing another layout.
     let removedHeight = 0;
     if (!wasAtEnd) {
       for (let i = 0; i < retiring.length; i += 1) removedHeight += measureHeight(retiring[i]);
@@ -803,19 +886,21 @@ export function createChatRetention({
     for (let i = 0; i < retiring.length; i += 1) {
       const el = retiring[i];
       if (el.parentNode !== chatLog) continue;
-      archive.put(extractRecord(el));
+      archive.putExtracted(extractRecord(el));
       el.remove();
       removedMessages += 1;
       retired += 1;
-      counter('chat.retired');
     }
+    let removedSeparators = 0;
     for (let i = 0; i < plannedSeparators.length; i += 1) {
       const sep = plannedSeparators[i];
       if (sep.parentNode !== chatLog) continue;
       sep.remove();
+      removedSeparators += 1;
       separatorsRetired += 1;
-      counter('chat.separatorsRetired');
     }
+    if (removedMessages > 0) counter('chat.retired', removedMessages);
+    if (removedSeparators > 0) counter('chat.separatorsRetired', removedSeparators);
 
     if (!wasAtEnd && removedHeight > 0) {
       chatLog.scrollTop = Math.max(0, previousScrollTop - removedHeight);
@@ -826,117 +911,270 @@ export function createChatRetention({
       lastNotedEvicted = archive.evicted;
       counter('chat.archiveEvicted', evictedDelta);
     }
-    note('chat.archiveSize', archive.size);
+    syncArchiveSizeNote();
     return removedMessages;
   }
 
   /**
-   * Prune a pure log (all direct children are normal unprotected messages).
-   * The cached shape was verified before this call. The oldest excess
-   * children are removed directly; pureState is updated to describe the
-   * remaining children before the pending append.
+   * Prune a pure log after the base append. Returns true when the cached
+   * shape still matched and pruning ran; any mismatch falls back to the full
+   * scan. The cached shape counts the log before the append. Validating the
+   * new child first keeps the common path O(1) without touching layout.
    *
    * @param {Element} chatLog
+   * @param {Element | null} appendedEl
+   * @returns {boolean}
    */
-  function prunePure(chatLog) {
-    const countBefore = pureState.count;
-    const excess = countBefore + 1 - limit;
-    if (excess <= 0) return;
-    /** @type {Element[]} */
-    const retiring = [];
-    let el = chatLog.firstElementChild;
-    while (el && retiring.length < excess) {
-      const next = el.nextElementSibling;
-      retiring.push(el);
-      el = next;
+  function prunePureAfterAppend(chatLog, appendedEl) {
+    const state = pureState;
+    let valid = false;
+    try {
+      valid =
+        !!state &&
+        appendedEl !== null &&
+        appendedEl.parentNode === chatLog &&
+        chatLog.lastElementChild === appendedEl &&
+        chatLog.children.length === state.count + 1 &&
+        isMessageElement(appendedEl) &&
+        !(typeof appendedEl.hasAttribute === 'function' && appendedEl.hasAttribute('hidden')) &&
+        (state.count === 0
+          ? chatLog.firstElementChild === appendedEl
+          : chatLog.firstElementChild === state.first &&
+            state.first !== null &&
+            state.first.parentNode === chatLog);
+    } catch {
+      valid = false;
     }
-    if (retiring.length === 0) return;
-    const removed = retireElements(chatLog, retiring, NO_SEPARATORS);
-    const remaining = countBefore - removed;
-    pureState.count = remaining;
-    if (remaining <= 0) {
-      pureState.first = null;
-      pureState.last = null;
-    } else {
-      // Removing from the front moves the first anchor.
-      pureState.first = chatLog.firstElementChild;
-      pureState.last = chatLog.lastElementChild;
+    if (!valid) {
+      pureState = null;
+      return false;
+    }
+    const excess = state.count + 1 - limit;
+    if (excess >= batch) {
+      retireScratch.length = 0;
+      try {
+        let el = chatLog.firstElementChild;
+        while (el && retireScratch.length < excess) {
+          const next = el.nextElementSibling;
+          retireScratch.push(el);
+          el = next;
+        }
+        if (retireScratch.length > 0) retireElements(chatLog, retireScratch, NO_SEPARATORS);
+      } finally {
+        retireScratch.length = 0;
+      }
+    }
+    protectedFastPath = null;
+    leadingSeparatorState = null;
+    pureState = {
+      count: chatLog.children.length,
+      first: chatLog.firstElementChild,
+      last: chatLog.lastElementChild,
+    };
+    return true;
+  }
+
+  /**
+   * Prune the steady-state shape of one expanded leading separator followed
+   * only by normal messages, after the base append. Returns true when the
+   * cached shape still matched.
+   *
+   * @param {Element} chatLog
+   * @param {Element | null} appendedEl
+   * @returns {boolean}
+   */
+  function pruneLeadingAfterAppend(chatLog, appendedEl) {
+    const state = leadingSeparatorState;
+    const sep = state ? state.separator : null;
+    let valid = false;
+    try {
+      valid =
+        !!state &&
+        !!sep &&
+        sep.parentNode === chatLog &&
+        chatLog.firstElementChild === sep &&
+        sep.isConnected !== false &&
+        appendedEl !== null &&
+        appendedEl.parentNode === chatLog &&
+        chatLog.lastElementChild === appendedEl &&
+        chatLog.children.length === state.messageCount + 2 &&
+        isMessageElement(appendedEl) &&
+        !(typeof appendedEl.hasAttribute === 'function' && appendedEl.hasAttribute('hidden'));
+    } catch {
+      valid = false;
+    }
+    if (!valid) {
+      leadingSeparatorState = null;
+      return false;
+    }
+    try {
+      const button = state.button;
+      if (!button || button.isConnected === false || button.getAttribute('aria-expanded') !== 'true') {
+        leadingSeparatorState = null;
+        return false;
+      }
+    } catch {
+      leadingSeparatorState = null;
+      return false;
+    }
+    const excess = state.messageCount + 1 - limit;
+    let retireSeparator = false;
+    if (excess >= batch) {
+      // Pre-append pruning retired a non-active leading separator when it
+      // emptied that separator's old section before appending the new message.
+      // In the post-append DOM the new message follows it, so include the
+      // separator explicitly in that case. An active separator stays.
+      retireSeparator = state.messageCount - excess <= 0 && sep !== getActiveSeparator();
+      retireScratch.length = 0;
+      try {
+        let el = sep.nextElementSibling;
+        while (el && retireScratch.length < excess) {
+          const next = el.nextElementSibling;
+          if (!isMessageElement(el)) {
+            leadingSeparatorState = null;
+            return false;
+          }
+          retireScratch.push(el);
+          el = next;
+        }
+        if (retireScratch.length < excess) {
+          leadingSeparatorState = null;
+          return false;
+        }
+        retireElements(chatLog, retireScratch, retireSeparator ? [sep] : NO_SEPARATORS);
+      } finally {
+        retireScratch.length = 0;
+      }
+    }
+    protectedFastPath = null;
+    pureState = null;
+    if (retireSeparator) {
+      leadingSeparatorState = null;
+      if (chatLog.firstElementChild) {
+        pureState = {
+          count: chatLog.children.length,
+          first: chatLog.firstElementChild,
+          last: chatLog.lastElementChild,
+        };
+      }
+      return true;
+    }
+    leadingSeparatorState = {
+      separator: sep,
+      button: state.button,
+      messageCount: chatLog.children.length - 1,
+      last: chatLog.lastElementChild,
+    };
+    return true;
+  }
+
+  /**
+   * Verify the cached collapsed-separator shape before the base append. When
+   * it is valid, a later mismatch after the base append means the base itself
+   * changed that state (for example uncollapsed the separator after a player
+   * message); that append keeps its transient excess, as before.
+   *
+   * @param {Element} chatLog
+   * @returns {boolean}
+   */
+  function protectedShapeMatches(chatLog) {
+    const state = protectedFastPath;
+    const sep = state ? state.separator : null;
+    let valid = false;
+    try {
+      valid =
+        !!state &&
+        !!sep &&
+        sep.parentNode === chatLog &&
+        chatLog.firstElementChild === sep &&
+        sep.isConnected !== false &&
+        chatLog.children.length === state.childCount;
+    } catch {
+      valid = false;
+    }
+    if (!valid) return false;
+    try {
+      const button = state.button;
+      if (button && button.isConnected !== false && typeof button.getAttribute === 'function') {
+        return button.getAttribute('aria-expanded') === 'false';
+      }
+      return isSeparatorCollapsed(sep);
+    } catch {
+      return false;
     }
   }
 
   /**
-   * Move retired messages (and empty non-active separators) out of the active
-   * chat log into the bounded record archive, preserving scroll position.
-   * Messages in collapsed separator sections stay in the DOM untouched.
+   * Keep the collapsed-separator shortcut after a normal protected message
+   * was appended. Returns true when the shape is unchanged.
    *
    * @param {Element} chatLog
-   * @returns {boolean} True when the log is expected to be a pure message log
-   *   after the pending base append, so onAppend can extend pureState.
+   * @param {Element | null} appendedEl
+   * @returns {boolean}
    */
-  function pruneBeforeAppend(chatLog) {
-    // Keep the archive bound to the current chat log even in degraded mode.
-    ensureOwner(chatLog);
-    // A temporary restored message never survives an append.
-    removeRestoredNode();
+  function keepProtectedAfterAppend(chatLog, appendedEl) {
+    const state = protectedFastPath;
+    const sep = state ? state.separator : null;
+    let valid = false;
+    try {
+      valid =
+        !!state &&
+        !!sep &&
+        sep.parentNode === chatLog &&
+        chatLog.firstElementChild === sep &&
+        sep.isConnected !== false &&
+        appendedEl !== null &&
+        appendedEl.parentNode === chatLog &&
+        chatLog.lastElementChild === appendedEl &&
+        chatLog.children.length === state.childCount + 1 &&
+        isMessageElement(appendedEl);
+    } catch {
+      valid = false;
+    }
+    if (valid) {
+      try {
+        const button = state.button;
+        if (button && button.isConnected !== false && typeof button.getAttribute === 'function') {
+          valid = button.getAttribute('aria-expanded') === 'false';
+        } else {
+          valid = isSeparatorCollapsed(sep);
+          state.button = readCollapseButton(sep);
+        }
+      } catch {
+        valid = false;
+      }
+    }
+    if (!valid) {
+      protectedFastPath = null;
+      return false;
+    }
+    state.childCount += 1;
+    pureState = null;
+    leadingSeparatorState = null;
+    return true;
+  }
+
+  /**
+   * Move retired messages (and empty non-active separators) out of the active
+   * chat log into the bounded record archive after the base append. Messages
+   * in collapsed separator sections stay in the DOM untouched.
+   *
+   * @param {Element} chatLog
+   * @param {Element | null} appendedEl
+   */
+  function pruneAfterAppend(chatLog, appendedEl) {
     if (pruningDisabled) {
       protectedFastPath = null;
       pureState = null;
-      return false;
+      leadingSeparatorState = null;
+      return;
     }
 
-    // Pure-log steady state: every direct child is a normal message. Verify
-    // the cached shape with cheap anchor checks (child count, first and last
-    // element identity, parent and owner); any mismatch (an addon wrapper,
-    // external removal, separator, replaced child, etc.) falls back to the
-    // full scan below. A pure log has no separators, so there is nothing
-    // protected and the excess messages always sit at the front.
-    if (pureState) {
-      let stillValid = false;
-      if (pureState.count === 0) {
-        stillValid = chatLog.children.length === 0;
-      } else {
-        stillValid =
-          chatLog.children.length === pureState.count &&
-          chatLog.firstElementChild === pureState.first &&
-          chatLog.lastElementChild === pureState.last &&
-          pureState.first.parentNode === chatLog &&
-          pureState.last.parentNode === chatLog;
-      }
-      if (stillValid) {
-        protectedFastPath = null;
-        prunePure(chatLog);
-        return true;
-      }
-      pureState = null;
-    }
-
-    // Steady state: one collapsed separator followed only by its protected
-    // messages. There is nothing retirable, so skip the child scan as long as
-    // the DOM still matches the cached shape exactly.
-    if (protectedFastPath) {
-      const sep = protectedFastPath.separator;
-      let stillValid =
-        !!sep &&
-        chatLog.firstElementChild === sep &&
-        sep.parentNode === chatLog &&
-        sep.isConnected !== false &&
-        chatLog.children.length === protectedFastPath.childCount;
-      if (stillValid) {
-        const button = protectedFastPath.button;
-        try {
-          if (button && button.isConnected !== false && typeof button.getAttribute === 'function') {
-            stillValid = button.getAttribute('aria-expanded') === 'false';
-          } else {
-            stillValid = isSeparatorCollapsed(sep);
-            protectedFastPath.button = readCollapseButton(sep);
-          }
-        } catch {
-          stillValid = false;
-        }
-      }
-      if (stillValid) return false;
-      protectedFastPath = null;
-    }
+    // Steady-state shortcuts. Each validates the shape including the message
+    // the base append just added; any mismatch falls through to one full scan.
+    if (pureState && prunePureAfterAppend(chatLog, appendedEl)) return;
+    if (leadingSeparatorState && pruneLeadingAfterAppend(chatLog, appendedEl)) return;
+    if (protectedFastPath && keepProtectedAfterAppend(chatLog, appendedEl)) return;
 
     // Count messages, retirable (unprotected) messages and separators in one
     // pass. No array is allocated while the active window is still filling, and
@@ -962,41 +1200,73 @@ export function createChatRetention({
 
     // The active-room bound applies only to unprotected messages. Messages in
     // a collapsed section stay in the DOM on top of this window so uncollapse
-    // restores the game's own messages and listeners. After the upcoming append
-    // the unprotected count must be at most `limit`.
-    const excess = retirableCount + 1 - limit;
-    if (excess <= 0) {
+    // restores the game's own messages and listeners.
+    const excess = retirableCount - limit;
+    if (excess < batch) {
+      protectedFastPath = null;
+      pureState = null;
+      leadingSeparatorState = null;
       if (allMessages) {
-        // The log is pure (only normal messages). Cache its exact shape so
-        // later appends skip the scan until something changes.
-        protectedFastPath = null;
         pureState = {
           count: childCount,
           first: chatLog.firstElementChild,
           last: chatLog.lastElementChild,
         };
-        return true;
+      } else {
+        const first = chatLog.firstElementChild;
+        if (
+          retirableCount === 0 &&
+          separatorCount === 1 &&
+          isSeparator(first) &&
+          isSeparatorCollapsed(/** @type {Element} */ (first))
+        ) {
+          protectedFastPath = {
+            separator: /** @type {Element} */ (first),
+            button: readCollapseButton(/** @type {Element} */ (first)),
+            childCount,
+          };
+        } else if (
+          messageCount > 0 &&
+          separatorCount === 1 &&
+          retirableCount === messageCount &&
+          childCount === messageCount + 1 &&
+          isSeparator(first)
+        ) {
+          const sep = /** @type {Element} */ (first);
+          const button = readCollapseButton(sep);
+          let expanded = false;
+          try {
+            expanded =
+              !!button &&
+              button.isConnected !== false &&
+              typeof button.getAttribute === 'function' &&
+              button.getAttribute('aria-expanded') === 'true';
+          } catch {
+            expanded = false;
+          }
+          if (expanded && button) {
+            leadingSeparatorState = {
+              separator: sep,
+              button,
+              messageCount,
+              last: chatLog.lastElementChild,
+            };
+          }
+        }
       }
-      // Nothing retirable needs to be removed. If the whole log is one
-      // collapsed separator followed only by its protected messages, cache
-      // that shape so later appends skip the scan while it stays unchanged.
-      const first = chatLog.firstElementChild;
-      if (
-        retirableCount === 0 &&
-        separatorCount === 1 &&
-        isSeparator(first) &&
-        first === children[0] &&
-        isSeparatorCollapsed(/** @type {Element} */ (first))
-      ) {
-        protectedFastPath = {
-          separator: /** @type {Element} */ (first),
-          button: readCollapseButton(/** @type {Element} */ (first)),
-          childCount,
-        };
-        pureState = null;
-      }
-      return false;
+      return;
     }
+
+    // Remember whether the current log is the expanded-separator shape; after
+    // retirement it can be cached so later appends stay O(1).
+    const firstBeforePrune = chatLog.firstElementChild;
+    const leadingShapeBeforePrune =
+      !allMessages &&
+      separatorCount === 1 &&
+      retirableCount === messageCount &&
+      childCount === messageCount + 1 &&
+      !collapsed &&
+      isSeparator(firstBeforePrune);
 
     // Collect the oldest unprotected messages. Messages under a collapsed
     // separator belong to that collapsed section and must stay so uncollapsing
@@ -1014,7 +1284,7 @@ export function createChatRetention({
       if (inCollapsedSection) continue;
       retiring.push(el);
     }
-    if (retiring.length === 0) return false;
+    if (retiring.length === 0) return;
 
     const activeSeparator = getActiveSeparator();
 
@@ -1043,26 +1313,50 @@ export function createChatRetention({
     }
 
     const removedMessages = retireElements(chatLog, retiring, plannedSeparators);
+    protectedFastPath = null;
+    pureState = null;
+    leadingSeparatorState = null;
 
     if (allMessages) {
-      // No separators or wrappers existed before pruning; only messages were
-      // removed, so every remaining child is still a normal message. Cache
-      // the remaining shape; onAppend extends it after the base append.
-      protectedFastPath = null;
+      // No separators or wrappers existed; only messages were removed, so the
+      // remaining children are still all normal messages.
       pureState = {
         count: Math.max(0, childCount - removedMessages),
         first: chatLog.firstElementChild,
         last: chatLog.lastElementChild,
       };
-      return true;
+      return;
     }
-    return false;
+    if (leadingShapeBeforePrune) {
+      const first = chatLog.firstElementChild;
+      const sep = first && isSeparator(first) ? /** @type {Element} */ (first) : null;
+      const button = sep ? readCollapseButton(sep) : null;
+      let expanded = false;
+      try {
+        expanded =
+          !!button &&
+          button.isConnected !== false &&
+          typeof button.getAttribute === 'function' &&
+          button.getAttribute('aria-expanded') === 'true';
+      } catch {
+        expanded = false;
+      }
+      if (sep && button && expanded) {
+        leadingSeparatorState = {
+          separator: sep,
+          button,
+          messageCount: Math.max(0, messageCount - removedMessages),
+          last: chatLog.lastElementChild,
+        };
+      }
+    }
   }
 
   function handlePruneFailure(error) {
     pruningDisabled = true;
     pureState = null;
     protectedFastPath = null;
+    leadingSeparatorState = null;
     reportError(
       'Chat retention pruning failed; pruning is disabled for this session.',
       error,
@@ -1070,8 +1364,10 @@ export function createChatRetention({
   }
 
   /**
-   * Hook for ChatRoomAppendChat (priority -10000): prune before the base game
-   * appends the new message, then let the base append run untouched.
+   * Hook for ChatRoomAppendChat (priority -10000): let the base game append,
+   * scroll and restore focus first, then retire old messages before returning.
+   * This avoids a forced layout between pruning and the base append's own
+   * layout reads, which made every chat message slower.
    *
    * @param {unknown[]} args
    * @param {(args: unknown[]) => unknown} next
@@ -1083,64 +1379,84 @@ export function createChatRetention({
     } catch {
       chatLog = null;
     }
-    let pureExpect = false;
+    let wasProtected = false;
+    let collapsedActiveBefore = null;
     if (chatLog) {
       try {
-        pureExpect = pruneBeforeAppend(chatLog) === true;
+        // Keep the archive bound to the current chat log even in degraded mode.
+        ensureOwner(chatLog);
+        // A temporary restored message never survives an append.
+        removeRestoredNode();
+        if (protectedFastPath) {
+          wasProtected = protectedShapeMatches(chatLog);
+          if (!wasProtected) protectedFastPath = null;
+        }
+        try {
+          const activeSep = getActiveSeparator();
+          if (activeSep && isSeparatorCollapsed(activeSep)) collapsedActiveBefore = activeSep;
+        } catch {
+          collapsedActiveBefore = null;
+        }
       } catch (error) {
         handlePruneFailure(error);
-        pureExpect = false;
+        chatLog = null;
       }
     }
     let result;
     try {
       result = next(args);
     } catch (error) {
-      // The base append threw after pruning; the cached pure shape no longer
-      // describes the DOM, so drop it and let the next append rescan.
-      if (pureExpect) pureState = null;
+      // The base append threw: drop cached shapes so the next append rescans.
+      pureState = null;
+      leadingSeparatorState = null;
+      protectedFastPath = null;
       throw error;
     }
     appended += 1;
+    if (indicatorListenerPending) bindIndicatorListener();
     counter('chat.appended');
-    const appendedEl = args && args.length ? args[0] : null;
-    if (protectedFastPath) {
-      // The base append just added one element. Only a normal message keeps
-      // the protected shape (the separator is still collapsed and first); any
-      // separator or other node invalidates the shortcut.
-      if (isMessageElement(appendedEl)) {
-        protectedFastPath.childCount += 1;
-      } else {
-        protectedFastPath = null;
-      }
-    }
-    if (pureExpect && pureState && chatLog) {
-      // Extend the pure shape only if the base really appended this normal,
-      // visible message at the end and nothing else changed the log. Any other
-      // outcome (separator, hidden protected message, addon wrapper, failed
-      // append) invalidates the shortcut for the next append.
-      let ok = false;
-      try {
-        ok =
-          !!appendedEl &&
-          appendedEl.nodeType === 1 &&
-          appendedEl.parentNode === chatLog &&
-          chatLog.lastElementChild === appendedEl &&
-          chatLog.children.length === pureState.count + 1 &&
-          isMessageElement(appendedEl) &&
-          !(typeof appendedEl.hasAttribute === 'function' && appendedEl.hasAttribute('hidden'));
-      } catch {
-        ok = false;
-      }
-      if (ok) {
-        if (pureState.count === 0) pureState.first = appendedEl;
-        pureState.last = appendedEl;
-        pureState.count += 1;
+    if (!chatLog) return result;
+    try {
+      const currentLog = getChatLog();
+      if (currentLog && currentLog === chatLog && currentLog.isConnected !== false) {
+        const appendedEl = args && args.length ? args[0] : null;
+        if (collapsedActiveBefore) {
+          // A player message (or a new room separator) uncollapsed the active
+          // section during the base append. Keep this append's transient excess
+          // and trim on the next append, matching the game's uncollapse order.
+          let uncollapsed = false;
+          try {
+            uncollapsed =
+              getActiveSeparator() !== collapsedActiveBefore ||
+              !isSeparatorCollapsed(collapsedActiveBefore);
+          } catch {
+            uncollapsed = false;
+          }
+          if (uncollapsed) {
+            protectedFastPath = null;
+            pureState = null;
+            leadingSeparatorState = null;
+            return result;
+          }
+        }
+        if (wasProtected && protectedFastPath) {
+          if (keepProtectedAfterAppend(currentLog, appendedEl)) return result;
+          // The base uncollapsed the separator or changed its shape during
+          // this append. Keep the transient excess for this append and let
+          // the next append trim it, matching pre-append pruning semantics.
+          protectedFastPath = null;
+          pureState = null;
+          leadingSeparatorState = null;
+          return result;
+        }
+        pruneAfterAppend(currentLog, appendedEl);
       } else {
         pureState = null;
+        leadingSeparatorState = null;
+        protectedFastPath = null;
       }
-    } else if (pureExpect) {
-      pureState = null;
+    } catch (error) {
+      handlePruneFailure(error);
     }
     return result;
   }
@@ -1222,6 +1538,9 @@ export function createChatRetention({
     const result = next(args);
     try {
       removeRestoredNode();
+      // PreserveChat=false removes the wrapper (and its reply indicator);
+      // rebuild the indicator listener on the next append when that happens.
+      indicatorListenerPending = true;
       const chatLog = getChatLog();
       if (!chatLog || chatLog.isConnected === false) {
         resetArchive();
@@ -1369,7 +1688,7 @@ export function createChatRetention({
 /**
  * Create the BCO chat retention module.
  *
- * @param {{ activeLimit?: number, archiveLimit?: number, restoreVisibleMs?: number }} [options]
+ * @param {{ activeLimit?: number, archiveLimit?: number, restoreVisibleMs?: number, pruneBatch?: number }} [options]
  */
 export function createChatRetentionModule(options = {}) {
   /** @type {ReturnType<typeof createChatRetention> | null} */
@@ -1391,6 +1710,7 @@ export function createChatRetentionModule(options = {}) {
           activeLimit: options.activeLimit ?? BCO_LIMITS.CHAT_ACTIVE_MESSAGES,
           archiveLimit: options.archiveLimit ?? BCO_LIMITS.CHAT_ARCHIVE_ENTRIES,
           restoreVisibleMs: options.restoreVisibleMs ?? BCO_LIMITS.CHAT_RESTORE_VISIBLE_MS,
+          pruneBatch: options.pruneBatch,
         });
         controller.start();
 

@@ -156,9 +156,12 @@ export function createQueuePumpSkipper({ win, diagnostics, compat = null }) {
      * @param {(args: unknown[]) => unknown} next
      */
     hook(args, next) {
-      if (!disposed && fastPathAllowed()) {
+      if (!disposed) {
         const queue = readQueue();
-        if (queue !== null && queue.length === 0) {
+        // Only ask the addon compatibility gate when the queue is empty and a
+        // skip is possible. On a non-empty queue the base always runs, so the
+        // per-send gate call is unnecessary there.
+        if (queue !== null && queue.length === 0 && fastPathAllowed()) {
           skipped += 1;
           count('runtime.idlePumpsSkipped');
           return undefined;

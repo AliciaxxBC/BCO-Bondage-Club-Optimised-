@@ -688,10 +688,14 @@ describe('InventoryReplaceAppearance addon compatibility gate', () => {
   it('delegates to the normal chain when compat reports external hooks', () => {
     const { helper, items, base, assetTable } = setup();
     const compat = { isTargetExclusive: vi.fn(() => false) };
-    const controller = createReplaceAppearanceController({
-      win: { Asset: assetTable },
-      compat,
-    });
+    let assetReads = 0;
+    const win = {
+      get Asset() {
+        assetReads += 1;
+        return assetTable;
+      },
+    };
+    const controller = createReplaceAppearanceController({ win, compat });
 
     const first = invokeHook(controller.hook, base, [helper, items, undefined]);
     const second = invokeHook(controller.hook, base, [helper, items.slice(), null]);
@@ -700,8 +704,31 @@ describe('InventoryReplaceAppearance addon compatibility gate', () => {
     expect(second).toBe('base-result');
     expect(base).toHaveBeenCalledTimes(2);
     expect(compat.isTargetExclusive).toHaveBeenCalledWith(REPLACE_APPEARANCE_TARGET);
-    expect(controller.getStats()).toMatchObject({ fastPathHits: 0, baseCalls: 2 });
+    expect(controller.getStats()).toMatchObject({ fastPathHits: 0, baseCalls: 2, estimatedBytes: 0 });
+    expect(assetReads).toBe(0);
     expect(helper.Appearance).toEqual([items[0], items[1]]);
+  });
+
+  it('does not read the Asset table for non-helper calls', () => {
+    const assetA = makeAsset('Cloth', 'Shirt');
+    const itemA = makeItem(assetA);
+    const helper = makeHelper();
+    helper.CharacterID = 'Player';
+    let assetReads = 0;
+    const win = {
+      get Asset() {
+        assetReads += 1;
+        return [assetA];
+      },
+    };
+    const base = createFakeBase([assetA]);
+    const controller = createReplaceAppearanceController({ win });
+
+    invokeHook(controller.hook, base, [helper, [itemA], undefined]);
+
+    expect(base).toHaveBeenCalledTimes(1);
+    expect(assetReads).toBe(0);
+    expect(controller.getStats()).toMatchObject({ fastPathHits: 0, baseCalls: 1, estimatedBytes: 0 });
   });
 
   it('skips the compat query for non-helper calls', () => {

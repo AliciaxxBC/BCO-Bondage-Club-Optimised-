@@ -582,6 +582,52 @@ logged-in gameplay remain **NOT TESTED**.
    by these harnesses. Never label synthetic or headless results as logged-in
    gameplay or real FPS.
 
+## v1.6 chat and action live comparison (`benchmarks/v1.6-live-results.md`)
+
+The v1.6 harness is `scripts/benchmark-live-v16.mjs`. It loads the real R135 page in
+headless Chrome (`--headless=new --disable-gpu`) with a fresh browser profile per
+variant, **not logged in**, a seeded synthetic player (420 owned appearance items, 8
+outfits, 27 appearance entries), a synthetic room/sender and a fixed 900x650 chat layout
+box. It compares four variants in one run: plain R135 (`none`), v1.2.0 (`git:cf895db`),
+v1.5.1 (`git:ab4b1a3`) and the candidate file.
+
+Env: `BCO_V16_VARIANTS` (semicolon-separated `label=kind:value`, kind `none`, `git` or
+`file`), `BCO_V16_CHAT_SAMPLES` (default 24), `BCO_V16_WRAP_ROUNDS` (default 8),
+`BCO_V16_ACTION_SAMPLES` (default 12), `BCO_V16_GAP_MS` (default 250), `BCO_V16_OUT`,
+`BCO_V16_SKIP_CHAT`, `BCO_V16_SKIP_ACTION`, `BCO_BROWSER`.
+
+Workloads:
+
+- **Chat input:** single event sync dispatch and 8-event bursts, base-handler pass counts,
+  label and applied-height checks, plus frame wait observations (frame wait includes display
+  refresh, about 16-17 ms, and is not pure JS).
+- **Text wrap:** 8 rounds of 8 unique and repeated `fragmentText`, `GetWrapTextSize` and
+  `DrawTextWrap` cases with base-call and `measureText` counters and mixed-call output
+  signatures.
+- **Send/runtime:** local message generation and send prep, 2,000-call `ServerSendQueueProcess`
+  samples with an empty readable queue, and 2,000-call `ServerSend` early-return samples
+  (temporarily guarded `Player.CharacterID` so no socket traffic occurs).
+- **Chat append/display/receive:** 40 appends to a pre-filled pure log and to a
+  leading-separator log; 30 `ChatRoomMessageDisplay` calls; 30 full `ChatRoomMessage`
+  receive calls. Checks active message count (50-74 batch window), last/old message lookup,
+  long message rendering, separator integrity and zero display/receive failures.
+- **Actions:** seeded Appearance equip sequence (`InventoryAllow`, `CharacterAppearanceSetItem`,
+  `CharacterRefresh`, `DialogInventoryBuild`, `AppearancePreviewBuild`, `AppearanceMenuBuild`),
+  repeated `DialogInventoryBuild`, direct `InventoryAllow`, appearance-map and sort repeats
+  with equality/fresh-copy/return checks, 20-item `InventoryDisallow` selection loop, and a
+  scripted R135 remove/wear/refresh/rebuild sequence approximating struggle-success apply
+  (not the real `DialogStruggleStop` minigame).
+- **Startup/integrity:** modules, SDK hooks, patches, BCO registrations, compatibility
+  snapshot, preload stats, cache-manager estimates, whole-page CDP heap at checkpoints,
+  captured console errors/warnings, and per-call summary stats (n, median, mean, min, max,
+  p95).
+
+Limitations: headless Chrome without GPU, synthetic player/room and synthetic DOM events,
+not logged in, no network/server latency, one run per variant, no real addons or
+Violentmonkey. The scripted action sequence is not a real click session. Local script
+timings only. Desktop genuine-idle behaviour, real logged-in gameplay and real addon
+installs remain **NOT TESTED**.
+
 ## Limitations
 
 - **No layout engine in JSDOM.** JSDOM does not compute CSS layout, paint, scrolling, or

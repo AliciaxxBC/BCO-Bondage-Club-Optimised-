@@ -22,7 +22,13 @@
  * - A synchronous base error still propagates for the direct pass-through path.
  * - The hook never throws from deferred work; deferred errors are reported
  *   through diagnostics so BCO cannot break chat input.
+ * - When another addon hooks or patches `ChatRoomChatInputChangeHandler`, the
+ *   shared compatibility gate reports the target as not exclusive. BCO then
+ *   delegates every event synchronously with `next(args)` so the other addon
+ *   sees every event, arguments, `this`, return value and error unchanged.
  */
+
+import { targetIsExclusive } from '../../shared/addon-compat.js';
 
 const TARGET_FUNCTION = 'ChatRoomChatInputChangeHandler';
 const HOOK_PRIORITY = 0;
@@ -35,9 +41,15 @@ const FRAME_FALLBACK_MS = 16;
  * @param {Window} options.win - Game window (provides rAF/setTimeout).
  * @param {{ counter?: Function, error?: Function }} [options.diagnostics]
  * @param {() => number} [options.now]
+ * @param {{ isTargetExclusive?: (target: string) => boolean } | null} [options.compat]
  * @returns {{ hook: Function, dispose: () => void, getStats: () => { pending: boolean, scheduled: boolean, lastPassAt: number } }}
  */
-export function createInputResizeCoalescer({ win, diagnostics, now = Date.now } = {}) {
+export function createInputResizeCoalescer({
+  win,
+  diagnostics,
+  now = Date.now,
+  compat = null,
+} = {}) {
   /** @type {Function | null} */
   let pendingNext = null;
   /** @type {any[] | null} */
@@ -176,6 +188,12 @@ export function createInputResizeCoalescer({ win, diagnostics, now = Date.now } 
       return next(args);
     }
 
+    // Another addon owns this target: never defer or skip its hooks. Every
+    // event reaches the full hook chain synchronously.
+    if (!targetIsExclusive(compat, TARGET_FUNCTION)) {
+      return next(args);
+    }
+
     count('rendering.inputEvents');
 
     // Keep only the latest call without allocating a wrapper object per input
@@ -237,6 +255,7 @@ export function createRenderingModule() {
           win: ctx.win,
           diagnostics: ctx.diagnostics,
           now: typeof ctx.now === 'function' ? ctx.now : Date.now,
+          compat: ctx.compat || null,
         });
 
         const instance = coalescer;

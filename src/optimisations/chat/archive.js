@@ -63,6 +63,37 @@ export function createMessageArchive({ limit = 300 } = {}) {
     return text === '' ? null : text;
   };
 
+  /**
+   * Insert an already-normalised, freshly allocated record into the ring.
+   * The archive takes ownership of the object; callers must not retain or
+   * mutate it afterwards. Returns the number of evicted entries (0 or 1).
+   *
+   * @param {MessageRecord} entry
+   * @returns {number}
+   */
+  function insertEntry(entry) {
+    let removed = 0;
+    if (count === maxEntries) {
+      const old = slots[start];
+      if (old) {
+        if (old.msgId !== null && byMsgId.get(old.msgId) === old) {
+          byMsgId.delete(old.msgId);
+        }
+        evicted += 1;
+        removed = 1;
+      }
+      slots[start] = entry;
+      start = (start + 1) % maxEntries;
+    } else {
+      slots[(start + count) % maxEntries] = entry;
+      count += 1;
+    }
+    if (entry.msgId !== null) {
+      byMsgId.set(entry.msgId, entry);
+    }
+    return removed;
+  }
+
   return {
     get limit() {
       return maxEntries;
@@ -79,8 +110,8 @@ export function createMessageArchive({ limit = 300 } = {}) {
      * Non-object input is ignored.
      *
      * @param {Partial<MessageRecord> | null | undefined} record
-     * @returns {number}
-     */
+   * @returns {number}
+   */
     put(record) {
       if (!record || typeof record !== 'object') return 0;
       /** @type {MessageRecord} */
@@ -93,27 +124,21 @@ export function createMessageArchive({ limit = 300 } = {}) {
         name: toNullableString(record.name),
         content: toNullableString(record.content),
       };
+      return insertEntry(entry);
+    },
 
-      let removed = 0;
-      if (count === maxEntries) {
-        const old = slots[start];
-        if (old) {
-          if (old.msgId !== null && byMsgId.get(old.msgId) === old) {
-            byMsgId.delete(old.msgId);
-          }
-          evicted += 1;
-          removed = 1;
-        }
-        slots[start] = entry;
-        start = (start + 1) % maxEntries;
-      } else {
-        slots[(start + count) % maxEntries] = entry;
-        count += 1;
-      }
-      if (entry.msgId !== null) {
-        byMsgId.set(entry.msgId, entry);
-      }
-      return removed;
+    /**
+     * Internal fast path for records just built by `extractRecord` (all fields
+     * are already normalised strings or null and the object is not shared).
+     * Takes ownership of the record and avoids a second allocation per retired
+     * message. Returns the number of evicted entries (0 or 1).
+     *
+     * @param {MessageRecord | null | undefined} record
+     * @returns {number}
+     */
+    putExtracted(record) {
+      if (!record || typeof record !== 'object') return 0;
+      return insertEntry(record);
     },
 
     /**

@@ -250,7 +250,7 @@ describe('Appearance equip flow through menu-cache hooks', () => {
   it('always delegates every helper check when an external addon hooks the target', () => {
     const compat = { isTargetExclusive: vi.fn(() => false) };
     const world = createEquipWorld({ compat });
-    const { player, controller, replaceBase, loadEffect, poseRefresh, inventoryAllow, shirtA, shirtB } = world;
+    const { player, helper, controller, replaceBase, loadEffect, poseRefresh, inventoryAllow, shirtA, shirtB } = world;
 
     inventoryAllow(player, shirtB);
     inventoryAllow(player, shirtA);
@@ -259,12 +259,13 @@ describe('Appearance equip flow through menu-cache hooks', () => {
     expect(replaceBase).toHaveBeenCalledTimes(3);
     expect(compat.isTargetExclusive).toHaveBeenCalledTimes(3);
     expect(compat.isTargetExclusive).toHaveBeenCalledWith('InventoryReplaceAppearance');
-    expect(controller.getStats()).toMatchObject({ fastPathHits: 0, baseCalls: 3 });
+    expect(controller.getStats()).toMatchObject({ fastPathHits: 0, baseCalls: 3, estimatedBytes: 0 });
+    expect(helper.Appearance.length).toBeGreaterThan(0);
     expect(loadEffect).toHaveBeenCalledTimes(3);
     expect(poseRefresh).toHaveBeenCalledTimes(3);
   });
 
-  it('resumes the fast path when the external hook is gone and delegates again when it returns', () => {
+  it('resumes the fast path after one rebuild when the external hook is gone and delegates when it returns', () => {
     let exclusive = false;
     const compat = { isTargetExclusive: vi.fn(() => exclusive) };
     const world = createEquipWorld({ compat });
@@ -275,18 +276,20 @@ describe('Appearance equip flow through menu-cache hooks', () => {
     inventoryAllow(player, shirtA);
     expect(replaceBase).toHaveBeenCalledTimes(2);
 
+    // While an external hook is active, BCO does no snapshot bookkeeping.
+    // After it is gone, the first call rebuilds and stores a fresh snapshot,
+    // then later calls hit the fast path.
     exclusive = true;
-    // The snapshot from the last base call is reusable immediately.
     inventoryAllow(player, shirtA);
-    expect(replaceBase).toHaveBeenCalledTimes(2);
+    expect(replaceBase).toHaveBeenCalledTimes(3);
     inventoryAllow(player, shirtA);
-    expect(replaceBase).toHaveBeenCalledTimes(2);
-    expect(controller.getStats()).toMatchObject({ fastPathHits: 2, baseCalls: 2 });
+    expect(replaceBase).toHaveBeenCalledTimes(3);
+    expect(controller.getStats()).toMatchObject({ fastPathHits: 1, baseCalls: 3 });
 
     exclusive = false;
     inventoryAllow(player, shirtA);
-    expect(replaceBase).toHaveBeenCalledTimes(3);
-    expect(controller.getStats()).toMatchObject({ fastPathHits: 2, baseCalls: 3 });
+    expect(replaceBase).toHaveBeenCalledTimes(4);
+    expect(controller.getStats()).toMatchObject({ fastPathHits: 1, baseCalls: 4 });
   });
 
   it('keeps sorting DialogInventory in place like R135 across repeated equip rebuilds', () => {

@@ -2,6 +2,102 @@
 
 Detailed historical record. The current verified snapshot lives in [`AI/CURRENT-STATE.md`](AI/CURRENT-STATE.md); benchmark evidence and raw data live in `benchmarks/`. This file is historical and is not the source of current facts.
 
+## v1.6.0 — 2026-12-30 — PERFORMANCE EXTREME: chat, actions and interaction responsiveness
+
+### Bottlenecks found
+
+- **Chat rendering (BCO-caused):** v1.5.1's `chat-retention` pruned DOM before calling the base
+`ChatRoomAppendChat`. In R135, append has already laid out the newly inserted message, so a
+pre-append prune forced a second browser layout inside the base append. Headless R135 measured
+v1.5.1 `ChatRoomMessageDisplay` at 10.5 ms and receive at 8.6 ms vs plain 1.4/1.9 ms.
+- **Chat input:** R135 runs the input handler and resize pass once per keystroke; BCO's coalescer
+was already the main win, but it was not gated for external addon hooks. Reply-click capture was
+delegated on `document` instead of scoped to the indicator.
+- **Text wrapping:** repeated `fragmentText`/`GetWrapTextSize` calls re-measured identical text;
+v1.2 caches removed that, but `.slice()`/cache lookup costs are visible on misses. Caches kept;
+chat does not use these helpers.
+- **Actions/appearance:** base `CharacterRefresh` and `DialogInventoryBuild` DOM creation dominate
+(equip ~60 ms + ~20 ms). v1.5.1 caches already made appearance-map/sort fast; v1.6 trims repeat
+validation and the helper snapshot path.
+- **Networking:** BCO monitors cost only a few microseconds per `ServerSend`; empty queue pump
+skip avoids 24,000 base calls over 24,000 iterations. No protocol, ordering or rate change.
+- **Background work:** `menu-preload` retried after timeout-only idle, which can compete with
+active play; now stops quietly until a fresh init when idle is not genuine.
+
+### Wave 1 — five specialist workers (completed in parallel)
+
+| Worker | Scope | Delivered |
+| --- | --- | --- |
+| 1 Chat rendering/input | `src/optimisations/chat/`, `tests/chat/` | Post-append 25-message batch retention, pure/leading/protected fast paths, uncollapse grace, indicator-scoped reply listener with clear rebind, chat archive `putExtracted`; acceptance tests updated; 43 chat retention tests. |
+| 2 Networking | `src/optimisations/networking/`, `runtime/server-queue.js`, tests | Echo monitor reverse `MsgId` scan + empty skip, send-monitor shared constants, lexical queue cache, queue gate only when empty; compatibility preserved. |
+| 3 Actions/appearance | `src/optimisations/menus/`, tests | `replace-appearance.js` single-pass shared snapshot validation; no `Asset` read for non-helper calls; helper fast-path tests. |
+| 4 Shared runtime/preload/input | `preload/menu-preload.js`, `rendering/input-resize.js`, tests | Stop preload on timeout-only/no-deadline idle; compat gate on input coalescer; no new timers/polling; scheduler probe showed production warm-up remains absent. |
+| 5 Measurement | `scripts/benchmark-live-v16.mjs`, tests/helpers | Four-variant headless live R135 harness (plain, v1.2, v1.5.1, candidate) covering typing, text wrap, send/queue, append/display/receive, long messages, equip/dialog grid/selection, helper/sort/cache, correctness, memory and compatibility gate; 16+ checks. |
+
+### Lead integration
+
+- Root-cause fix: prune AFTER base append in batches of 25 (`CHAT_PRUNE_BATCH_MESSAGES` in
+`src/shared/constants.js`). Active unprotected DOM stays 50–74 messages, exactly 50 at batch
+boundaries; collapsed sections stay protected; an append that uncollapses a section skips
+pruning. Reply-click listener moved from `document` to `#chat-room-reply-indicator` and
+rebinds after `ChatRoomClearAllElements`; unit test covers rebind.
+- The input coalescer now uses the compatibility gate; with any external hook/patch every event
+runs synchronously. Production remains **8 modules / 17 SDK hooks**, 0 patches, 1 registration.
+No new module, cache, provider, timer or polling loop.
+- Updated `src/core/hooks.js` purpose text; version bumped to 1.6.0 in `src/shared/constants.js`,
+`package.json`, `package-lock.json`; rebuilt `dist/bco.user.js` (187,350 bytes, 36,584 bytes
+gzip, 5,570 lines, sha256 `7b8e3c5aa09c19dc8efaf5b1c6b0e526a810f02b736aa6292f61b912200d3236`).
+- Audit follow-up: removed the module-global lexical queue cache from `server-state.js` (now
+uses the shared reader), added a built JSDOM integration test for reply-indicator rebind after
+`PreserveChat=false` recreates the wrapper, and documented feature-toggle evidence and limits
+in the v1.6 report instead of claiming isolated live toggles that were not built.
+- Docs/skills updated: `AGENTS.md`, `README.md`, `QUICKSTART.md`, `ARCHITECTURE-MAP.md`,
+`docs/INTEGRATION-CONTRACT.md`, new `docs/V16-CONTRACT.md`, `AI/ARCHITECTURE.md`,
+`AI/OPTIMISATION-MAP.md`, `AI/HOOK-COMPATIBILITY.md`, `AI/KNOWN-PITFALLS.md`,
+`AI/DECISIONS/README.md`, `AI/PERFORMANCE-RULES.md`, `benchmarks/methodology.md`, all 8
+existing skills, new `.agents/skills/chat-performance/SKILL.md` and
+`.agents/skills/action-appearance-performance/SKILL.md`; `scripts/check-ai-infra.js` requires
+the 10 skills and checks the v1.6 report. Historical v1.1–v1.5.1 reports unchanged.
+
+### Verification
+
+- `npm run check`: 42 test files / 727 tests passed; 19/19 distribution checks passed.
+- `node scripts/check-ai-infra.js` passed on final docs.
+- Final live R135 run (`benchmarks/v1.6-live-results.md`, raw `benchmarks/v1.6-live-raw.json`;
+headless Chrome, not logged in, seeded synthetic player, one run per variant; plain 0 bytes,
+v1.2 116,784 bytes `90ad856a...`, v1.5.1 175,835 bytes `13e20c6e...`, candidate 187,350 bytes
+`7b8e3c5a...`):
+  - Chat medians (plain / v1.2 / v1.5.1 / candidate): append pure 0.4 / 2.4 / 2.4 / 0.7 ms;
+  leading-separator append 0.5 / 2.5 / 2.4 / 0.4 ms; display 1.4 / 6.6 / 6.5 / 1.7 ms;
+  receive 1.6 / 6.3 / 6.9 / 1.7 ms; input burst of 8 8.0 / 0.3 / 0.2 / 0.3 ms (base passes
+  8 / 1 / 1 / 1); active messages after append/display/receive 95/90/90, 50/50/50, 50/50/50,
+  70/65/65. Repeated text wrap 0 base/`measureText` calls on all BCO builds.
+  - Actions medians (plain / v1.2 / v1.5.1 / candidate): equip total 84.4 / 91.5 / 77.2 /
+  78.1 ms; `DialogInventoryBuild` repeat 26.4 / 31.9 / 18.0 / 21.5 ms; selection total 32.6 /
+  34.9 / 24.2 / 22.0 ms; grid remove/wear/refresh/rebuild total 105.8 / 119.9 / 99.8 /
+  93.7 ms; appearance map 24.4 / 33.7 / 0.2 / 0.3 ms; sort 5.6 / 6.0 / 0.3 / 0.3 ms.
+  `CharacterRefresh` 59.1 ms equip (~76% of total) and ~16-20 ms game DOM build remain base work.
+  Action deltas are small/noisy and mixed vs v1.5.1 (equip total and repeat build are not clearly
+  better; selection and grid totals are lower).
+  - Queue 2,000 empty pumps 3.0 / 1.2 / 1.4 / 2.1 ms (plain 24,000 base pumps; BCO 0; run noise).
+  `ServerSend` early-return 2.8 / 6.3 / 6.5 / 6.3 ms (~1.7 µs/call over plain, no network).
+  Preload 11/11 both BCO builds in this run; timeout-only stop is unit-tested only. Built JSDOM
+  test covers reply-indicator rebind after PreserveChat=false; live harness does not click it.
+  - Startup/correctness: candidate 8 modules / 17 hooks / 0 patches / 1 registration / 0 errors /
+  0 warnings; all input, chat-flow, history, appearance equality and dialog checks passed; no
+  external targets. Cache estimate 419,298 B unchanged from v1.5.1; 0 pressure/evictions.
+  - Feature-toggle experiments were not run as separate live artifact variants; the report
+  records whole-build, synthetic, unit and JSDOM evidence and the gaps for each required toggle.
+  - Limits: single headless run, no GPU/logged-in session/real addons/Violentmonkey/hardware;
+  action deltas are noisy and not guaranteed. Live gameplay, desktop genuine idle and real addon
+  combinations are **NOT TESTED**.
+
+### Release
+
+- Release commit, remote branch check and raw artifact verification are reported in the final
+handoff and recorded in [`AI/CURRENT-STATE.md`](AI/CURRENT-STATE.md). Never force-push or discard
+user work.
+
 ## v1.5.1 — 2026-12-30 — v1.2 responsiveness restored: production preview warm-up removed
 
 ### Problem

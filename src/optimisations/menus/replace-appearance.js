@@ -69,25 +69,37 @@ function itemsAreValid(items, assetTable) {
 }
 
 /**
- * Fast hit check for one snapshot side (incoming items or helper Appearance),
- * combining reference comparison and normalization validation in one pass:
+ * True when R135 `InventoryWearItems` would leave every normalized field on
+ * this item unchanged (so the base rebuild would not mutate it or log an
+ * invalid item).
+ *
+ * @param {any} item
+ * @returns {boolean}
+ */
+function isNormalizedItem(item) {
+  return (
+    isObject(item.Property) &&
+    Array.isArray(item.Color) &&
+    Number.isFinite(item.Difficulty) &&
+    (item.Craft === undefined || isObject(item.Craft))
+  );
+}
+
+/**
+ * Fast hit check for incoming snapshot items, combining reference comparison
+ * and normalization validation in one pass:
  * - every item is the exact same object in the same order as the snapshot;
  * - every item's `Asset` reference is unchanged (so validity against the
  *   unchanged snapshot Asset table still holds without an O(Asset) scan);
  * - every normalization branch in R135 `InventoryWearItems` would be skipped,
  *   so the base would neither mutate an item nor log an invalid-item error.
  *
- * Used on both the incoming items and the helper's current `Appearance`
- * (mandatory fallback items are part of the rebuild too), so an in-place
- * mutation of either group cannot take the fast path. Any mismatch returns
- * false and the base function runs unchanged.
- *
  * @param {unknown[]} items
  * @param {unknown[]} snapshotInput
  * @param {unknown[]} snapshotAssets
  * @returns {boolean}
  */
-function snapshotMatchesItems(items, snapshotInput, snapshotAssets) {
+function snapshotMatchesInput(items, snapshotInput, snapshotAssets) {
   if (
     !Array.isArray(items) ||
     items.length !== snapshotInput.length ||
@@ -98,14 +110,48 @@ function snapshotMatchesItems(items, snapshotInput, snapshotAssets) {
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
     if (item !== snapshotInput[i]) return false;
-    if (!isObject(item)) return false;
+    // Snapshot entries are validated objects, so an identical reference is
+    // also an object; no separate isObject(item) call is needed.
     if (item.Asset !== snapshotAssets[i]) return false;
-    if (!isObject(item.Property)) return false;
-    if (!Array.isArray(item.Color)) return false;
-    const difficulty = item.Difficulty;
-    if (typeof difficulty !== 'number' || !Number.isFinite(difficulty)) return false;
-    const craft = item.Craft;
-    if (!(craft === undefined || isObject(craft))) return false;
+    if (!isNormalizedItem(item)) return false;
+  }
+  return true;
+}
+
+/**
+ * Fast hit check for the helper's current `Appearance` (mandatory fallback
+ * items are part of the rebuild too), so an in-place mutation of the helper
+ * state cannot take the fast path. Any mismatch returns false and the base
+ * function runs unchanged.
+ *
+ * When a stored output item is the same object as an input item (the common
+ * case), the input pass already checked its Asset and normalized fields. The
+ * snapshot records that fact only when the stored output Asset also matched
+ * the input Asset, so those entries need only the identity check here. Extra
+ * output items (for example a constructed mandatory item) get the full check.
+ *
+ * @param {unknown[]} items
+ * @param {unknown[]} snapshotOutput
+ * @param {unknown[]} snapshotOutputAssets
+ * @param {boolean[]} sharedWithInput
+ * @returns {boolean}
+ */
+function snapshotMatchesOutput(items, snapshotOutput, snapshotOutputAssets, sharedWithInput) {
+  if (
+    !Array.isArray(items) ||
+    items.length !== snapshotOutput.length ||
+    items.length !== snapshotOutputAssets.length
+  ) {
+    return false;
+  }
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    if (item !== snapshotOutput[i]) return false;
+    if (sharedWithInput[i]) continue;
+    // Snapshot entries are validated objects, so an identical reference is
+    // also an object; no separate isObject(item) call is needed.
+    if (item.Asset !== snapshotOutputAssets[i]) return false;
+    if (!isNormalizedItem(item)) return false;
   }
   return true;
 }
@@ -130,7 +176,7 @@ export function createReplaceAppearanceController({
    * references when R135's Asset table is static; `assets` records each item's
    * Asset reference so an in-place Asset reassignment cannot hit.
    *
-   * @type {WeakMap<object, { input: unknown[], output: unknown[], assets: unknown[], outputAssets: unknown[], assetTable: unknown[], assetLength: number, assetFirst: unknown, assetLast: unknown, bytes: number }>}
+   * @type {WeakMap<object, { input: unknown[], output: unknown[], assets: unknown[], outputAssets: unknown[], sharedWithInput: boolean[], assetTable: unknown[], assetLength: number, assetFirst: unknown, assetLast: unknown, bytes: number }>}
    */
   let helperSnapshots = new WeakMap();
   /** Helper characters that currently have a snapshot (upper-bound memory estimate). */
@@ -206,11 +252,35 @@ export function createReplaceAppearanceController({
       const items = args ? args[1] : undefined;
       const options = args ? args[2] : undefined;
 
-      let assetTable = null;
+      // Cheap shape check first: non-helper calls (preview characters, server
+      // sync, default appearance) never read win.Asset or query the gate.
+      let helperCandidate = false;
       try {
-        assetTable = win ? win.Asset : undefined;
+        helperCandidate =
+          isObject(C) &&
+          C.CharacterID === HELPER_CHARACTER_ID &&
+          Array.isArray(C.Appearance) &&
+          (options === undefined || options === null) &&
+          Array.isArray(items);
       } catch {
-        assetTable = null;
+        helperCandidate = false;
+      }
+
+      // An external hook on the target always delegates. Do no Asset-table or
+      // snapshot bookkeeping in that case: the snapshot cannot be used until
+      // the external hook is gone.
+      let exclusive = false;
+      if (helperCandidate) {
+        exclusive = targetIsExclusive(compat, REPLACE_APPEARANCE_TARGET);
+      }
+
+      let assetTable = null;
+      if (exclusive) {
+        try {
+          assetTable = win ? win.Asset : undefined;
+        } catch {
+          assetTable = null;
+        }
       }
 
       // Fast snapshot check before the O(Asset) validity scan: the snapshot was
@@ -218,15 +288,7 @@ export function createReplaceAppearanceController({
       // this same Asset table, so re-checking table identity/length/anchors and
       // each item's Asset reference is enough.
       try {
-        if (
-          isObject(C) &&
-          C.CharacterID === HELPER_CHARACTER_ID &&
-          Array.isArray(C.Appearance) &&
-          (options === undefined || options === null) &&
-          Array.isArray(items) &&
-          Array.isArray(assetTable) &&
-          targetIsExclusive(compat, REPLACE_APPEARANCE_TARGET)
-        ) {
+        if (exclusive && Array.isArray(assetTable)) {
           const snapshot = helperSnapshots.get(C);
           if (
             snapshot &&
@@ -234,8 +296,13 @@ export function createReplaceAppearanceController({
             snapshot.assetLength === assetTable.length &&
             snapshot.assetFirst === assetTable[0] &&
             snapshot.assetLast === assetTable[assetTable.length - 1] &&
-            snapshotMatchesItems(items, snapshot.input, snapshot.assets) &&
-            snapshotMatchesItems(C.Appearance, snapshot.output, snapshot.outputAssets)
+            snapshotMatchesInput(items, snapshot.input, snapshot.assets) &&
+            snapshotMatchesOutput(
+              C.Appearance,
+              snapshot.output,
+              snapshot.outputAssets,
+              snapshot.sharedWithInput,
+            )
           ) {
             fastPathHits += 1;
             return undefined;
@@ -246,19 +313,15 @@ export function createReplaceAppearanceController({
       }
 
       // Slow path: only calls the base when the helper, options, input items
-      // and Asset membership are all valid.
+      // and Asset membership are all valid. A snapshot is stored only while
+      // the target is exclusive (the only time it can be used).
       let eligible = false;
-      try {
-        eligible =
-          isObject(C) &&
-          C.CharacterID === HELPER_CHARACTER_ID &&
-          Array.isArray(C.Appearance) &&
-          (options === undefined || options === null) &&
-          Array.isArray(items) &&
-          Array.isArray(assetTable) &&
-          itemsAreValid(items, assetTable);
-      } catch {
-        eligible = false;
+      if (exclusive && Array.isArray(assetTable)) {
+        try {
+          eligible = itemsAreValid(items, assetTable);
+        } catch {
+          eligible = false;
+        }
       }
 
       baseCalls += 1;
@@ -269,8 +332,21 @@ export function createReplaceAppearanceController({
             const assets = new Array(items.length);
             for (let i = 0; i < items.length; i++) assets[i] = items[i].Asset;
             const outputAssets = new Array(C.Appearance.length);
+            const sharedWithInput = new Array(C.Appearance.length);
+            const inputIndexByItem = new Map();
+            for (let i = 0; i < items.length; i++) {
+              if (!inputIndexByItem.has(items[i])) inputIndexByItem.set(items[i], i);
+            }
             for (let i = 0; i < C.Appearance.length; i++) {
-              outputAssets[i] = isObject(C.Appearance[i]) ? C.Appearance[i].Asset : undefined;
+              const outputItem = C.Appearance[i];
+              const outputAsset = isObject(outputItem) ? outputItem.Asset : undefined;
+              outputAssets[i] = outputAsset;
+              const inputIndex = inputIndexByItem.get(outputItem);
+              // Shared items were checked by the input pass. Only mark them as
+              // shared when the stored output Asset matches the stored input
+              // Asset, so skipping the output Asset check is exact.
+              sharedWithInput[i] =
+                inputIndex !== undefined && outputItem === items[inputIndex] && outputAsset === assets[inputIndex];
             }
             const previous = helperSnapshots.get(C);
             const previousBytes = previous && typeof previous.bytes === 'number' ? previous.bytes : 0;
@@ -280,6 +356,7 @@ export function createReplaceAppearanceController({
               output: C.Appearance.slice(),
               assets,
               outputAssets,
+              sharedWithInput,
               assetTable,
               assetLength: assetTable.length,
               assetFirst: assetTable[0],

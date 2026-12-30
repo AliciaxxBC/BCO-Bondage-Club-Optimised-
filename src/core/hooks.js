@@ -20,7 +20,7 @@
 export const HOOK_POLICIES = Object.freeze({
   ChatRoomAppendChat: Object.freeze({
     module: 'chat-retention',
-    purpose: 'Retire or protect chat messages before the base append',
+    purpose: 'Retire or protect chat messages after the base append in bounded batches',
     dependencies: Object.freeze([]),
   }),
   ChatRoomMessageGetById: Object.freeze({

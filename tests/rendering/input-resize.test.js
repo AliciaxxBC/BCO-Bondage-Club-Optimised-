@@ -364,4 +364,71 @@ describe('createInputResizeCoalescer', () => {
     expect(coalescer.getStats().pending).toBe(false);
     expect(win.cancelAnimationFrame).not.toHaveBeenCalled();
   });
+
+  it('delegates every event synchronously when the compatibility gate is not exclusive', () => {
+    const env = createFakeWin();
+    const diag = createDiagnostics();
+    const compat = { isTargetExclusive: vi.fn(() => false) };
+    const coalescer = createInputResizeCoalescer({
+      win: env.win,
+      diagnostics: diag.diagnostics,
+      compat,
+    });
+    const textarea = { value: 'x' };
+    const base = vi.fn((nextArgs) => `result-${nextArgs[0].id}`);
+    const argsA = [{ id: 'a' }];
+    const argsB = [{ id: 'b' }];
+
+    const resultA = invokeHook(coalescer.hook, textarea, argsA, base);
+    const resultB = invokeHook(coalescer.hook, textarea, argsB, base);
+
+    expect(resultA).toBe('result-a');
+    expect(resultB).toBe('result-b');
+    expect(base).toHaveBeenCalledTimes(2);
+    expect(base.mock.calls[0][0]).toBe(argsA);
+    expect(base.mock.calls[1][0]).toBe(argsB);
+    expect(env.win.requestAnimationFrame).not.toHaveBeenCalled();
+    expect(compat.isTargetExclusive).toHaveBeenCalledTimes(2);
+    expect(compat.isTargetExclusive).toHaveBeenCalledWith('ChatRoomChatInputChangeHandler');
+    expect(diag.count('rendering.inputEvents')).toBe(0);
+    expect(diag.count('rendering.inputPasses')).toBe(0);
+  });
+
+  it('delegates synchronously when the compatibility gate throws and keeps base errors', () => {
+    const env = createFakeWin();
+    const compat = {
+      isTargetExclusive: vi.fn(() => {
+        throw new Error('metadata failed');
+      }),
+    };
+    const coalescer = createInputResizeCoalescer({ win: env.win, compat });
+    const error = new Error('base failed');
+    const base = vi.fn(() => {
+      throw error;
+    });
+    const args = [{ type: 'input' }];
+
+    expect(() => invokeHook(coalescer.hook, { value: 'x' }, args, base)).toThrow(error);
+    expect(base).toHaveBeenCalledTimes(1);
+    expect(base).toHaveBeenCalledWith(args);
+    expect(env.win.requestAnimationFrame).not.toHaveBeenCalled();
+  });
+
+  it('uses the rAF coalescing fast path when the compatibility gate is exclusive', () => {
+    const env = createFakeWin();
+    const compat = { isTargetExclusive: vi.fn(() => true) };
+    const coalescer = createInputResizeCoalescer({ win: env.win, compat });
+    const textarea = { value: 'x' };
+    const base = vi.fn();
+
+    invokeHook(coalescer.hook, textarea, [{ type: 'input', n: 1 }], base);
+    invokeHook(coalescer.hook, textarea, [{ type: 'input', n: 2 }], base);
+    expect(base).not.toHaveBeenCalled();
+    expect(env.frames.size).toBe(1);
+    expect(compat.isTargetExclusive).toHaveBeenCalledTimes(2);
+
+    env.flushFrames();
+    expect(base).toHaveBeenCalledTimes(1);
+    expect(base.mock.calls[0][0][0].n).toBe(2);
+  });
 });

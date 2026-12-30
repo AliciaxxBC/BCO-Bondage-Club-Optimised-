@@ -1,6 +1,6 @@
 ---
 name: browser-runtime-profiling
-description: Use when measuring BCO main-thread cost, long tasks or live R135 interaction timing in headless Chrome. Explains the v1.5 harness (v1.5.1 has no production warm-up) and honest limits.
+description: Use when measuring BCO main-thread cost, long tasks or live R135 interaction timing in headless Chrome. Covers the v1.6 chat/action harness and honest limits.
 ---
 
 # Browser Runtime Profiling
@@ -11,36 +11,42 @@ Use this skill for live-page timing, long-task observation and interaction check
 
 - Chrome/Edge headless via raw CDP: `--headless=new --disable-gpu`, fresh browser profile per variant.
 - Live page: `https://www.bondageprojects.elementfx.com/R135/BondageClub/` — **not logged in**, seeded synthetic player (fixed `Math.random` seed, 420 owned appearance items, 8 outfits). This is not logged-in gameplay, not real addons, not real user hardware.
-- Compare against the verified previous release artifact in the same run. For v1.5.1 the baseline is v1.2.0: `BCO_V14_GIT_REF=cf895db` (`git show cf895db:dist/bco.user.js`). The harness output keys remain `v14`/`v15` for historical reasons.
+- Compare against plain R135, v1.2.0 (`cf895db`) and v1.5.1 (`ab4b1a3`) in the same run, each from its committed artifact (`git:<sha>:dist/bco.user.js`) with a fresh browser profile. The current harness is `scripts/benchmark-live-v16.mjs`; `benchmark-live-v15.mjs` remains historical.
 
-## Main harness
+## Main harness (v1.6)
 
 ```bash
 node scripts/build.mjs
-BCO_V14_GIT_REF=cf895db BCO_V15_LIVE_OUT=benchmarks/v1.5.1-live-raw.json \
-  node scripts/benchmark-live-v15.mjs
+BCO_V16_VARIANTS='plain=none;v1.2=git:cf895db;v1.5.1=git:ab4b1a3;candidate=file:dist/bco.user.js' \
+BCO_V16_CHAT_SAMPLES=24 BCO_V16_WRAP_ROUNDS=8 BCO_V16_ACTION_SAMPLES=12 \
+BCO_V16_GAP_MS=250 BCO_V16_OUT=benchmarks/v1.6-live-raw.json \
+  node scripts/benchmark-live-v16.mjs
 ```
 
-Without the env overrides the harness defaults to the historical v1.5.0 comparison (baseline `6eebf7d`, output `benchmarks/v1.5-live-raw.json`); do not run that default for a new release.
+Env: `BCO_V16_VARIANTS` (`label=kind:value` entries; kind `none`, `git` or `file`), `BCO_V16_CHAT_SAMPLES` (default 24), `BCO_V16_WRAP_ROUNDS` (default 8), `BCO_V16_ACTION_SAMPLES` (default 12), `BCO_V16_GAP_MS` (default 250), `BCO_V16_OUT`, `BCO_V16_SKIP_CHAT`, `BCO_V16_SKIP_ACTION`, `BCO_BROWSER`. Details and limitations are in `benchmarks/methodology.md`.
 
-Env: `BCO_BROWSER`, `BCO_V14_ARTIFACT` / `BCO_V14_GIT_REF`, `BCO_V15_ARTIFACT`, `BCO_V15_LIVE_OUT`, `BCO_V15_APPLY_SAMPLES` (default 12), `BCO_V15_APPLY_GAP_MS` (default 300), `BCO_V15_WARM_WAIT_MS` (default 45000), `BCO_V15_SKIP_WARMING_PROBE=1`, `BCO_V15_SIMULATE_INPUT=0`. Details are in `benchmarks/methodology.md`.
+The harness measures on the real R135 page with a seeded synthetic player (420 owned appearance items, 8 outfits, 27 appearance entries), synthetic room/sender and a fixed chat layout box:
+- chat input single/burst dispatch, base-handler pass counts and frame waits;
+- `fragmentText`, `GetWrapTextSize` and `DrawTextWrap` unique/repeated calls with base-call and `measureText` counters;
+- send prep, empty `ServerSendQueueProcess`, `ServerSend` early-return hook overhead;
+- `ChatRoomAppendChat` pure and leading-separator appends, `ChatRoomMessageDisplay` and full `ChatRoomMessage` receive pipelines;
+- active log bounds, message order, reply/archive lookups and long/short input correctness;
+- Appearance equip sequence and steps (`InventoryAllow`, `CharacterRefresh`, `DialogInventoryBuild`), repeat build, remove/wear/refresh/rebuild approximation, `InventoryDisallow` loop, direct `InventoryAllow`, appearance map/sort repeat equality and hits;
+- startup/module/hook/registration/cache/compat snapshots, console errors/warnings, whole-page heap checkpoints and BCO cache estimates separately.
 
-The harness measures:
-- startup/module/hook/registration/cache/sort correctness and console errors;
-- real R135 Appearance equip sequence on Cloth (`InventoryAllow`, `CharacterAppearanceSetItem`, `CharacterRefresh`, `DialogInventoryBuild`, `AppearancePreviewBuild`, `AppearanceMenuBuild`) in two sample batches: cold/right after Cloth open, and a second batch after the warm-wait check (for v1.5.1 this returns at once because there is no production warm-up module; the label is not a warmed-versus-unwarmed comparison);
-- dialog item-grid/struggle-apply sequence (`DialogInventoryBuild`, `InventoryDisallow` loop, `InventoryRemove`, `InventoryWear`, `CharacterRefresh`, rebuild);
-- menu first/repeat opens, sort, appearance hits/misses and helper fast-path hits/base calls;
-- warm-up stats snapshots only when a `warmup` module is registered (v1.5.1 has none, so they are `null`), plus long tasks (`PerformanceObserver('longtask')`), rAF interval proxies around repeated work;
-- whole-page CDP heap at checkpoints plus BCO cache estimates separately;
-- optional warm-off vs warm-on Cloth preview readiness probe. In v1.5.1 both sessions run the same build (no warm-up); any difference is load noise.
+The older `scripts/benchmark-live-v15.mjs` (menus, long tasks, optional warm-up probe) remains for historical v1.5.1 evidence. It includes rAF interval proxies around menu work and warm-up stats only if a `warmup` module is registered; production since v1.5.1 registers none.
 
-## Warm-up interference checks (optional disabled source / historical v1.5.0 only)
+## Warm-up and background interference checks
 
 - In v1.5.1, confirm from diagnostics that there is no `warmup` module and no `DialogInventoryBuild` hook, and that `DialogInventoryBuild` plus input events schedule no idle callback, timer or preview/image work.
 - If the optional disabled `warmup` source is ever redesigned and registered, confirm `selectionPending` > 0 right after `DialogInventoryBuild` and `taskSlices` unchanged by the hook return, inspect `deferredInteraction`, verify no warm-up slices during the quiet window, confirm `maxTaskMs` stays near the `WARMUP_TASK_BUDGET_MS` target and report headless idle limits honestly.
 - Check `BCO.getDiagnostics().compat` snapshot exists and no external hooks are present in this run.
 
 ## Reading results
+
+- In v1.6, `ChatRoomAppendChat`/`ChatRoomMessageDisplay`/`ChatRoomMessage` should be close to plain R135 medians; a return to multiple milliseconds means retention is detaching before the base append or another main-thread layout was added.
+- `ServerSend` early-return medians show hook overhead only; they do not measure network sends. Input frame waits include display refresh (~16–17 ms); use sync dispatch and base-pass counts for main-thread work.
+- Action harness uses a scripted approximation of struggle-success apply, not the real `DialogStruggleStop` minigame. `CharacterRefresh` is required base work; compare it against plain before blaming BCO.
 
 - Report n, median, min, max/mean and spread. A single sample is not evidence.
 - `CharacterRefresh` is required game work and dominates equip timing; distinguish it from BCO-added steps.

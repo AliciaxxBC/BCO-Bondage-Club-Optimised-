@@ -165,7 +165,7 @@ describe('BCO built userscript - registration and SDK integration', () => {
 });
 
 describe('BCO built userscript - chat retention, lightweight records and history compatibility', () => {
-  it('bounds the active chat display to 50 messages while preserving order and record-backed reply lookups', async () => {
+  it('bounds the active chat display with batched prunes while preserving order and record-backed reply lookups', async () => {
     const sim = track(await bootSim());
     const { window: win, document: doc } = sim;
     const chatLog = doc.getElementById('TextAreaChatLog');
@@ -179,7 +179,13 @@ describe('BCO built userscript - chat retention, lightweight records and history
         msgId: `m-${i}`,
       });
       if (i === 49) expect(sim.countRenderedMessages()).toBe(BCO_LIMITS.CHAT_ACTIVE_MESSAGES);
-      if (i === 50) expect(sim.countRenderedMessages()).toBe(BCO_LIMITS.CHAT_ACTIVE_MESSAGES);
+      if (i === 50) expect(sim.countRenderedMessages()).toBe(BCO_LIMITS.CHAT_ACTIVE_MESSAGES + 1);
+      if (i === 73) {
+        expect(sim.countRenderedMessages()).toBe(
+          BCO_LIMITS.CHAT_ACTIVE_MESSAGES + BCO_LIMITS.CHAT_PRUNE_BATCH_MESSAGES - 1,
+        );
+      }
+      if (i === 74) expect(sim.countRenderedMessages()).toBe(BCO_LIMITS.CHAT_ACTIVE_MESSAGES);
     }
 
     expect(sim.countRenderedMessages()).toBe(50);
@@ -232,11 +238,12 @@ describe('BCO built userscript - chat retention, lightweight records and history
     expect(win.ChatRoomMessageGetReplyContent('m-300')).toContain('message 300');
     expect(win.ChatRoomMessageGetType('m-300')).toBe('Chat');
 
-    // Still bounded and ordered after the reply message.
-    expect(sim.countRenderedMessages()).toBe(50);
+    // Still bounded and ordered after the reply message. One append after a
+    // batch prune sits above the target window until the next batch threshold.
+    expect(sim.countRenderedMessages()).toBe(51);
     const ids = sim.renderedMessageIds();
-    expect(ids[0]).toBe('m-451');
-    expect(ids[49]).toBe('m-500');
+    expect(ids[0]).toBe('m-450');
+    expect(ids[50]).toBe('m-500');
     expect(chatLog.lastElementChild).toBe(replyDiv);
 
     // Setting a reply to an archived message resolves through the archive.
@@ -256,7 +263,7 @@ describe('BCO built userscript - chat retention, lightweight records and history
       text: 'archived whisper secret',
       msgId: 'whisper-old',
     });
-    for (let i = 0; i < 70; i++) {
+    for (let i = 0; i < 100; i++) {
       sim.sendMessage({ sender: ALICE_MEMBER_NUMBER, text: `later ${i}`, msgId: `later-${i}` });
     }
 
@@ -309,23 +316,23 @@ describe('BCO built userscript - chat retention, lightweight records and history
     const { window: win } = sim;
 
     const sep1 = sim.addRoomSeparator('FirstRoom');
-    for (let i = 0; i < 80; i++) {
+    for (let i = 0; i < 100; i++) {
       sim.sendMessage({ sender: BOB_MEMBER_NUMBER, text: `first room ${i}`, msgId: `s-${i}` });
     }
     expect(sim.countRenderedMessages()).toBe(50);
     expect(sep1.isConnected).toBe(true);
     expect(win.ChatRoomSep.ActiveElem).toBe(sep1);
-    expect(sim.renderedMessageIds()).toEqual(Array.from({ length: 50 }, (_, k) => `s-${30 + k}`));
+    expect(sim.renderedMessageIds()).toEqual(Array.from({ length: 50 }, (_, k) => `s-${50 + k}`));
 
     const sep2 = sim.addRoomSeparator('SecondRoom');
-    for (let i = 0; i < 70; i++) {
+    for (let i = 0; i < 75; i++) {
       sim.sendMessage({ sender: BOB_MEMBER_NUMBER, text: `second room ${i}`, msgId: `t-${i}` });
     }
     expect(sim.countRenderedMessages()).toBe(50);
     expect(sep2.isConnected).toBe(true);
     expect(win.ChatRoomSep.ActiveElem).toBe(sep2);
     expect(sep1.isConnected).toBe(false);
-    expect(sim.renderedMessageIds()).toEqual(Array.from({ length: 50 }, (_, k) => `t-${20 + k}`));
+    expect(sim.renderedMessageIds()).toEqual(Array.from({ length: 50 }, (_, k) => `t-${25 + k}`));
     expect(win.ChatRoomMessageGetById('s-70')).toBeTruthy();
   });
 });
@@ -337,11 +344,11 @@ describe('BCO built userscript - collapsed room separators', () => {
     const chatLog = doc.getElementById('TextAreaChatLog');
 
     const sep1 = sim.addRoomSeparator('FirstRoom');
-    for (let i = 0; i < 70; i++) {
+    for (let i = 0; i < 75; i++) {
       sim.sendMessage({ sender: ALICE_MEMBER_NUMBER, text: `first ${i}`, msgId: `f-${i}` });
     }
     expect(sim.countRenderedMessages()).toBe(50);
-    expect(sim.renderedMessageIds()).toEqual(Array.from({ length: 50 }, (_, k) => `f-${20 + k}`));
+    expect(sim.renderedMessageIds()).toEqual(Array.from({ length: 50 }, (_, k) => `f-${25 + k}`));
 
     const sep2 = sim.addRoomSeparator('SecondRoom');
     expect(sim.isSeparatorCollapsed(sep2)).toBe(false);
@@ -354,11 +361,11 @@ describe('BCO built userscript - collapsed room separators', () => {
     }
 
     // All 70 messages of the collapsed section are retained and hidden; the header count is exact.
-    // Protected messages do not consume the 50-message active window: 49 of the
-    // previous room's visible messages remain alongside the 70 hidden ones.
-    expect(sim.countRenderedMessages()).toBe(119);
+    // Protected messages do not consume the active window: the previous room's
+    // 50 visible messages remain alongside the 70 hidden ones.
+    expect(sim.countRenderedMessages()).toBe(120);
     expect(sim.hiddenRenderedMessages()).toHaveLength(70);
-    expect(sim.visibleRenderedMessages()).toHaveLength(49);
+    expect(sim.visibleRenderedMessages()).toHaveLength(50);
     expect(sim.separatorMessageCount(sep2)).toBe(70);
     expect(sim.separatorHeader(sep2).dataset.messages).toBe('70');
     expect(sim.separatorHeader(sep2).textContent).toContain('70');
@@ -366,7 +373,7 @@ describe('BCO built userscript - collapsed room separators', () => {
     expect(win.ChatRoomSep.ActiveElem).toBe(sep2);
     expect(sep1.isConnected).toBe(true);
     expect(sim.renderedMessageIds()).toEqual([
-      ...Array.from({ length: 49 }, (_, k) => `f-${21 + k}`),
+      ...Array.from({ length: 50 }, (_, k) => `f-${25 + k}`),
       ...Array.from({ length: 70 }, (_, k) => `t-${k}`),
     ]);
     // Nothing from the collapsed section was retired: the first message is still the active DOM node.
@@ -381,8 +388,8 @@ describe('BCO built userscript - collapsed room separators', () => {
     expect(sim.isSeparatorCollapsed(sep2)).toBe(false);
     expect(sim.separatorMessageCount(sep2)).toBe(0);
     expect(sim.hiddenRenderedMessages()).toHaveLength(0);
-    expect(sim.visibleRenderedMessages()).toHaveLength(120);
-    expect(sim.countRenderedMessages()).toBe(120);
+    expect(sim.visibleRenderedMessages()).toHaveLength(121);
+    expect(sim.countRenderedMessages()).toBe(121);
     expect(win.ChatRoomMessageGetById('tp-1').isConnected).toBe(true);
 
     // The next append trims the now-unprotected section back to the active limit.
@@ -406,68 +413,68 @@ describe('BCO built userscript - collapsed room separators', () => {
     const { window: win } = sim;
 
     const sepA = sim.addRoomSeparator('RoomA');
-    for (let i = 0; i < 30; i++) {
+    for (let i = 0; i < 55; i++) {
       sim.sendMessage({ sender: ALICE_MEMBER_NUMBER, text: `a ${i}`, msgId: `a-${i}` });
     }
     const sepB = sim.addRoomSeparator('RoomB');
-    for (let i = 0; i < 40; i++) {
+    for (let i = 0; i < 20; i++) {
       sim.sendMessage({ sender: BOB_MEMBER_NUMBER, text: `b ${i}`, msgId: `b-${i}` });
     }
-    // 70 messages exist: the oldest 20 of RoomA were retired.
+    // The first batch prune retires a-0..a-24; a-25..a-54 and b-0..b-19 remain.
     expect(sim.countRenderedMessages()).toBe(50);
-    expect(sim.renderedMessageIds()[0]).toBe('a-20');
-    expect(sim.renderedMessageIds()[49]).toBe('b-39');
+    expect(sim.renderedMessageIds()[0]).toBe('a-25');
+    expect(sim.renderedMessageIds()[49]).toBe('b-19');
     expect(sepA.isConnected).toBe(true);
     expect(sepB.isConnected).toBe(true);
 
-    // Collapse the older, non-active separator via its button. Only its own section (a-20..a-29) is hidden.
+    // Collapse the older, non-active separator via its button. Only its own section (a-25..a-54) is hidden.
     sepA.querySelector('.chat-room-sep-collapse').dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
     expect(sim.isSeparatorCollapsed(sepA)).toBe(true);
     expect(sim.hiddenRenderedMessages().map((el) => sim.msgIdOf(el))).toEqual(
-      Array.from({ length: 10 }, (_, k) => `a-${20 + k}`),
+      Array.from({ length: 30 }, (_, k) => `a-${25 + k}`),
     );
     expect(sim.isSeparatorCollapsed(sepB)).toBe(false);
     expect(win.ChatRoomSep.ActiveElem).toBe(sepB);
 
-    for (let i = 0; i < 60; i++) {
+    for (let i = 0; i < 55; i++) {
       sim.sendMessage({ sender: BOB_MEMBER_NUMBER, text: `c ${i}`, msgId: `c-${i}` });
     }
 
-    // The 10 protected RoomA messages do not consume RoomB's 50-message window.
+    // The 30 protected RoomA messages do not consume RoomB's active window.
     expect(sim.isSeparatorCollapsed(sepA)).toBe(true);
     expect(sepA.isConnected).toBe(true);
     expect(sepB.isConnected).toBe(true);
     expect(sim.hiddenRenderedMessages().map((el) => sim.msgIdOf(el))).toEqual(
-      Array.from({ length: 10 }, (_, k) => `a-${20 + k}`),
+      Array.from({ length: 30 }, (_, k) => `a-${25 + k}`),
     );
     const ids = sim.renderedMessageIds();
     expect(ids.filter((id) => id && id.startsWith('c-'))).toEqual(
-      Array.from({ length: 50 }, (_, k) => `c-${10 + k}`),
+      Array.from({ length: 50 }, (_, k) => `c-${5 + k}`),
     );
-    expect(ids).toHaveLength(60);
-    expect(win.ChatRoomMessageGetById('a-20').isConnected).toBe(true);
+    expect(ids).toHaveLength(80);
+    expect(win.ChatRoomMessageGetById('a-25').isConnected).toBe(true);
     expect(win.ChatRoomMessageGetById('b-0').isConnected).toBe(false);
     expect(win.ChatRoomMessageGetById('b-0')).toBeTruthy();
     expect(win.ChatRoomMessageGetById('c-0').isConnected).toBe(false);
-    expect(win.ChatRoomMessageGetById('c-9').isConnected).toBe(false);
-    expect(win.ChatRoomMessageGetById('c-10').isConnected).toBe(true);
+    expect(win.ChatRoomMessageGetById('c-4').isConnected).toBe(false);
+    expect(win.ChatRoomMessageGetById('c-5').isConnected).toBe(true);
 
-    // Uncollapsing RoomA reveals 10 more messages; nothing is pruned until the next append.
+    // Uncollapsing RoomA reveals 30 more messages; nothing is pruned until the next append.
     sepA.querySelector('.chat-room-sep-collapse').dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
     expect(sim.isSeparatorCollapsed(sepA)).toBe(false);
     expect(sim.hiddenRenderedMessages()).toHaveLength(0);
-    expect(sim.countRenderedMessages()).toBe(60);
+    expect(sim.countRenderedMessages()).toBe(80);
 
-    sim.sendMessage({ sender: BOB_MEMBER_NUMBER, text: 'c 60', msgId: 'c-60' });
+    sim.sendMessage({ sender: BOB_MEMBER_NUMBER, text: 'c 55', msgId: 'c-55' });
     expect(sim.countRenderedMessages()).toBe(50);
-    // 60 unprotected + 1 new = 61; the oldest 11 (10 RoomA messages and c-10) are archived.
+    // 80 unprotected + 1 new = 81; the oldest 31 (30 RoomA messages and c-5) are archived.
     expect(sim.renderedMessageIds()).toEqual(
-      Array.from({ length: 50 }, (_, k) => `c-${11 + k}`),
+      Array.from({ length: 50 }, (_, k) => `c-${6 + k}`),
     );
-    expect(win.ChatRoomMessageGetById('a-20').isConnected).toBe(false);
-    expect(win.ChatRoomMessageGetById('a-20')).toBeTruthy();
-    expect(win.ChatRoomMessageGetById('c-10').isConnected).toBe(false);
-    expect(win.ChatRoomMessageGetById('c-11').isConnected).toBe(true);
+    expect(win.ChatRoomMessageGetById('a-25').isConnected).toBe(false);
+    expect(win.ChatRoomMessageGetById('a-25')).toBeTruthy();
+    expect(win.ChatRoomMessageGetById('c-5').isConnected).toBe(false);
+    expect(win.ChatRoomMessageGetById('c-6').isConnected).toBe(true);
     expect(sim.capture.windowErrors).toEqual([]);
   });
 
@@ -507,14 +514,14 @@ describe('BCO built userscript - collapsed room separators', () => {
     expect(sim.hiddenRenderedMessages()).toHaveLength(70);
     expect(sim.visibleRenderedMessages()).toHaveLength(5);
 
-    for (let i = 5; i < 60; i++) {
+    for (let i = 5; i < 75; i++) {
       sim.sendMessage({ sender: ALICE_MEMBER_NUMBER, text: `b ${i}`, msgId: `b-${i}` });
     }
     // RoomB keeps its full 50-message active window; RoomA's 70 protected messages are extra.
     expect(sim.countRenderedMessages()).toBe(120);
     expect(sim.renderedMessageIds()).toEqual([
       ...Array.from({ length: 70 }, (_, k) => `a-${k}`),
-      ...Array.from({ length: 50 }, (_, k) => `b-${10 + k}`),
+      ...Array.from({ length: 50 }, (_, k) => `b-${25 + k}`),
     ]);
     expect(sim.visibleRenderedMessages()).toHaveLength(50);
     expect(sim.hiddenRenderedMessages()).toHaveLength(70);
@@ -524,8 +531,8 @@ describe('BCO built userscript - collapsed room separators', () => {
     expect(win.ChatRoomMessageGetById('a-69').isConnected).toBe(true);
     expect(win.ChatRoomMessageGetById('b-0').isConnected).toBe(false);
     expect(win.ChatRoomMessageGetById('b-0')).toBeTruthy();
-    expect(win.ChatRoomMessageGetById('b-10').isConnected).toBe(true);
-    expect(win.ChatRoomMessageGetById('b-59').isConnected).toBe(true);
+    expect(win.ChatRoomMessageGetById('b-25').isConnected).toBe(true);
+    expect(win.ChatRoomMessageGetById('b-74').isConnected).toBe(true);
     expect(sim.capture.windowErrors).toEqual([]);
   });
 });
@@ -539,7 +546,7 @@ describe('BCO built userscript - archived reply navigation', () => {
     for (let i = 0; i < 80; i++) {
       sim.sendMessage({ sender: ALICE_MEMBER_NUMBER, text: `navigate ${i}`, msgId: `n-${i}` });
     }
-    expect(sim.countRenderedMessages()).toBe(50);
+    expect(sim.countRenderedMessages()).toBe(55);
     expect(win.ChatRoomMessageGetById('n-10').isConnected).toBe(false);
 
     win.ChatRoomMessageSetReply('n-10');
@@ -558,8 +565,8 @@ describe('BCO built userscript - archived reply navigation', () => {
     expect(sim.msgIdOf(node)).toBe('n-10');
     expect(node.textContent).toContain('navigate 10');
     expect(chatLog.firstElementChild).toBe(node);
-    expect(sim.countRenderedMessages()).toBe(50);
-    expect(sim.renderedMessageIds()).toEqual(Array.from({ length: 50 }, (_, k) => `n-${30 + k}`));
+    expect(sim.countRenderedMessages()).toBe(55);
+    expect(sim.renderedMessageIds()).toEqual(Array.from({ length: 55 }, (_, k) => `n-${25 + k}`));
     // Exactly one temporary node was added: its own elements and nothing else.
     expect(sim.chatLogNodeCount() - nodeCountBefore).toBe(node.querySelectorAll('*').length + 1);
     // The game's own scroll function ran on a connected target, not on a detached record node.
@@ -572,13 +579,13 @@ describe('BCO built userscript - archived reply navigation', () => {
     expect(sim.restoredMessages()).toHaveLength(1);
     expect(sim.msgIdOf(sim.restoredMessages()[0])).toBe('n-11');
     expect(chatLog.firstElementChild).toBe(sim.restoredMessages()[0]);
-    expect(sim.countRenderedMessages()).toBe(50);
+    expect(sim.countRenderedMessages()).toBe(55);
 
     // The next normal chat append removes the temporary node before pruning, keeping the DOM bounded.
     sim.sendMessage({ sender: ALICE_MEMBER_NUMBER, text: 'navigate 80', msgId: 'n-80' });
     expect(sim.restoredMessages()).toHaveLength(0);
-    expect(sim.countRenderedMessages()).toBe(50);
-    expect(sim.renderedMessageIds()).toEqual(Array.from({ length: 50 }, (_, k) => `n-${31 + k}`));
+    expect(sim.countRenderedMessages()).toBe(56);
+    expect(sim.renderedMessageIds()).toEqual(Array.from({ length: 56 }, (_, k) => `n-${25 + k}`));
     expect(sim.capture.windowErrors).toEqual([]);
     expect(sim.capture.alerts).toEqual([]);
   });
@@ -611,7 +618,7 @@ describe('BCO built userscript - archived reply navigation', () => {
     const newScrolls = sim.state.scrollToReplyCalls.slice(scrollsBefore);
     expect(newScrolls.length).toBeGreaterThanOrEqual(1);
     expect(newScrolls[0]).toEqual({ connected: true, msgId: 'p-20' });
-    expect(sim.countRenderedMessages()).toBe(50);
+    expect(sim.countRenderedMessages()).toBe(56);
     expect(doc.getElementById('TextAreaChatLog').firstElementChild).toBe(restored[0]);
 
     // No restore when the reply target is gone from both the DOM and the bounded archive.
@@ -628,7 +635,7 @@ describe('BCO built userscript - archived reply navigation', () => {
   it('removes a restored message on dispose', async () => {
     const sim = track(await bootSim());
     const { window: win } = sim;
-    for (let i = 0; i < 70; i++) {
+    for (let i = 0; i < 75; i++) {
       sim.sendMessage({ sender: ALICE_MEMBER_NUMBER, text: `dispose ${i}`, msgId: `d-${i}` });
     }
     win.ChatRoomMessageSetReply('d-5');
@@ -639,6 +646,63 @@ describe('BCO built userscript - archived reply navigation', () => {
     win.BCO.dispose();
     expect(sim.restoredMessages()).toHaveLength(0);
     expect(sim.capture.windowErrors).toEqual([]);
+  });
+
+  it('rebinds archived reply navigation after PreserveChat=false recreates the chat wrapper', async () => {
+    const sim = track(await bootSim());
+    const { window: win, document: doc } = sim;
+    for (let i = 0; i < 60; i++) {
+      sim.sendMessage({ sender: ALICE_MEMBER_NUMBER, text: `before clear ${i}`, msgId: `bc-${i}` });
+    }
+    win.Player.ChatSettings.PreserveChat = false;
+    win.ChatRoomClearAllElements();
+    expect(doc.getElementById('chat-room-wrapper')).toBeNull();
+
+    // R135 recreates the wrapper and indicator on the next chat entry.
+    const wrapper = doc.createElement('div');
+    wrapper.id = 'chat-room-wrapper';
+    const chatDiv = doc.createElement('div');
+    chatDiv.id = 'chat-room-div';
+    const chatLog = doc.createElement('div');
+    chatLog.id = 'TextAreaChatLog';
+    chatLog.className = 'scroll-box';
+    chatLog.setAttribute('role', 'log');
+    const indicator = doc.createElement('div');
+    indicator.id = 'chat-room-reply-indicator';
+    indicator.hidden = true;
+    const indicatorButton = doc.createElement('button');
+    indicatorButton.id = 'chat-room-reply-indicator-text';
+    const label = doc.createElement('span');
+    label.className = 'button-label';
+    indicatorButton.appendChild(label);
+    indicator.appendChild(indicatorButton);
+    const bottom = doc.createElement('div');
+    bottom.id = 'chat-room-bot';
+    const input = doc.createElement('textarea');
+    input.id = 'InputChat';
+    bottom.appendChild(input);
+    chatDiv.append(chatLog, indicator, bottom);
+    wrapper.appendChild(chatDiv);
+    doc.body.appendChild(wrapper);
+
+    for (let i = 0; i < 80; i++) {
+      sim.sendMessage({ sender: ALICE_MEMBER_NUMBER, text: `after clear ${i}`, msgId: `ac-${i}` });
+    }
+    expect(sim.countRenderedMessages()).toBe(55);
+    expect(win.ChatRoomMessageGetById('ac-10').isConnected).toBe(false);
+    win.ChatRoomMessageSetReply('ac-10');
+    indicatorButton.dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
+
+    const restored = sim.restoredMessages();
+    expect(restored).toHaveLength(1);
+    expect(sim.msgIdOf(restored[0])).toBe('ac-10');
+    expect(restored[0].isConnected).toBe(true);
+    expect(sim.state.scrollToReplyCalls[sim.state.scrollToReplyCalls.length - 1]).toEqual({
+      connected: true,
+      msgId: 'ac-10',
+    });
+    expect(sim.capture.windowErrors).toEqual([]);
+    expect(sim.capture.alerts).toEqual([]);
   });
 });
 
@@ -831,8 +895,8 @@ describe('BCO built userscript - addon coexistence', () => {
       });
     }
 
-    expect(sim.countRenderedMessages()).toBe(50);
-    expect(sim.renderedMessageIds()).toEqual(Array.from({ length: 50 }, (_, k) => `c-${70 + k}`));
+    expect(sim.countRenderedMessages()).toBe(70);
+    expect(sim.renderedMessageIds()).toEqual(Array.from({ length: 70 }, (_, k) => `c-${50 + k}`));
     expect(counts.crabsDisplay).toBe(120);
     expect(counts.crabsMessage).toBe(120);
     expect(counts.bcxMessage).toBe(120);
@@ -1006,6 +1070,36 @@ describe('BCO built userscript - rendering, runtime and memory', () => {
     sim.flushRaf(48);
     await sim.sleep(20);
     expect(sim.rafPending()).toBe(0);
+  });
+
+  it('delegates chat input events synchronously when another addon hooks the handler', async () => {
+    const sim = track(createSim());
+    const { window: win, document: doc } = sim;
+    const addon = win.bcModSdk.registerMod({
+      name: 'InputSim',
+      fullName: 'Input hook compatibility simulation',
+      version: '1.0.0-sim',
+      repository: 'https://example.invalid/input-sim',
+    });
+    const order = [];
+    addon.hookFunction('ChatRoomChatInputChangeHandler', 10, (args, next) => {
+      order.push('addon');
+      return next(args);
+    });
+    sim.loadBco();
+    expect(await sim.waitForBco()).toBeTruthy();
+
+    const input = doc.getElementById('InputChat');
+    const before = sim.state.inputHandlerCalls;
+    input.value = 'hello addon';
+    input.dispatchEvent(new win.Event('input', { bubbles: true }));
+
+    // The external hook and the base handler both ran synchronously in the event.
+    expect(order).toEqual(['addon']);
+    expect(sim.state.inputHandlerCalls - before).toBe(1);
+    expect(input.value).toBe('hello addon');
+    expect(sim.rafPending()).toBe(0);
+    expect(bcoErrors(sim)).toEqual([]);
   });
 
   it('memoises fragmentText wrap results per font/text/width with a bounded cache', async () => {
@@ -1449,10 +1543,10 @@ describe('BCO built userscript - graceful failure and duplicate protection', () 
     for (let i = 0; i < 120; i++) {
       sim.sendMessage({ sender: BOB_MEMBER_NUMBER, text: `fallback ${i}`, msgId: `g-${i}` });
     }
-    expect(sim.countRenderedMessages()).toBe(50);
+    expect(sim.countRenderedMessages()).toBe(70);
     const ids = sim.renderedMessageIds();
-    expect(ids[0]).toBe('g-70');
-    expect(ids[49]).toBe('g-119');
+    expect(ids[0]).toBe('g-50');
+    expect(ids[69]).toBe('g-119');
 
     // Missing optional targets were skipped and recorded, not treated as fatal.
     expect(diag.diagnostics.counters['hooks.skipped'] || 0).toBeGreaterThan(0);
@@ -1492,11 +1586,11 @@ describe('BCO built userscript - graceful failure and duplicate protection', () 
     expect(sim.capture.alerts).toEqual([]);
 
     // Still functional after the rejected duplicate.
-    for (let i = 0; i < 60; i++) {
+    for (let i = 0; i < 75; i++) {
       sim.sendMessage({ sender: BOB_MEMBER_NUMBER, text: `dup ${i}`, msgId: `d-${i}` });
     }
     expect(sim.countRenderedMessages()).toBe(50);
-    expect(sim.renderedMessageIds()[49]).toBe('d-59');
+    expect(sim.renderedMessageIds()[49]).toBe('d-74');
   });
 
   it('reports disposed status and removes hooks after BCO.dispose()', async () => {

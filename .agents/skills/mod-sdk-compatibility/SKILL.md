@@ -20,17 +20,17 @@ Use this skill for any hook change, fast path or addon-compatibility question.
 ## BCO rules
 
 - One owner per target in `src/core/hooks.js` (`HOOK_POLICIES`). Never add a second hook for an owned target.
-- Every hook that can skip `next` must check `ctx.compat.isTargetExclusive(target)` first and call `next(args)` once when the result is not exactly `true` (including false, missing, throw).
+- Every hook that can skip or defer `next` must check `ctx.compat.isTargetExclusive(target)` first and call `next(args)` once when the result is not exactly `true` (including false, missing, throw). The chat input rAF coalescer defers `next`, so it is gated too; non-exclusive means every input event runs the chain synchronously.
 - The compatibility gate (`src/shared/addon-compat.js`) caches metadata and refreshes lazily at most once per `ADDON_COMPAT_REFRESH_MS`. Missing/malformed/throwing metadata means "not exclusive".
 - Preserve `this`, arguments, return values and base errors. Do not catch or change base errors.
-- Hooks that always call `next` do not need the gate; still keep their own errors swallowed where the game must not be affected.
+- Hooks that always call `next` do not need the gate; still keep their own errors swallowed where the game must not be affected. Production has 17 hooks; seven are gated (six skip fast paths plus the input coalescer deferral).
 - Do not add non-SDK game function replacements. Passive DOM listeners are allowed only where source proves the need, must be minimal and removed on dispose.
 - Dependency-injection ease: controllers accept optional `compat`; when absent in standalone unit tests, old fast paths stay active.
 
 ## What to test
 
 1. Gate unit tests with the real vendored SDK: no addon → exclusive; external hook before/after BCO, outer/inner/equal priority → not exclusive; external patch → not exclusive; removal/unload → exclusive after refresh; missing/throwing/malformed metadata → delegate; lazy refresh throttle; detached snapshot; dispose conservative.
-2. Built-artifact integration tests: external hooks on every fast-path target still execute (arguments, return, errors preserved); no-addon fast paths still work; late addon is seen after the refresh interval; dispose removes BCO hooks and leaves external hooks intact.
+2. Built-artifact integration tests: external hooks on every skip/defer target still execute (arguments, return, errors preserved); for `ChatRoomChatInputChangeHandler` the external hook and base run synchronously in the same event with no rAF scheduled; no-addon fast paths still work; late addon is seen after the refresh interval; dispose removes BCO hooks and leaves external hooks intact.
 3. No per-interaction `getPatchingInfo()` scan, no new timer/listener.
 
 ## Compatibility matrix

@@ -9,7 +9,7 @@
  * - relative markdown links resolve (AGENTS.md, AI/, .agents/skills/);
  * - backticked repository paths exist;
  * - current version facts match source/package/dist and CURRENT-STATE.md;
- * - no DRAFT marker remains in the v1.5/v1.5.1 live results.
+ * - no DRAFT marker remains in the v1.5/v1.5.1/v1.6 live results.
  *
  * Read-only: never edits files and never touches the runtime or dist.
  */
@@ -21,6 +21,8 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 const REQUIRED_SKILLS = [
   'performance-engineering',
+  'chat-performance',
+  'action-appearance-performance',
   'bc-source-analysis',
   'mod-sdk-compatibility',
   'cache-and-memory',
@@ -400,7 +402,7 @@ function checkVersionFacts() {
     }
   }
 
-  for (const report of ['benchmarks/v1.5-live-results.md', 'benchmarks/v1.5.1-live-results.md']) {
+  for (const report of ['benchmarks/v1.5-live-results.md', 'benchmarks/v1.5.1-live-results.md', 'benchmarks/v1.6-live-results.md']) {
     if (exists(report)) {
       const live = read(report);
       if (live.includes('STATUS: DRAFT')) fail(`${report} still contains a DRAFT marker`);

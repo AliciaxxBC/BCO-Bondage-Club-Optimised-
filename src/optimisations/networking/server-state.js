@@ -9,7 +9,14 @@
 
 import { readServerSendQueue } from '../../shared/server-queue.js';
 
-/** @param {any} win @returns {any[] | null} */
+/**
+ * Read the queue through the shared helper. No module-global queue reference
+ * is kept here, so different windows and controller lifetimes cannot share or
+ * observe stale state; the R135 lexical binding is resolved by the helper.
+ *
+ * @param {any} win
+ * @returns {any[] | null}
+ */
 export function readRateLimitQueue(win) {
   return readServerSendQueue(win);
 }

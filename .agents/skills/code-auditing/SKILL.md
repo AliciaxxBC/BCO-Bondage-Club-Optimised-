@@ -21,13 +21,13 @@ Review as if you are trying to find a reason not to release. Be independent of i
 
 ## Checks
 
-1. **Correctness:** item order, validation, refresh calls, return values, base errors, visuals, chat retention, replies, menus, protocol.
-2. **Equip responsiveness:** look for a new slowdown hidden behind a good menu benchmark. Check synchronous hook work, background image work during input (R135 `MustDraw` redraws), long tasks. Production v1.5.1 has no preview warm-up; confirm there is no `warmup` module, `DialogInventoryBuild` hook, warm-up listener or idle callback.
+1. **Correctness:** item order, validation, refresh calls, return values, base errors, visuals, chat retention, replies, menus, protocol. For v1.6 verify post-append batching: `ChatRoomAppendChat` calls `next` before pruning; active unprotected count stays 50–74 and is 50 at batch boundaries; collapsed sections are never pruned; an uncollapse caused by the append keeps that append's excess; no message loss/reorder/duplication; archive/reply/search still work.
+2. **Equip/chats responsiveness:** look for new slowdowns hidden behind a good microbenchmark. Check synchronous hook work, background work during input (R135 `MustDraw` redraws; `menu-preload` stops on timeout-only idle), long tasks. Production has no preview warm-up; confirm there is no `warmup` module, `DialogInventoryBuild` hook, warm-up listener or idle callback.
 3. **CPU:** slice budgets, polling/timers, allocations, scans, cache validation cost vs recomputation, monitor overhead.
 4. **Memory:** bounds, dummy allocation, cache estimates vs real memory, eviction, room/session scope, leaks.
 5. **Warm-up:** pause on interaction/busy/hidden/no-idle; stale cancellation; duplicate prevention; event-driven completion; no game cache mutation.
 6. **Cache invalidation:** inventory/appearance/asset/screen/room/addon/dispose; fresh copies; uncertainty falls back to base.
-7. **Addon compatibility:** every fast path gated; external hooks before/after BCO, outer/inner priority, patches, errors; no per-interaction scan.
+7. **Addon compatibility:** every skip/defer fast path gated (including the input coalescer); external hooks before/after BCO, outer/inner priority, patches, errors, synchronous input delegation; no per-interaction scan. Check the reply click listener is scoped to `#chat-room-reply-indicator` once available and removed on dispose.
 8. **SDK chaining:** one registration, `hookFunction` only, `this`/args/result/errors, missing targets, dispose removes hooks.
 9. **Queue:** order, 14/1200 ms rate limit, no duplicates/resends/timers/protocol changes.
 10. **Long session/lifecycle:** cleanup of timers/listeners/promises, re-init, accelerated memory tests, no progressive leak.

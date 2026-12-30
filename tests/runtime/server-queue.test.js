@@ -464,4 +464,17 @@ describe('runtime compatibility gate (external addon hooks)', () => {
     expect(invokeHook(callback, base)).toBeUndefined();
     expect(module.getStats()).toEqual({ hookRegistered: true, skipped: 2, basePumps: 1 });
   });
+
+  it('does not consult the compatibility gate when the queue is non-empty', () => {
+    const win = { ServerSendRateLimitQueue: [{ Message: 'Ping', args: [] }] };
+    const compat = { isTargetExclusive: vi.fn(() => true) };
+    const env = createFakeCtx(win, { compat });
+    const module = createRuntimeModule();
+    module.init(env.ctx);
+    const base = vi.fn(() => 'sent');
+
+    expect(invokeHook(env.hooks.ServerSendQueueProcess.callback, base)).toBe('sent');
+    expect(base).toHaveBeenCalledTimes(1);
+    expect(compat.isTargetExclusive).not.toHaveBeenCalled();
+  });
 });

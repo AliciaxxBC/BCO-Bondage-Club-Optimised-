@@ -122,12 +122,12 @@ function createEnv(options = {}) {
     diagnostics,
     errors,
     order,
-    nextIdle() {
+    nextIdle(deadline = { didTimeout: false, timeRemaining: () => 50 }) {
       const first = idleCallbacks.entries().next().value;
       if (!first) throw new Error('no idle callback scheduled');
       const [id, entry] = first;
       idleCallbacks.delete(id);
-      entry.cb({ didTimeout: false, timeRemaining: () => 50 });
+      entry.cb(deadline);
       return { id, ...entry };
     },
     nextTimer() {
@@ -268,6 +268,110 @@ describe('menu-preload scheduling', () => {
     expect(env.errors).toEqual([]);
     // The frozen target list is not mutated by the controller.
     expect(MENU_PREFETCH_TARGETS).toHaveLength(11);
+  });
+
+  it('stops without prefetching when requestIdleCallback reports didTimeout (no genuine idle)', async () => {
+    const env = createEnv({ ready: 'resolved' });
+    const module = createMenuPreloadModule();
+    module.init(env.ctx);
+    await flushMicrotasks();
+
+    expect(env.idleCallbacks.size).toBe(1);
+    env.nextIdle({ didTimeout: true, timeRemaining: () => 0 });
+
+    expect(env.win.TextPrefetch).not.toHaveBeenCalled();
+    expect(env.win.TextPrefetchFile).not.toHaveBeenCalled();
+    expect(env.idleCallbacks.size).toBe(0);
+    expect(env.timers.size).toBe(0);
+    expect(env.win.requestIdleCallback).toHaveBeenCalledTimes(1);
+    expect(module.getStats()).toEqual({
+      started: true,
+      finished: true,
+      unavailable: false,
+      prefetched: 0,
+      deferred: 1,
+      errors: 0,
+      remaining: 0,
+    });
+  });
+
+  it('stops the remaining queue when a later idle callback reports didTimeout', async () => {
+    const env = createEnv({ ready: 'resolved' });
+    const module = createMenuPreloadModule();
+    module.init(env.ctx);
+    await flushMicrotasks();
+
+    env.nextIdle();
+    env.nextIdle();
+    expect(env.order).toEqual(EXPECTED_ORDER.slice(0, 2));
+    expect(env.idleCallbacks.size).toBe(1);
+
+    env.nextIdle({ didTimeout: true, timeRemaining: () => 0 });
+
+    expect(env.order).toEqual(EXPECTED_ORDER.slice(0, 2));
+    expect(env.win.TextPrefetch).toHaveBeenCalledTimes(2);
+    expect(env.win.TextPrefetchFile).not.toHaveBeenCalled();
+    expect(env.idleCallbacks.size).toBe(0);
+    expect(env.timers.size).toBe(0);
+    expect(module.getStats()).toEqual({
+      started: true,
+      finished: true,
+      unavailable: false,
+      prefetched: 2,
+      deferred: 1,
+      errors: 0,
+      remaining: 0,
+    });
+  });
+
+  it('treats a missing idle deadline as no genuine idle and does not prefetch', async () => {
+    const env = createEnv({ ready: 'resolved' });
+    const module = createMenuPreloadModule();
+    module.init(env.ctx);
+    await flushMicrotasks();
+
+    const [id, entry] = env.idleCallbacks.entries().next().value;
+    env.idleCallbacks.delete(id);
+    entry.cb(undefined);
+
+    expect(env.win.TextPrefetch).not.toHaveBeenCalled();
+    expect(env.win.TextPrefetchFile).not.toHaveBeenCalled();
+    expect(env.idleCallbacks.size).toBe(0);
+    expect(env.timers.size).toBe(0);
+    expect(module.getStats()).toMatchObject({
+      finished: true,
+      prefetched: 0,
+      deferred: 1,
+      errors: 0,
+      remaining: 0,
+    });
+  });
+
+  it('allows a fresh init to preload again after a didTimeout stop', async () => {
+    const env = createEnv({ ready: 'resolved' });
+    const module = createMenuPreloadModule();
+    module.init(env.ctx);
+    await flushMicrotasks();
+
+    env.nextIdle({ didTimeout: true, timeRemaining: () => 0 });
+    expect(env.win.TextPrefetch).not.toHaveBeenCalled();
+
+    module.init(env.ctx);
+    await flushMicrotasks();
+    expect(env.idleCallbacks.size).toBe(1);
+    expect(env.win.requestIdleCallback).toHaveBeenCalledTimes(2);
+
+    runAllIdle(env, 11);
+    expect(env.order).toEqual(EXPECTED_ORDER);
+    expect(module.getStats()).toEqual({
+      started: true,
+      finished: true,
+      unavailable: false,
+      prefetched: 11,
+      deferred: 0,
+      errors: 0,
+      remaining: 0,
+    });
   });
 
   it('uses a single start delay timer and timer steps when no load promise or idle API exists', () => {

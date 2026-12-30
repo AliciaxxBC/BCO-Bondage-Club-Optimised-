@@ -173,6 +173,31 @@ describe('createMessageArchive', () => {
     expect(archive.evicted).toBe(1);
   });
 
+  it('stores a freshly extracted normalised record without a second copy', () => {
+    const archive = createMessageArchive({ limit: 2 });
+    const extracted = {
+      msgId: 'x-1',
+      className: 'ChatMessage ChatMessageChat',
+      sender: null,
+      target: null,
+      time: '09:00',
+      name: 'Alice',
+      content: 'hello',
+    };
+    expect(archive.putExtracted(null)).toBe(0);
+    expect(archive.putExtracted(undefined)).toBe(0);
+    expect(archive.putExtracted('text')).toBe(0);
+    expect(archive.putExtracted(extracted)).toBe(0);
+    expect(archive.putExtracted(record('x-2'))).toBe(0);
+    expect(archive.putExtracted(record('x-3'))).toBe(1);
+
+    expect(archive.size).toBe(2);
+    expect(archive.evicted).toBe(1);
+    expect(archive.get('x-1')).toBeNull();
+    expect(archive.get('x-2')).toEqual(record('x-2'));
+    expect(archive.get('x-3')).toEqual(record('x-3'));
+  });
+
   it('sanitises invalid limits', () => {
     expect(createMessageArchive({ limit: 0 }).limit).toBe(300);
     expect(createMessageArchive({ limit: -5 }).limit).toBe(300);

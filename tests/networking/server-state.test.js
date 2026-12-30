@@ -24,6 +24,17 @@ describe('networking server-state helpers', () => {
     expect(readRateLimitQueue(exotic)).toBeNull();
   });
 
+  it('follows a replaced window queue and ignores a later non-array value', () => {
+    const first = [];
+    const second = [{ Message: 'B' }];
+    const win = { ServerSendRateLimitQueue: first };
+    expect(readRateLimitQueue(win)).toBe(first);
+    win.ServerSendRateLimitQueue = second;
+    expect(readRateLimitQueue(win)).toBe(second);
+    win.ServerSendRateLimitQueue = { length: 0 };
+    expect(readRateLimitQueue(win)).toBeNull();
+  });
+
   it('reads a positive numeric rate limit and ignores invalid values', () => {
     expect(readRateLimit({ ServerSendRateLimit: 14 })).toBe(14);
     expect(readRateLimit({ ServerSendRateLimit: 0 })).toBeNull();

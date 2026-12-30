@@ -36,8 +36,8 @@ Required userscript metadata from `scripts/build.mjs`/`scripts/verify-dist.mjs`:
 
 Update with accurate final values:
 - `AI/CURRENT-STATE.md` (version, artifact bytes/hash, test counts, benchmark summary, commit reference),
-- `PROGRESS.md` (detailed v1.5 history),
-- `README.md`, `QUICKSTART.md`, `ARCHITECTURE-MAP.md`, `docs/INTEGRATION-CONTRACT.md`, current contract (`docs/V15-CONTRACT.md`),
+- `PROGRESS.md` (release history),
+- `README.md`, `QUICKSTART.md`, `ARCHITECTURE-MAP.md`, `docs/INTEGRATION-CONTRACT.md`, current contract (`docs/V16-CONTRACT.md`),
 - affected `AI/` maps, skills, workflows,
 - `benchmarks/methodology.md` and the new versioned final benchmark reports (do not overwrite historical reports),
 - `AI/TASK-HANDOFF.md` cleared when complete.
@@ -51,10 +51,8 @@ node scripts/build.mjs
 npm run check                 # build + full Vitest + verify-dist
 node scripts/verify-dist.mjs
 node scripts/check-ai-infra.js
+BCO_V16_VARIANTS='plain=none;v1.2=git:cf895db;v1.5.1=git:ab4b1a3;candidate=file:dist/bco.user.js' BCO_V16_CHAT_SAMPLES=24 BCO_V16_WRAP_ROUNDS=8 BCO_V16_ACTION_SAMPLES=12 BCO_V16_GAP_MS=250 BCO_V16_OUT=benchmarks/v1.6-live-raw.json node scripts/benchmark-live-v16.mjs
 node scripts/benchmark-v15.mjs
-BCO_V14_GIT_REF=cf895db BCO_V15_LIVE_OUT=benchmarks/v1.5.1-live-raw.json node scripts/benchmark-live-v15.mjs
-npm run benchmark:browser
-node --expose-gc scripts/benchmark.mjs
 ```
 
 - All checks must pass; no weakened tests or hidden failures.

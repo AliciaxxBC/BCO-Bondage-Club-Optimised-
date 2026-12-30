@@ -34,7 +34,8 @@ function createLayoutChatLog() {
   });
   Object.defineProperty(chatLog, 'scrollTop', {
     configurable: true,
-    get: () => scrollState.top,
+    // Like a real browser, reading scrollTop clamps to the current content.
+    get: () => Math.min(scrollState.top, maxScroll()),
     set: (value) => {
       const n = Number(value);
       scrollState.top = Math.min(Math.max(Number.isFinite(n) ? n : 0, 0), maxScroll());
@@ -438,19 +439,23 @@ describe('chat retention module', () => {
     const sim = createSim();
     installModule();
 
-    for (let i = 1; i <= 130; i += 1) sim.displayMessage(data(i));
-    // Retired: m-1..m-80. Archive limit 300 keeps all of them.
+    for (let i = 1; i <= 150; i += 1) sim.displayMessage(data(i));
+    // A prune batch at m-150 retired m-1..m-100. The archive keeps all of them.
     const archived = window.ChatRoomMessageGetById('m-40');
     expect(archived).not.toBeNull();
     expect(archived.isConnected).toBe(false);
 
-    const replyMessage = sim.displayMessage(data(131, { replyTo: 'm-40' }));
+    const replyMessage = sim.displayMessage(data(151, { replyTo: 'm-40' }));
 
     const reply = replyMessage.querySelector('.chat-room-message-reply');
     expect(reply).not.toBeNull();
     expect(reply.textContent).toBe('Alice: message m-40');
-    expect(renderedIds(sim.currentLog())).toHaveLength(50);
-    expect(renderedIds(sim.currentLog()).at(-1)).toBe('m-131');
+    // One message after a batch prune can sit above the target window until the
+    // next batch threshold; the rendered log stays bounded by limit + batch - 1.
+    const rendered = renderedIds(sim.currentLog());
+    expect(rendered).toHaveLength(51);
+    expect(rendered.length).toBeLessThan(BCO_LIMITS.CHAT_ACTIVE_MESSAGES + BCO_LIMITS.CHAT_PRUNE_BATCH_MESSAGES);
+    expect(rendered.at(-1)).toBe('m-151');
   });
 
   it('resets the archive when the chat log element is replaced', () => {
@@ -488,16 +493,18 @@ describe('chat retention module', () => {
     for (let i = 41; i <= 70; i += 1) sim.displayMessage(data(i));
 
     const log = sim.currentLog();
-    // Newest 50 messages are m-21..m-70; both separators are kept because sepA still has messages.
-    expect(renderedIds(log)).toEqual(Array.from({ length: 50 }, (_, k) => `m-${21 + k}`));
+    // No prune batch has triggered yet (threshold is 50 + 25), so all messages
+    // and both separators are still rendered.
+    expect(renderedIds(log)).toEqual(Array.from({ length: 70 }, (_, k) => `m-${1 + k}`));
     expect(sepA.isConnected).toBe(true);
     expect(sepB.isConnected).toBe(true);
     expect(window.ChatRoomSep.ActiveElem).toBe(sepB);
 
-    for (let i = 71; i <= 90; i += 1) sim.displayMessage(data(i));
+    for (let i = 71; i <= 100; i += 1) sim.displayMessage(data(i));
 
-    // All messages under sepA are now retired, so the non-active sepA is retired too.
-    expect(renderedIds(log)).toEqual(Array.from({ length: 50 }, (_, k) => `m-${41 + k}`));
+    // Prune batches at m-75 and m-100 retire all messages under sepA, so the
+    // non-active sepA is retired too; sepB stays active and the window is 50.
+    expect(renderedIds(log)).toEqual(Array.from({ length: 50 }, (_, k) => `m-${51 + k}`));
     expect(sepA.isConnected).toBe(false);
     expect(sepB.isConnected).toBe(true);
     expect(window.ChatRoomSep.ActiveElem).toBe(sepB);
@@ -765,7 +772,7 @@ describe('chat retention module', () => {
     };
 
     const created = [];
-    for (let i = 1; i <= 60; i += 1) {
+    for (let i = 1; i <= 100; i += 1) {
       created.push(window.ChatRoomMessageDisplay(data(i)));
     }
 
@@ -774,19 +781,19 @@ describe('chat retention module', () => {
       (el) => el.classList.contains('ChatMessage') && !el.classList.contains('chat-room-sep'),
     );
     expect(rendered).toHaveLength(50);
-    expect(outerDisplayCalls).toBe(60);
-    expect(outerAppendCalls).toBe(60);
+    expect(outerDisplayCalls).toBe(100);
+    expect(outerAppendCalls).toBe(100);
     // Every visible message received CRABS post-processing, including the newest one.
     expect(rendered.every((el) => el.classList.contains('CRABS_mention_highlight'))).toBe(true);
-    expect(log.lastElementChild).toBe(created[59]);
+    expect(log.lastElementChild).toBe(created[99]);
     expect(log.lastElementChild.classList.contains('CRABS_mention_highlight')).toBe(true);
-    // The music-style lastElementChild check after each append passed for all 60 messages.
-    expect(sim.state.lastChildChecks).toHaveLength(60);
+    // The music-style lastElementChild check after each append passed for all 100 messages.
+    expect(sim.state.lastChildChecks).toHaveLength(100);
     expect(sim.state.lastChildChecks.every(Boolean)).toBe(true);
     // Archived messages were processed before retirement and were not modified afterwards.
     const archived = window.ChatRoomMessageGetById('m-1');
     expect(archived.classList.contains('CRABS_mention_highlight')).toBe(true);
-    expect(mod.getStats().archiveSize).toBe(10);
+    expect(mod.getStats().archiveSize).toBe(50);
   });
 
   it('never mutates message elements or message data', () => {
@@ -1127,6 +1134,45 @@ describe('chat retention v1.1 - archived reply navigation and search', () => {
     expect(diagnostics.error).toHaveLength(0);
   });
 
+  it('rebinds the reply listener after chat clear recreates the indicator element', () => {
+    const sim = createSim();
+    const { mod, disposers } = installModule({ activeLimit: 2, archiveLimit: 10 });
+
+    const input = document.createElement('textarea');
+    input.id = 'InputChat';
+    document.body.appendChild(input);
+    window.ChatRoomMessageGetReplyId = () => input.getAttribute('reply-id');
+
+    const makeIndicator = () => {
+      const indicator = document.createElement('div');
+      indicator.id = 'chat-room-reply-indicator';
+      const button = document.createElement('button');
+      button.id = 'chat-room-reply-indicator-text';
+      indicator.appendChild(button);
+      document.body.appendChild(indicator);
+      button.addEventListener('click', () => {
+        const found = document.querySelector(`#TextAreaChatLog [msgid="${input.getAttribute('reply-id')}"]`);
+        const msg = found ? found.parentElement : null;
+        if (msg) window.ChatRoomScrollToReplyID(msg);
+      });
+      return { indicator, button };
+    };
+
+    const first = makeIndicator();
+    for (let i = 1; i <= 4; i += 1) sim.displayMessage(data(i));
+    first.indicator.remove();
+    window.ChatRoomClearAllElements();
+
+    // The game recreated the wrapper/indicator; the next append must bind the new one.
+    const second = makeIndicator();
+    sim.displayMessage(data(5));
+    input.setAttribute('reply-id', 'm-1');
+    second.button.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    expect(mod.getStats().restored).toBe(1);
+    expect(sim.currentLog().querySelector('[data-bco-restored="true"]')).toBeTruthy();
+    disposers[0]();
+  });
+
   it('removes the restored message on its single bounded timeout and clears the timer on removal', () => {
     const sim = createSim();
     const originalSetTimeout = window.setTimeout;
@@ -1413,5 +1459,214 @@ describe('chat retention v1.2 - pure-log shortcut, invalidation and extraction',
     plain.className = 'ChatMessage ChatMessageSystem';
     plain.textContent = 'system text';
     expect(extractRecord(plain)).toMatchObject({ msgId: null, name: null, content: null });
+  });
+});
+
+describe('chat retention v1.6 - expanded leading separator shortcut', () => {
+  it('keeps one expanded leading separator and bounds the active window across many appends', () => {
+    const sim = createSim();
+    const { mod } = installModule({ activeLimit: 5, archiveLimit: 20 });
+    const log = sim.currentLog();
+
+    const sep = sim.addSeparator('Room', true);
+    for (let i = 1; i <= 5; i += 1) sim.displayMessage(data(i));
+    // The fifth message fills the window below the limit and caches the shape.
+    expect(renderedIds(log)).toEqual(['m-1', 'm-2', 'm-3', 'm-4', 'm-5']);
+    expect(log.children).toHaveLength(6);
+
+    for (let i = 6; i <= 40; i += 1) sim.displayMessage(data(i));
+
+    expect(renderedIds(log)).toEqual(['m-36', 'm-37', 'm-38', 'm-39', 'm-40']);
+    expect(sep.isConnected).toBe(true);
+    expect(log.firstElementChild).toBe(sep);
+    expect(log.children).toHaveLength(6);
+    expect(mod.getStats().activeRendered).toBe(5);
+    expect(mod.getStats().appended).toBe(40);
+    expect(mod.getStats().retired).toBe(35);
+    expect(mod.getStats().separatorsRetired).toBe(0);
+    expect(mod.getStats().archiveSize).toBe(20);
+    expect(mod.getStats().pruningDisabled).toBe(false);
+
+    // Archived messages are still reachable and searchable after fast-path pruning.
+    expect(window.ChatRoomMessageGetById('m-16')).not.toBeNull();
+    expect(window.ChatRoomMessageGetById('m-15')).toBeNull();
+    expect(mod.publicApi.searchChat('message m-36')[0]).toMatchObject({ msgId: 'm-36', archived: false });
+    expect(sim.state.lastChildChecks.every(Boolean)).toBe(true);
+  });
+
+  it('falls back when the leading separator is collapsed and trims after uncollapse', () => {
+    const sim = createSim();
+    const { mod, diagnostics } = installModule({ activeLimit: 3, archiveLimit: 20 });
+    const log = sim.currentLog();
+    const sep = sim.addSeparator('Room', true);
+
+    for (let i = 1; i <= 3; i += 1) sim.displayMessage(data(i));
+    expect(renderedIds(log)).toEqual(['m-1', 'm-2', 'm-3']);
+
+    sim.collapseSep(sep);
+    sim.displayMessage(data(4));
+    expect(renderedIds(log)).toEqual(['m-1', 'm-2', 'm-3', 'm-4']);
+    expect(sep.querySelector('.chat-room-sep-header').dataset.messages).toBe('1');
+    expect(mod.getStats().retired).toBe(0);
+
+    sim.uncollapseSep(sep);
+    sim.displayMessage(data(5));
+    // General path handles the uncollapsed excess of two messages.
+    expect(renderedIds(log)).toEqual(['m-3', 'm-4', 'm-5']);
+    expect(log.firstElementChild).toBe(sep);
+    expect(log.children).toHaveLength(4);
+    expect(sep.querySelector('.chat-room-sep-header').dataset.messages).toBe('');
+    expect(mod.getStats().retired).toBe(2);
+    expect(mod.getStats().archiveSize).toBe(2);
+    expect(diagnostics.error).toHaveLength(0);
+
+    // The shortcut is re-established for later appends.
+    for (let i = 6; i <= 9; i += 1) sim.displayMessage(data(i));
+    expect(renderedIds(log)).toEqual(['m-7', 'm-8', 'm-9']);
+    expect(log.firstElementChild).toBe(sep);
+    expect(diagnostics.error).toHaveLength(0);
+  });
+
+  it('falls back cleanly when the cached separator or its collapse control is replaced', () => {
+    const sim = createSim();
+    const { mod, diagnostics } = installModule({ activeLimit: 3, archiveLimit: 20 });
+    const log = sim.currentLog();
+    const sep = sim.addSeparator('Room', true);
+
+    for (let i = 1; i <= 3; i += 1) sim.displayMessage(data(i));
+    expect(renderedIds(log)).toEqual(['m-1', 'm-2', 'm-3']);
+
+    // Replace the collapse control: the cached button is detached.
+    const oldButton = sep.querySelector('.chat-room-sep-collapse');
+    const newButton = document.createElement('button');
+    newButton.className = 'chat-room-sep-collapse';
+    newButton.setAttribute('aria-expanded', 'true');
+    oldButton.replaceWith(newButton);
+
+    sim.displayMessage(data(4));
+    expect(renderedIds(log)).toEqual(['m-2', 'm-3', 'm-4']);
+    expect(log.firstElementChild).toBe(sep);
+    expect(mod.getStats().retired).toBe(1);
+
+    // Replace the separator itself with a new expanded separator.
+    const newSep = document.createElement('div');
+    newSep.className = 'ChatMessage ChatMessageAction chat-room-sep';
+    newSep.innerHTML =
+      '<div class="chat-room-sep-div"><button class="chat-room-sep-collapse" aria-expanded="true"></button>' +
+      '<button class="chat-room-sep-header" data-room="New">New</button></div>';
+    log.replaceChild(newSep, sep);
+    window.ChatRoomSep.ActiveElem = newSep;
+
+    sim.displayMessage(data(5));
+    expect(renderedIds(log)).toEqual(['m-3', 'm-4', 'm-5']);
+    expect(log.firstElementChild).toBe(newSep);
+    expect(log.children).toHaveLength(4);
+    expect(mod.getStats().retired).toBe(2);
+    expect(diagnostics.error).toHaveLength(0);
+  });
+
+  it('keeps a leading active separator at activeLimit 1 and retires a non-active orphan separator', () => {
+    const activeSim = createSim();
+    installModule({ activeLimit: 1, archiveLimit: 10 });
+    const activeLog = activeSim.currentLog();
+    const activeSep = activeSim.addSeparator('Active', true);
+    activeSim.displayMessage(data(1));
+    activeSim.displayMessage(data(2));
+    activeSim.displayMessage(data(3));
+    expect(renderedIds(activeLog)).toEqual(['m-3']);
+    expect(activeLog.firstElementChild).toBe(activeSep);
+    expect(activeSep.isConnected).toBe(true);
+    expect(activeLog.children).toHaveLength(2);
+
+    // Fresh simulation for a non-active leading separator.
+    const oldSim = createSim();
+    const { mod } = installModule({ activeLimit: 1, archiveLimit: 10 });
+    const oldLog = oldSim.currentLog();
+    const oldSep = oldSim.addSeparator('Old', false);
+    oldSim.displayMessage(data(1));
+    oldSim.displayMessage(data(2));
+    expect(renderedIds(oldLog)).toEqual(['m-2']);
+    expect(oldSep.isConnected).toBe(false);
+    expect(oldLog.firstElementChild.textContent).toContain('m-2');
+    expect(mod.getStats().separatorsRetired).toBe(1);
+    expect(window.ChatRoomMessageGetById('m-1')).not.toBeNull();
+  });
+
+  it('notes archive size only when it changes instead of on every retired message', () => {
+    const sim = createSim();
+    const { diagnostics } = installModule();
+    for (let i = 1; i <= 500; i += 1) sim.displayMessage(data(i));
+    const sizeNotes = diagnostics.note.filter((entry) => entry.n === 'chat.archiveSize');
+    // Prunes retire batches of 25, so archive size changes only at batch
+    // boundaries until the archive is full (300 / 25 = 12 changes).
+    expect(sizeNotes).toHaveLength(
+      1 + Math.ceil(BCO_LIMITS.CHAT_ARCHIVE_ENTRIES / BCO_LIMITS.CHAT_PRUNE_BATCH_MESSAGES),
+    );
+    for (let i = 1; i < sizeNotes.length; i += 1) {
+      expect(sizeNotes[i].v).toBeGreaterThan(sizeNotes[i - 1].v);
+    }
+    expect(sizeNotes[sizeNotes.length - 1]).toEqual({ n: 'chat.archiveSize', v: 300 });
+  });
+
+  it('prunes in batches while keeping the active window and archive bounded', () => {
+    const sim = createSim();
+    const { mod } = installModule();
+    const log = sim.currentLog();
+
+    for (let i = 1; i <= BCO_LIMITS.CHAT_ACTIVE_MESSAGES; i += 1) sim.displayMessage(data(i));
+    expect(renderedIds(log)).toHaveLength(BCO_LIMITS.CHAT_ACTIVE_MESSAGES);
+    expect(mod.getStats().retired).toBe(0);
+
+    // Below the batch threshold nothing is removed, so ordinary messages do
+    // not invalidate the chat layout.
+    for (let i = 51; i < BCO_LIMITS.CHAT_ACTIVE_MESSAGES + BCO_LIMITS.CHAT_PRUNE_BATCH_MESSAGES; i += 1) {
+      sim.displayMessage(data(i));
+      expect(mod.getStats().retired).toBe(0);
+    }
+    expect(renderedIds(log)).toHaveLength(
+      BCO_LIMITS.CHAT_ACTIVE_MESSAGES + BCO_LIMITS.CHAT_PRUNE_BATCH_MESSAGES - 1,
+    );
+
+    // The threshold append retires one full batch and returns to the active limit.
+    sim.displayMessage(data(BCO_LIMITS.CHAT_ACTIVE_MESSAGES + BCO_LIMITS.CHAT_PRUNE_BATCH_MESSAGES));
+    expect(renderedIds(log)).toHaveLength(BCO_LIMITS.CHAT_ACTIVE_MESSAGES);
+    expect(renderedIds(log)[0]).toBe(
+      `m-${1 + BCO_LIMITS.CHAT_PRUNE_BATCH_MESSAGES}`,
+    );
+    expect(mod.getStats().retired).toBe(BCO_LIMITS.CHAT_PRUNE_BATCH_MESSAGES);
+    expect(mod.getStats().archiveSize).toBe(BCO_LIMITS.CHAT_PRUNE_BATCH_MESSAGES);
+  });
+
+  it('keeps addon wrappers and falls back when the leading-separator shape changes', () => {
+    const sim = createSim();
+    const { mod } = installModule({ activeLimit: 3, archiveLimit: 20 });
+    const log = sim.currentLog();
+    const sep = sim.addSeparator('Room', true);
+
+    for (let i = 1; i <= 3; i += 1) sim.displayMessage(data(i));
+    const wrapper = document.createElement('div');
+    wrapper.className = 'CRABS_wrapper addon-wrapper';
+    log.appendChild(wrapper);
+
+    sim.displayMessage(data(4));
+    expect(wrapper.isConnected).toBe(true);
+    expect(wrapper.parentNode).toBe(log);
+    expect(renderedIds(log)).toEqual(['m-2', 'm-3', 'm-4']);
+    expect(sep.isConnected).toBe(true);
+
+    for (let i = 5; i <= 8; i += 1) sim.displayMessage(data(i));
+    expect(wrapper.isConnected).toBe(true);
+    expect(renderedIds(log)).toEqual(['m-6', 'm-7', 'm-8']);
+    expect(mod.getStats().activeRendered).toBe(3);
+    expect(mod.getStats().retired).toBe(5);
+    expect(sim.state.lastChildChecks.every(Boolean)).toBe(true);
+  });
+
+  it('normalises empty extracted name and content to null for the fast archive path', () => {
+    const empty = document.createElement('div');
+    empty.className = 'ChatMessage ChatMessageChat';
+    empty.innerHTML =
+      '<button class="ChatMessageName"></button><span class="chat-room-message-content" msgid="empty-1"></span>';
+    expect(extractRecord(empty)).toMatchObject({ msgId: 'empty-1', name: null, content: null });
   });
 });

@@ -591,9 +591,9 @@ describe('menu-cache module integration through hooks', () => {
         estimatedBytes: 0,
       },
       inventorySort: { fastSorts: 0, delegated: 1 },
-      replaceAppearance: { fastPathHits: 0, baseCalls: 2, estimatedBytes: expect.any(Number) },
+      // No snapshot bookkeeping while an external hook owns the target.
+      replaceAppearance: { fastPathHits: 0, baseCalls: 2, estimatedBytes: 0 },
     });
-    expect(module.getStats().replaceAppearance.estimatedBytes).toBeGreaterThan(0);
     expect(env.errors).toEqual([]);
   });
 });

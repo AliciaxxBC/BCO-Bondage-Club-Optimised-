@@ -201,6 +201,27 @@ describe('rendering module', () => {
     expect(module.getStats().hookRegistered).toBe(true);
   });
 
+  it('passes ctx.compat to the coalescer and delegates synchronously when not exclusive', () => {
+    const env = createFakeCtx();
+    env.ctx.compat = { isTargetExclusive: vi.fn(() => false) };
+    const module = createRenderingModule();
+    module.init(env.ctx);
+
+    const hook = env.hooks.ChatRoomChatInputChangeHandler;
+    const textarea = { id: 'InputChat', value: 'abc' };
+    const base = vi.fn(() => 'sync');
+    const invoke = (event) => {
+      const next = (nextArgs) => base.call(textarea, nextArgs);
+      return hook.callback.call(textarea, [event], next);
+    };
+
+    expect(invoke({ type: 'input', marker: 1 })).toBe('sync');
+    expect(invoke({ type: 'input', marker: 2 })).toBe('sync');
+    expect(base).toHaveBeenCalledTimes(2);
+    expect(env.frames.size).toBe(0);
+    expect(env.ctx.compat.isTargetExclusive).toHaveBeenCalledWith('ChatRoomChatInputChangeHandler');
+  });
+
   it('does not throw when the hook manager throws during init', () => {
     const env = createFakeCtx();
     env.ctx.hook.mockImplementation(() => {

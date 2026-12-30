@@ -4,7 +4,7 @@
  * This file is owned by the lead integrator. Modules may import it read-only.
  * `BCO_VERSION` must match package.json (scripts/build.mjs enforces this).
  */
-export const BCO_VERSION = '1.5.1';
+export const BCO_VERSION = '1.6.0';
 export const BCO_NAME = 'BCO';
 export const BCO_FULL_NAME = 'Bondage Club Optimised';
 export const BCO_REPOSITORY = 'https://github.com/AliciaxxBC/BCO-Bondage-Club-Optimised-';
@@ -36,8 +36,15 @@ export const BCO_MATCH_PATTERNS = Object.freeze([
  * Hard bounds used by optimisation modules. Keep every long-lived cache bounded.
  */
 export const BCO_LIMITS = Object.freeze({
-  /** Maximum number of dialogue/system messages kept as rendered DOM entries. */
+  /** Maximum number of dialogue/system messages kept as rendered DOM entries after a prune. */
   CHAT_ACTIVE_MESSAGES: 50,
+  /**
+   * Number of excess rendered messages that triggers one prune. Batching DOM
+   * removals avoids an extra browser layout after every single chat message.
+   * The rendered log therefore holds between CHAT_ACTIVE_MESSAGES and
+   * CHAT_ACTIVE_MESSAGES + CHAT_PRUNE_BATCH_MESSAGES - 1 messages.
+   */
+  CHAT_PRUNE_BATCH_MESSAGES: 25,
   /** Maximum number of lightweight retired-message records kept for replies and search. */
   CHAT_ARCHIVE_ENTRIES: 300,
   /** Maximum number of results returned by BCO.searchChat. */
