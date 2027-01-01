@@ -4,7 +4,7 @@ Use a checkpoint for substantial multi-step tasks so work survives interruption.
 
 ## Current checkpoint
 
-None active. See [`CURRENT-STATE.md`](CURRENT-STATE.md) for the v1.7.0 snapshot and [`../PROGRESS.md`](../PROGRESS.md) for release history. v1.7.0 adds the gated helper derived-state cache (`CharacterLoadEffect`, `PoseRefresh` for the `InventoryAllow` helper only; 7 modules / 18 hooks; 43 test files). Final benchmark: [`../benchmarks/v1.7-live-results.md`](../benchmarks/v1.7-live-results.md); chat/action regression check: [`../benchmarks/v1.7-regression-results.md`](../benchmarks/v1.7-regression-results.md). Released on `main`; live logged-in gameplay, real desktop interaction and real addon installs remain **NOT TESTED**.
+None active. See [`CURRENT-STATE.md`](CURRENT-STATE.md) for the v1.8.0 snapshot and [`../PROGRESS.md`](../PROGRESS.md) for release history. v1.8.0 is the clean rebuild: dead preview-warm-up experiment and stale generators removed, small hot-path trims, v1.7.1 behaviour kept (7 modules / 18 SDK hooks / 8 gated skip fast paths; 38 test files / 664 tests). Results: [`../benchmarks/v1.8-live-results.md`](../benchmarks/v1.8-live-results.md) and [`../benchmarks/v1.8-regression-results.md`](../benchmarks/v1.8-regression-results.md). Design record: [`../docs/V18-CONTRACT.md`](../docs/V18-CONTRACT.md). Historical v1.7.1 reports remain in `benchmarks/`. Released on `main`; live logged-in gameplay, real desktop interaction, real network/server latency and real addon installs remain **NOT TESTED**.
 
 ## Template
 

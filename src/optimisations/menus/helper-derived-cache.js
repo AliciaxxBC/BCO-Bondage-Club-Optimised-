@@ -35,9 +35,13 @@
  * - Hit outputs are fresh arrays/objects, so caller mutation of `C.Effect`,
  *   `C.Attribute`, `C.AllowedActivePoseMapping` or `C.PoseMapping` cannot
  *   corrupt the snapshot or a later hit.
- * - `PoseRefresh` can delete a legacy key from the old `C.PoseMapping` object
- *   when `BodyHands` is truthy; hits delegate whenever current `BodyHands` is
- *   truthy so that side effect is never skipped.
+ * - `PoseRefresh` deletes a legacy key from the old `C.PoseMapping` object
+ *   when `BodyHands` is truthy. Hits replay that exact delete on the validated
+ *   old mapping object before assigning fresh output copies. If the delete or
+ *   assignment throws, the hit is dropped and the base runs.
+ * - Snapshot inputs are captured only after a successful base call; the old
+ *   pose mapping fallback values are read before the base call because the
+ *   base replaces `C.PoseMapping`. Failed base calls store no snapshot.
  * - Snapshots are bounded by one small record per helper in a WeakMap, report
  *   a conservative byte estimate to the cache manager, are dropped by
  *   `clear()`, and are reset on `dispose()`.
@@ -243,8 +247,12 @@ function readEffectInputs(C) {
     if (!Array.isArray(attribute)) return null;
     items[i] = item;
     assets[i] = asset;
-    propEffects[i] = propEffect === null ? null : propEffect.slice();
-    assetEffects[i] = assetEffect === null ? null : assetEffect.slice();
+    // Empty effect arrays are common on real items; share the frozen empty
+    // array instead of allocating a slice for every helper miss.
+    propEffects[i] =
+      propEffect === null ? null : propEffect.length === 0 ? EMPTY_ARRAY : propEffect.slice();
+    assetEffects[i] =
+      assetEffect === null ? null : assetEffect.length === 0 ? EMPTY_ARRAY : assetEffect.slice();
     attributes[i] = attribute.length === 0 ? EMPTY_ARRAY : attribute.slice();
   }
   return { items, assets, propEffects, assetEffects, attributes };
@@ -350,10 +358,6 @@ function readPoseInputs(C, win) {
   if (!Array.isArray(activePose) || !poseNamesAreCacheable(activePose, poseRecord, usedPoseNames)) {
     return null;
   }
-  const poseMapping = C.PoseMapping;
-  if (!isObject(poseMapping)) return null;
-  const prevUpper = poseMapping.BodyUpper;
-  const prevLower = poseMapping.BodyLower;
   const poseDefs = [];
   for (const name of usedPoseNames) {
     const entry = poseRecord[name];
@@ -365,8 +369,6 @@ function readPoseInputs(C, win) {
     assets,
     itemPoseInputs,
     activePose: activePose.slice(),
-    prevUpper,
-    prevLower,
     poseDefs,
     catalogRef: catalog,
     catalogLength: catalog.length,
@@ -384,34 +386,20 @@ function readPoseInputs(C, win) {
  * @param {any} snapshot
  * @param {any} C
  * @param {any} win
+ * @param {any} poseMapping
  * @returns {boolean}
  */
-function poseSnapshotMatches(snapshot, C, win) {
+function poseSnapshotMatches(snapshot, C, win, poseMapping) {
   if (!isObject(C) || C.CharacterID !== HELPER_CHARACTER_ID) return false;
   const appearance = C.Appearance;
-  if (!Array.isArray(appearance) || appearance.length !== snapshot.items.length) return false;
-  const poseRecord = readPoseRecord(win);
-  const catalog = readPoseCatalog(win);
-  if (!isObject(poseRecord) || !Array.isArray(catalog)) return false;
-  if (
-    catalog !== snapshot.catalogRef ||
-    catalog.length !== snapshot.catalogLength ||
-    catalog[0] !== snapshot.catalogFirst ||
-    catalog[catalog.length - 1] !== snapshot.catalogLast ||
-    catalog.length !== snapshot.catalogCategories.length
-  ) {
-    return false;
-  }
-  // PoseRefresh reads every catalog entry's Category and preserves category
-  // first-occurrence order, so compare the whole category sequence.
-  for (let i = 0; i < catalog.length; i++) {
-    if (catalog[i] === null || catalog[i] === undefined) return false;
-    if (!sameValue(catalog[i].Category, snapshot.catalogCategories[i])) return false;
-  }
   const items = snapshot.items;
+  if (!Array.isArray(appearance) || appearance.length !== items.length) return false;
+  const length = items.length;
+  // Cheap anchor: catch a changed last item before scanning every item.
+  if (length > 0 && appearance[length - 1] !== items[length - 1]) return false;
   const assets = snapshot.assets;
   const inputs = snapshot.itemPoseInputs;
-  for (let i = 0; i < items.length; i++) {
+  for (let i = 0; i < length; i++) {
     const item = appearance[i];
     if (item !== items[i] || !isObject(item)) return false;
     const asset = item.Asset;
@@ -435,11 +423,7 @@ function poseSnapshotMatches(snapshot, C, win) {
   }
   const activePose = C.ActivePose;
   if (!Array.isArray(activePose) || !sameArray(activePose, snapshot.activePose)) return false;
-  const poseMapping = C.PoseMapping;
   if (!isObject(poseMapping)) return false;
-  // The base deletes a legacy key from the old PoseMapping object before
-  // assigning the new one; never skip that branch.
-  if (poseMapping.BodyHands) return false;
   // The previous PoseMapping only feeds the BodyUpper/BodyLower fallback for
   // categories with no active-pose candidate. The stored flags record whether
   // the last base output depended on that fallback; when a candidate supplied
@@ -458,6 +442,8 @@ function poseSnapshotMatches(snapshot, C, win) {
       return false;
     }
   }
+  const poseRecord = readPoseRecord(win);
+  if (!isObject(poseRecord)) return false;
   const poseDefs = snapshot.poseDefs;
   for (let i = 0; i < poseDefs.length; i++) {
     const def = poseDefs[i];
@@ -465,6 +451,23 @@ function poseSnapshotMatches(snapshot, C, win) {
     if (entry !== def.entry || !isObject(entry) || entry.Category !== def.category) {
       return false;
     }
+  }
+  const catalog = readPoseCatalog(win);
+  if (!Array.isArray(catalog)) return false;
+  if (
+    catalog !== snapshot.catalogRef ||
+    catalog.length !== snapshot.catalogLength ||
+    catalog[0] !== snapshot.catalogFirst ||
+    catalog[catalog.length - 1] !== snapshot.catalogLast ||
+    catalog.length !== snapshot.catalogCategories.length
+  ) {
+    return false;
+  }
+  // PoseRefresh reads every catalog entry's Category and preserves category
+  // first-occurrence order, so compare the whole category sequence.
+  for (let i = 0; i < catalog.length; i++) {
+    if (catalog[i] === null || catalog[i] === undefined) return false;
+    if (!sameValue(catalog[i].Category, snapshot.catalogCategories[i])) return false;
   }
   return true;
 }
@@ -727,13 +730,6 @@ export function createHelperDerivedCache({ win = null, cacheManager = null, comp
       }
     }
 
-    let preInputs = null;
-    try {
-      preInputs = readEffectInputs(C);
-    } catch {
-      preInputs = null;
-    }
-
     effectBaseCalls += 1;
     let result;
     try {
@@ -747,17 +743,18 @@ export function createHelperDerivedCache({ win = null, cacheManager = null, comp
       throw error;
     }
 
-    if (preInputs !== null) {
-      try {
-        const effect = C.Effect;
-        const attribute = C.Attribute;
-        if (Array.isArray(effect) && Array.isArray(attribute)) {
+    try {
+      const effect = C.Effect;
+      const attribute = C.Attribute;
+      if (Array.isArray(effect) && Array.isArray(attribute)) {
+        const inputs = readEffectInputs(C);
+        if (inputs !== null) {
           const snapshot = {
-            items: preInputs.items,
-            assets: preInputs.assets,
-            propEffects: preInputs.propEffects,
-            assetEffects: preInputs.assetEffects,
-            attributes: preInputs.attributes,
+            items: inputs.items,
+            assets: inputs.assets,
+            propEffects: inputs.propEffects,
+            assetEffects: inputs.assetEffects,
+            attributes: inputs.attributes,
             effect: effect.slice(),
             attribute: attribute.slice(),
             bytes: 0,
@@ -765,9 +762,9 @@ export function createHelperDerivedCache({ win = null, cacheManager = null, comp
           snapshot.bytes = estimateEffectBytes(snapshot);
           setSnapshot(C, 'effect', snapshot);
         }
-      } catch {
-        // Snapshot storage is best-effort and must never affect the result.
       }
+    } catch {
+      // Snapshot storage is best-effort and must never affect the result.
     }
     return result;
   }
@@ -796,19 +793,36 @@ export function createHelperDerivedCache({ win = null, cacheManager = null, comp
     }
 
     let hitSnapshot = null;
+    let validatedOldMapping = null;
     try {
       const existing = snapshots.get(C);
       const candidate = existing ? existing.pose : null;
-      if (candidate && poseSnapshotMatches(candidate, C, win)) hitSnapshot = candidate;
+      if (candidate) {
+        const mapping = C.PoseMapping;
+        if (poseSnapshotMatches(candidate, C, win, mapping)) {
+          hitSnapshot = candidate;
+          validatedOldMapping = mapping;
+        }
+      }
     } catch {
       hitSnapshot = null;
+      validatedOldMapping = null;
     }
 
     if (hitSnapshot !== null) {
       try {
         const allowed = copyAllowedMapping(hitSnapshot.allowed);
         const pose = copyPoseMapping(hitSnapshot.pose);
-        if (allowed !== null && pose !== null) {
+        if (allowed !== null && pose !== null && isObject(validatedOldMapping)) {
+          // Replay the R135 legacy key delete on the validated old mapping
+          // before assigning the fresh output mappings.
+          if (validatedOldMapping.BodyHands) {
+            delete validatedOldMapping[
+              !validatedOldMapping.BodyUpper || validatedOldMapping.BodyUpper === 'BaseUpper'
+                ? 'BodyUpper'
+                : 'BodyHands'
+            ];
+          }
           C.AllowedActivePoseMapping = allowed;
           C.PoseMapping = pose;
           poseHits += 1;
@@ -819,11 +833,20 @@ export function createHelperDerivedCache({ win = null, cacheManager = null, comp
       }
     }
 
-    let preInputs = null;
+    // Capture the old mapping fallback values before the base replaces
+    // C.PoseMapping; all other inputs are read after a successful base call.
+    let oldPoseInputsValid = false;
+    let prevUpper;
+    let prevLower;
     try {
-      preInputs = readPoseInputs(C, win);
+      const oldMapping = C.PoseMapping;
+      if (isObject(oldMapping)) {
+        prevUpper = oldMapping.BodyUpper;
+        prevLower = oldMapping.BodyLower;
+        oldPoseInputsValid = true;
+      }
     } catch {
-      preInputs = null;
+      oldPoseInputsValid = false;
     }
 
     poseBaseCalls += 1;
@@ -839,33 +862,36 @@ export function createHelperDerivedCache({ win = null, cacheManager = null, comp
       throw error;
     }
 
-    if (preInputs !== null) {
+    if (oldPoseInputsValid) {
       try {
-        const allowed = copyAllowedMapping(C.AllowedActivePoseMapping);
-        const pose = copyPoseMapping(C.PoseMapping);
-        if (allowed !== null && pose !== null) {
-          const hasBodyFull = !!pose.BodyFull;
-          const snapshot = {
-            items: preInputs.items,
-            assets: preInputs.assets,
-            itemPoseInputs: preInputs.itemPoseInputs,
-            activePose: preInputs.activePose,
-            upperDependsOnOld:
-              !hasBodyFull && sameValue(pose.BodyUpper, preInputs.prevUpper ?? 'BaseUpper'),
-            lowerDependsOnOld:
-              !hasBodyFull && sameValue(pose.BodyLower, preInputs.prevLower ?? 'BaseLower'),
-            poseDefs: preInputs.poseDefs,
-            catalogRef: preInputs.catalogRef,
-            catalogLength: preInputs.catalogLength,
-            catalogFirst: preInputs.catalogFirst,
-            catalogLast: preInputs.catalogLast,
-            catalogCategories: preInputs.catalogCategories,
-            allowed,
-            pose,
-            bytes: 0,
-          };
-          snapshot.bytes = estimatePoseBytes(snapshot);
-          setSnapshot(C, 'pose', snapshot);
+        const inputs = readPoseInputs(C, win);
+        if (inputs !== null) {
+          const allowed = copyAllowedMapping(C.AllowedActivePoseMapping);
+          const pose = copyPoseMapping(C.PoseMapping);
+          if (allowed !== null && pose !== null) {
+            const hasBodyFull = !!pose.BodyFull;
+            const snapshot = {
+              items: inputs.items,
+              assets: inputs.assets,
+              itemPoseInputs: inputs.itemPoseInputs,
+              activePose: inputs.activePose,
+              upperDependsOnOld:
+                !hasBodyFull && sameValue(pose.BodyUpper, prevUpper ?? 'BaseUpper'),
+              lowerDependsOnOld:
+                !hasBodyFull && sameValue(pose.BodyLower, prevLower ?? 'BaseLower'),
+              poseDefs: inputs.poseDefs,
+              catalogRef: inputs.catalogRef,
+              catalogLength: inputs.catalogLength,
+              catalogFirst: inputs.catalogFirst,
+              catalogLast: inputs.catalogLast,
+              catalogCategories: inputs.catalogCategories,
+              allowed,
+              pose,
+              bytes: 0,
+            };
+            snapshot.bytes = estimatePoseBytes(snapshot);
+            setSnapshot(C, 'pose', snapshot);
+          }
         }
       } catch {
         // Snapshot storage is best-effort and must never affect the result.

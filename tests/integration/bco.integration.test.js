@@ -1224,7 +1224,7 @@ describe('BCO built userscript - rendering, runtime and memory', () => {
     expect(sim.capture.alerts).toEqual([]);
   });
 
-  it('releases Online-* characters and clears unbounded game memo caches on room leave', async () => {
+  it('bounds retained Online-* characters and clears unbounded game memo caches on room leave', async () => {
     const sim = track(await bootSim());
     const { window: win } = sim;
 
@@ -1236,10 +1236,12 @@ describe('BCO built userscript - rendering, runtime and memory', () => {
       extendedItemRequirement: 0,
     });
 
+    // A normal leave within the limit keeps cached Online-* entries for
+    // R135 CharacterLoadOnline reuse on re-entry.
     win.ChatRoomLeave();
 
     expect(win.ChatRoomData).toBeNull();
-    expect(win.Character.filter((c) => c.AccountName.startsWith('Online-'))).toHaveLength(0);
+    expect(win.Character.filter((c) => c.AccountName.startsWith('Online-'))).toHaveLength(3);
     expect(win.Character.some((c) => c.AccountName === 'NPC-Maid')).toBe(true);
     expect(sim.state.leaves).toBe(1);
     expect(sim.state.cacheClears).toEqual({
@@ -1248,6 +1250,25 @@ describe('BCO built userscript - rendering, runtime and memory', () => {
       extendedItemRequirement: 1,
     });
     expect(counterOf(sim, 'memory.memoCachesCleared')).toBe(3);
+    expect(counterOf(sim, 'memory.onlineCharactersReleased')).toBe(0);
+
+    // A normal leave above the limit releases all Online-* entries via the base function.
+    for (let i = 0; i < BCO_LIMITS.ONLINE_CHARACTER_CACHE_LIMIT; i++) {
+      win.Character.push({ ID: 3000 + i, MemberNumber: 3000 + i, Name: `P${i}`, AccountName: `Online-extra-${i}` });
+    }
+    const cachedOnline = win.Character.filter((c) => c.AccountName.startsWith('Online-')).length;
+    expect(cachedOnline).toBe(BCO_LIMITS.ONLINE_CHARACTER_CACHE_LIMIT + 3);
+    win.ChatRoomData = { Name: 'Second', Character: [] };
+    win.ChatRoomLeave();
+    expect(win.Character.filter((c) => c.AccountName.startsWith('Online-'))).toHaveLength(0);
+    expect(win.Character.some((c) => c.AccountName === 'NPC-Maid')).toBe(true);
+    expect(sim.state.leaves).toBe(2);
+    expect(sim.state.cacheClears).toEqual({
+      drawingTextSize: 2,
+      rectFitIntoRect: 2,
+      extendedItemRequirement: 2,
+    });
+    expect(counterOf(sim, 'memory.onlineCharactersReleased')).toBe(cachedOnline);
 
     // Hard leave path (base game already clears characters) keeps working and also clears caches.
     win.ChatRoomData = { Name: 'Again', Character: [] };
@@ -1256,13 +1277,15 @@ describe('BCO built userscript - rendering, runtime and memory', () => {
       { ID: 9000, MemberNumber: 0, Name: 'Maid', AccountName: 'NPC-Maid' },
     ];
     expect(() => win.ChatRoomLeave(true)).not.toThrow();
-    expect(sim.state.leaves).toBe(2);
+    expect(sim.state.leaves).toBe(3);
     expect(win.Character.filter((c) => c.AccountName.startsWith('Online-'))).toHaveLength(0);
     expect(sim.state.cacheClears).toEqual({
-      drawingTextSize: 2,
-      rectFitIntoRect: 2,
-      extendedItemRequirement: 2,
+      drawingTextSize: 3,
+      rectFitIntoRect: 3,
+      extendedItemRequirement: 3,
     });
+    // Hard exits use the base cleanup; BCO adds no release count.
+    expect(counterOf(sim, 'memory.onlineCharactersReleased')).toBe(cachedOnline);
     expect(bcoErrors(sim)).toEqual([]);
   });
 });

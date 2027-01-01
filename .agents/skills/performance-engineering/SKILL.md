@@ -1,6 +1,6 @@
 ---
 name: performance-engineering
-description: Use when changing BCO hooks, caches or interaction paths (and the optional disabled warm-up source). Guides safe, measured optimisation that preserves Bondage Club behaviour.
+description: Use when changing BCO hooks, caches or interaction paths. Guides safe, measured optimisation that preserves Bondage Club behaviour.
 ---
 
 # Performance Engineering
@@ -13,8 +13,8 @@ Use this skill for any change that aims to make Bondage Club faster or smoother.
 2. Find the cost first: trace R135 source, measure with samples, name the functions and layers.
 3. Fix at the correct layer. Do not add a cache to hide repeated expensive game work without source proof.
 4. A fast path must be cheap on a hit and safe on every miss. If validation costs more than the work it saves, remove it.
-5. Interaction beats speculation. **Production has no preview warm-up since v1.5.1:** R135 `ImageCache` marks characters wearing a newly loaded asset `MustDraw = true`, so background preview loads add redraw work. Do not re-enable it without live interaction evidence and a design that avoids that redraw cost. **Chat retention runs after the base append** in batches of 25; do not move DOM removal before `ChatRoomAppendChat` again. `menu-preload` stops on timeout-only idle instead of competing with play.
-6. Prefer removing work or changing order to adding machinery: v1.6 removed the double-layout chat prune and document-wide click listener; v1.6.1 removed the input hook entirely and introduced a light production hook adapter with self-isolating callbacks (no timer, cache, module or hook added then). v1.7.0 adds only the narrow, gated helper derived-state cache for `InventoryAllow` (`CharacterLoadEffect`/`PoseRefresh`) with full snapshot validation and fresh outputs; no timer, listener, polling loop or `CharacterRefresh` hook.
+5. Interaction beats speculation. **There is no preview warm-up:** R135 `ImageCache` marks characters wearing a newly loaded asset `MustDraw = true`, so background preview loads add redraw work; v1.5.1 removed it from production and v1.8.0 deleted its unused source, tests, limits and cache categories. **Chat retention runs after the base append** in batches of 25; do not move DOM removal before `ChatRoomAppendChat` again. `menu-preload` stops on timeout-only idle instead of competing with play.
+6. Prefer removing work or changing order to adding machinery. v1.6 removed the double-layout chat prune and document-wide click listener; v1.6.1 removed the input hook and introduced the light production hook adapter; v1.7.0 added the narrow gated helper derived-state cache for `InventoryAllow`; v1.7.1 fixed the BodyHands hit, trimmed helper miss work and hardened shared queue/disconnect/retention paths; v1.8.0 deleted the dead warm-up experiment and trimmed diagnostics, monitor, compat-clock, helper-miss, text-accounting and queue-read overhead. No new module, hook, timer or `CharacterRefresh` hook.
 
 ## Safety checks before editing
 
@@ -26,23 +26,19 @@ Use this skill for any change that aims to make Bondage Club faster or smoother.
 - Does it need a new limit? Add it to `src/shared/constants.js` (lead-owned); never hard-code a second value.
 - Did you keep `this`, arguments, return values and base errors unchanged? Production callbacks run under `lightHooks: true`: catch and isolate your own BCO work errors; do not rely on the central defensive wrapper.
 
-## Warm-up pattern (optional disabled source only)
+## What not to add
 
-Production `src/entry/userscript.js` does **not** import `warmup`; there is no `DialogInventoryBuild` hook, no warm-up input listeners, no idle callbacks and no `image-warm.images` provider. The source in `src/optimisations/warmup/`, `src/optimisations/images/` and `src/shared/warmup-scheduler.js` is an optional, disabled experiment. If it is ever redesigned:
-
-- Hook stores a selection request only.
-- Idle slices select incrementally (`WARMUP_SELECT_BATCH_ITEMS`, adaptive) and start one URL each.
-- Slice budget target 2–4 ms (`WARMUP_TASK_BUDGET_MS`); measure with injected clock; expose task stats.
-- Pause for interaction quiet time, `ScreenIsLoading`, hidden document and no genuine idle.
-- Timeout-only (`didTimeout`) callbacks and too-short idle deadlines clear the callback with no retry; input events do not re-arm; only a fresh `schedule()` call tries again.
-- Cancel stale selection/queue on context change; room leave and dispose drop BCO state; game caches stay untouched.
-- Use `CachedImage.loaded()` Promise plus one timeout; do not poll with a fast timer when a Promise exists.
+- No preview warming, preview URL selection, image requests, image-warm caches or `DialogInventoryBuild` hooks. Production has 18 hooks and no `warmup` module; the experiment source is deleted.
+- No chat input hook or rAF deferral: `ChatRoomChatInputChangeHandler` runs synchronously in R135.
+- No cache or skip for `CharacterRefresh` / `CharacterLoadCanvas`; helper `CharacterLoadEffect`/`PoseRefresh` only for `InventoryAllow` after full snapshot validation.
+- No protocol, queue, retry or rate-limit changes; networking is observation only.
+- No new cache, timer or listener just to pass a synthetic benchmark.
 
 ## Verification
 
-- Focused unit tests for hit/miss/invalidation/cancel/budget/no duplicates.
+- Focused unit tests for hit/miss/invalidation/cancel/cleanup.
 - Integration tests through `tests/helpers/bc-chat-sim.js` for call order and lifecycle. Production tests assert 7 modules / 18 hooks and 8 gated skip fast paths, no `warmup` module, no `DialogInventoryBuild` hook and no `ChatRoomChatInputChangeHandler` hook. Focused helper tests live in `tests/menus/helper-derived-cache.test.js` and `tests/integration/v17.integration.test.js`.
-- Benchmarks on the final build: `scripts/benchmark-live-v17.mjs` compares `plain`, `v1.6.1` (`f75b40f`) and `file:dist/bco.user.js` on the focused other-player/helper path (headless live R135, not logged in, synthetic player and online target); final 3-run v1.7 results are in `benchmarks/v1.7-live-results.md` (helper base calls collapse to 0 on repeated unchanged checks and synthetic struggle frames; `CharacterRefresh` stays 1 per apply sample). `scripts/benchmark-live-v161.mjs` remains the chat/action harness (`plain`, `v1.6.0` `633fee1`, candidate; `BCO_V161_ADDON=1` for simulated hooks). `scripts/benchmark-live-v16.mjs` is the historical v1.6.0 harness; `scripts/benchmark-v15.mjs` holds retained helper microbenchmarks; run `npm run check`.
+- Benchmarks on the final build: `scripts/benchmark-live-v17.mjs` (helper/apply path and BodyHands/cold-miss with `BCO_V17_EXTRA=1`) and `scripts/benchmark-live-v161.mjs` (chat/action path), both headless live R135, not logged in, with plain, v1.0, v1.3, v1.7.1 and v1.8.0 variants. Results: `benchmarks/v1.8-live-results.md` and `benchmarks/v1.8-regression-results.md`; run `npm run check`.
 - Report n, median, spread, environment and evidence level. Mark unobserved items **NOT TESTED**.
 
 ## Anti-patterns

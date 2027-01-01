@@ -4,7 +4,8 @@
  * In the game, `ServerSendRateLimitQueue` is declared as a top-level `const` in
  * Scripts/Server.js. It is a global lexical binding, not a property of `window`.
  * `typeof` on an undeclared identifier is safe, so these helpers never throw and
- * prefer the `window` property first (useful for tests and wrapped pages).
+ * prefer the lexical binding first, with the `window` property as a fallback
+ * (useful for tests and wrapped pages).
  */
 
 import { readServerSendQueue } from '../../shared/server-queue.js';

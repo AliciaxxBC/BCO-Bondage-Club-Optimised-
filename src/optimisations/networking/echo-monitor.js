@@ -21,11 +21,11 @@
  *   MsgId (which the game may add later when a queued message is emitted);
  * - it counts confirmed, queued, unconfirmed and at-disconnect pending
  *   messages for diagnostics.
- * - pending entries that already carry an emitted MsgId are lazily expired
- *   after `BCO_LIMITS.NET_PENDING_CHAT_TTL_MS` on the next observation
- *   (send, echo, disconnect or stats read). No timer is created. Entries
- *   without a MsgId may still be waiting in the game's rate-limit queue and
- *   are never expired by this rule; the 32-entry FIFO bound still applies.
+ * - pending entries are lazily expired after `BCO_LIMITS.NET_PENDING_CHAT_TTL_MS`
+ *   on the next observation (send, echo, disconnect or stats read). No timer is
+ *   created. An entry without a MsgId expires only when the game's send queue
+ *   is readable and no longer holds that payload; while the queue is
+ *   unreadable it is kept conservatively. The 32-entry FIFO bound still applies.
  *
  * It never sends, resends, retries, drops, reorders or modifies any message,
  * dictionary, queue, rate limit or argument. This does not fix "random voids";
@@ -33,6 +33,7 @@
  * There is no exactly-once delivery claim because the protocol has no ack.
  */
 import { BCO_LIMITS } from '../../shared/constants.js';
+import { readServerSendQueue } from '../../shared/server-queue.js';
 
 /** Chat payload kinds tracked directly; Whisper is handled separately. */
 const CHAT_TYPE = 'Chat';
@@ -99,6 +100,25 @@ function readMsgId(data) {
 }
 
 /**
+ * True when a readable game send queue still holds this exact payload object.
+ * R135 queue entries are `{ Message, args: [data] }`.
+ *
+ * @param {any[]} queue
+ * @param {unknown} data
+ * @returns {boolean}
+ */
+function queueHasPayload(queue, data) {
+  for (let i = 0; i < queue.length; i += 1) {
+    const item = queue[i];
+    if (item && typeof item === 'object') {
+      const args = item.args;
+      if (Array.isArray(args) && args[0] === data) return true;
+    }
+  }
+  return false;
+}
+
+/**
  * Create a bounded chat echo tracker.
  *
  * @param {{
@@ -119,11 +139,14 @@ export function createChatEchoTracker({ win, diagnostics, now, ttlMs } = {}) {
       ? Math.floor(BCO_LIMITS.NET_PENDING_CHAT_TTL_MS)
       : 30000;
   const ttl = Number.isFinite(ttlMs) && ttlMs > 0 ? Math.floor(ttlMs) : defaultTtl;
+  /** Fixed text for a full-list eviction, built once instead of per message. */
+  const EVICTED_EVENT = `An outbound chat message left the ${cap}-entry confirmation window without a server echo.`;
 
   /** @type {{ data: any, at: number | null }[]} */
   const pending = [];
   let tracking = true;
   let disposed = false;
+  let notedPending = -1;
 
   const bind = (name) => {
     try {
@@ -159,8 +182,13 @@ export function createChatEchoTracker({ win, diagnostics, now, ttlMs } = {}) {
 
   const notePending = () => {
     if (noteFn === null) return;
+    const count = pending.length;
+    // A send at the 32-entry cap shifts one entry and pushes one entry, so the
+    // pending count does not change; skip the redundant diagnostic write.
+    if (count === notedPending) return;
+    notedPending = count;
     try {
-      noteFn('net.chat.pending', pending.length);
+      noteFn('net.chat.pending', count);
     } catch {
       // Diagnostics must never affect chat or networking.
     }
@@ -181,11 +209,12 @@ export function createChatEchoTracker({ win, diagnostics, now, ttlMs } = {}) {
   };
 
   /**
-   * Lazily expire pending entries that already carry an emitted MsgId and are
-   * older than the bounded confirmation window. Entries without a MsgId may
-   * still be waiting in the game's rate-limit queue, so they are never
-   * expired by this rule. No timer is created; this runs only when another
-   * observation happens. Removes entries in place, keeping FIFO order.
+   * Lazily expire pending entries older than the bounded confirmation window.
+   * Entries with a MsgId expire directly. Entries without a MsgId expire only
+   * when the game send queue is readable and no longer holds that payload; an
+   * unreadable queue keeps them conservatively. No timer is created; this runs
+   * only when another observation happens. Removes entries in place, keeping
+   * FIFO order.
    *
    * @param {number | null} [nowMs]
    * @returns {number} Number of expired entries.
@@ -199,13 +228,25 @@ export function createChatEchoTracker({ win, diagnostics, now, ttlMs } = {}) {
     // common path (recent messages) to one timestamp comparison.
     const oldest = pending[0];
     if (oldest.at !== null && nowMs - oldest.at < ttl) return 0;
+    let queueRead = false;
+    let queue = null;
     let expired = 0;
     let write = 0;
     for (let i = 0; i < pending.length; i += 1) {
       const entry = pending[i];
-      if (entry.at !== null && nowMs - entry.at >= ttl && readMsgId(entry.data) !== null) {
-        expired += 1;
-        continue;
+      if (entry.at !== null && nowMs - entry.at >= ttl) {
+        let expiredEntry = readMsgId(entry.data) !== null;
+        if (!expiredEntry) {
+          if (!queueRead) {
+            queue = readServerSendQueue(win);
+            queueRead = true;
+          }
+          if (Array.isArray(queue) && !queueHasPayload(queue, entry.data)) expiredEntry = true;
+        }
+        if (expiredEntry) {
+          expired += 1;
+          continue;
+        }
       }
       if (write !== i) pending[write] = entry;
       write += 1;
@@ -322,7 +363,7 @@ export function createChatEchoTracker({ win, diagnostics, now, ttlMs } = {}) {
       while (pending.length > cap) {
         pending.shift();
         counter('net.chat.unconfirmed');
-        event(`An outbound chat message left the ${cap}-entry confirmation window without a server echo.`);
+        event(EVICTED_EVENT);
       }
       notePending();
     },

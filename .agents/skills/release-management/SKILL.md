@@ -21,6 +21,7 @@ git rev-list --left-right --count HEAD...origin/main
 - Never discard user work; never reset, clean ignored paths blindly or force-push.
 - If remote has new commits, inspect and reconcile safely before publishing.
 - Confirm the intended version is the next one and not already released.
+- Confirm reference copies outside the repository are preserved; no reference copy, scratch build, benchmark temp profile or log belongs in the release tree.
 
 ## 2. Version consistency
 
@@ -37,7 +38,7 @@ Required userscript metadata from `scripts/build.mjs`/`scripts/verify-dist.mjs`:
 Update with accurate final values:
 - `AI/CURRENT-STATE.md` (version, artifact bytes/hash, test counts, benchmark summary, commit reference),
 - `PROGRESS.md` (release history),
-- `README.md`, `QUICKSTART.md`, `ARCHITECTURE-MAP.md`, `docs/INTEGRATION-CONTRACT.md`, current contract (`docs/V17-CONTRACT.md`; earlier contracts are historical),
+- `README.md`, `QUICKSTART.md`, `ARCHITECTURE-MAP.md`, `docs/INTEGRATION-CONTRACT.md`, current contract (`docs/V18-CONTRACT.md`; earlier contracts are historical),
 - affected `AI/` maps, skills, workflows,
 - `benchmarks/methodology.md` and the new versioned final benchmark reports (do not overwrite historical reports),
 - `AI/TASK-HANDOFF.md` cleared when complete.
@@ -51,9 +52,9 @@ node scripts/build.mjs
 npm run check                 # build + full Vitest + verify-dist
 node scripts/verify-dist.mjs
 node scripts/check-ai-infra.js
-BCO_V17_VARIANTS='plain=none;v1.6.1=git:f75b40f;candidate=file:dist/bco.user.js' BCO_V17_SAMPLES=12 BCO_V17_FRAMES=120 BCO_V17_OUT=benchmarks/v1.7-live-raw.json node scripts/benchmark-live-v17.mjs
-BCO_V161_VARIANTS='plain=none;v1.6.0=git:633fee1;candidate=file:dist/bco.user.js' BCO_V161_CHAT_SAMPLES=24 BCO_V161_WRAP_ROUNDS=8 BCO_V161_ACTION_SAMPLES=12 BCO_V161_GAP_MS=250 BCO_V161_OUT=benchmarks/v1.6.1-live-raw.json node scripts/benchmark-live-v161.mjs
-node scripts/benchmark-v15.mjs
+# Headless live R135 benchmarks (not logged in; fresh profiles; full variant list per benchmarks/methodology.md):
+BCO_V17_VARIANTS='plain=none;v1.0=git:11d6b64;v1.3=git:d3ad7eb;v1.7.1=file:<path>;v1.8.0=file:dist/bco.user.js' BCO_V17_SAMPLES=12 BCO_V17_FRAMES=120 BCO_V17_EXTRA=1 BCO_V17_OUT=benchmarks/v1.8-v17-raw-1.json node scripts/benchmark-live-v17.mjs
+BCO_V161_VARIANTS='plain=none;v1.0=git:11d6b64;v1.3=git:d3ad7eb;v1.7.1=file:<path>;v1.8.0=file:dist/bco.user.js' BCO_V161_CHAT_SAMPLES=24 BCO_V161_WRAP_ROUNDS=8 BCO_V161_ACTION_SAMPLES=12 BCO_V161_GAP_MS=250 BCO_V161_OUT=benchmarks/v1.8-v161-raw-1.json node scripts/benchmark-live-v161.mjs
 ```
 
 - All checks must pass; no weakened tests or hidden failures.
@@ -62,8 +63,8 @@ node scripts/benchmark-v15.mjs
 
 ## 5. Commit and push
 
-1. Inspect `git status` and full `git diff` (including new files). No temp files (`.freebuff/` is ignored), secrets, debug logs or hand-edited dist.
-2. Stage source, tests, docs, benchmark reports and generated `dist/bco.user.js` together.
+1. Inspect `git status` and full `git diff` (including new files). No temp files (`.freebuff/` is ignored), secrets, debug logs, reference copies or hand-edited dist.
+2. Stage source, tests, docs, benchmark reports/raw data and generated `dist/bco.user.js` together.
 3. Commit with a clear message (why + what). Do not commit broken code.
 4. Push `origin main` only after successful verification. Never force-push.
 

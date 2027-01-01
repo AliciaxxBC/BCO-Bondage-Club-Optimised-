@@ -5,7 +5,7 @@
  * (JSDOM + official Mod SDK v1.2.0). This is a simulation, not the live game.
  *
  * Coverage:
- * - 7 modules / 18 hooks, no production `warmup` module or DialogInventoryBuild hook.
+ * - 7 modules / 18 hooks, no DialogInventoryBuild hook or preview-warming work.
  * - DialogInventoryBuild does no preview-path, hidden-check, image or idle work.
  * - Appearance equip call order through the real R135 sequence
  *   (InventoryAllow -> InventoryReplaceAppearance/CharacterLoadEffect/
@@ -181,11 +181,11 @@ function exerciseFastPathTargets(sim) {
 }
 
 describe('BCO v1.5.1 - startup, hooks and production warm-up removal', () => {
-  it('starts 7/7 modules with 18 hooks, one registration, no patches and no warmup module', async () => {
+  it('starts 7/7 modules with 18 hooks, one registration and no patches', async () => {
     const sim = track(await bootSim());
     const { window: win } = sim;
-    expect(win.BCO.version).toBe('1.7.0');
-    expect(BCO_VERSION).toBe('1.7.0');
+    expect(win.BCO.version).toBe(BCO_VERSION);
+    expect(BCO_VERSION).toMatch(/^\d+\.\d+\.\d+$/);
     const diag = win.BCO.getDiagnostics();
     expect(diag.modules.map((m) => m.id)).toEqual([
       'chat-retention',
@@ -197,7 +197,6 @@ describe('BCO v1.5.1 - startup, hooks and production warm-up removal', () => {
       'menu-preload',
     ]);
     expect(diag.modules.filter((m) => m.status !== 'active')).toEqual([]);
-    expect(diag.modules.find((m) => m.id === 'warmup')).toBeUndefined();
     expect(diag.hooks).toHaveLength(18);
     expect(diag.hooks.find((hook) => hook.target === 'DialogInventoryBuild')).toBeUndefined();
     const byTarget = Object.fromEntries(diag.hooks.map((hook) => [hook.target, hook]));
@@ -220,14 +219,10 @@ describe('BCO v1.5.1 - startup, hooks and production warm-up removal', () => {
       'menu',
       'appearance',
       'text',
-      'images',
-      'warmup',
     ]);
     expect(cacheSnapshot(diag, 'rendering-text.wrap')).toBeTruthy();
     expect(cacheSnapshot(diag, 'menu-cache.appearance')).toBeTruthy();
     expect(cacheSnapshot(diag, 'menu-cache.helperDerived')).toBeTruthy();
-    expect(cacheSnapshot(diag, 'image-warm.images')).toBeNull();
-    expect(sim.moduleStats('warmup')).toBeNull();
     expect(bcoErrors(sim)).toEqual([]);
     expect(sim.capture.windowErrors).toEqual([]);
   });
@@ -371,8 +366,7 @@ describe('BCO v1.5 - item application call order and fast paths', () => {
       .sort((x, y) => x.localeCompare(y, undefined, { numeric: true, sensitivity: 'base' }));
     expect(sortKeys).toEqual(expected);
 
-    // Production preview warm-up is disabled: no module, idle request or image work.
-    expect(sim.moduleStats('warmup')).toBeNull();
+    // Production preview warm-up is disabled: no idle request or image work.
     expect(sim.idlePending()).toBe(0);
     expect(sim.state.imageGets).toEqual([]);
     expect(bcoErrors(sim)).toEqual([]);
@@ -505,7 +499,6 @@ describe('BCO v1.5.1 - lifecycle, cleanup and traffic preservation', () => {
     const sessionBytes = cacheSnapshot(before, 'rendering-text.wrap').bytes;
     expect(sessionBytes).toBeGreaterThan(0);
     expect(cacheSnapshot(before, 'menu-cache.appearance').bytes).toBeGreaterThan(0);
-    expect(cacheSnapshot(before, 'image-warm.images')).toBeNull();
 
     win.ChatRoomLeave();
     expect(win.ChatRoomData).toBeNull();
@@ -513,7 +506,6 @@ describe('BCO v1.5.1 - lifecycle, cleanup and traffic preservation', () => {
     expect(after.caches.roomClears).toBeGreaterThanOrEqual(1);
     expect(cacheSnapshot(after, 'menu-cache.appearance')).toMatchObject({ bytes: 0, entries: 0 });
     expect(cacheSnapshot(after, 'rendering-text.wrap').bytes).toBe(sessionBytes);
-    expect(cacheSnapshot(after, 'image-warm.images')).toBeNull();
     expect(sim.idlePending()).toBe(0);
     expect(sim.state.imageGets).toEqual([]);
     expect(bcoErrors(sim)).toEqual([]);

@@ -322,6 +322,30 @@ describe('InventoryReplaceAppearance helper fast path', () => {
     expect(controller.getStats()).toMatchObject({ fastPathHits: 1, baseCalls: 3 });
   });
 
+  it('validates membership with a Set and rebuilds it when table anchors change', () => {
+    const { assetTable, helper, base, controller } = setup();
+    const itemA = makeItem(assetTable[0]);
+    const itemB = makeItem(assetTable[1]);
+    const items = [itemA, itemB];
+
+    invokeHook(controller.hook, base, [helper, items]);
+    expect(base).toHaveBeenCalledTimes(1);
+
+    // Replace the first anchor with a new Asset (same table length). The next
+    // miss must rebuild membership from the current table and accept the new Asset.
+    const alien = makeAsset('Cloth', 'Replacement');
+    assetTable[0] = alien;
+    const nextItems = [makeItem(alien), itemB];
+    expect(invokeHook(controller.hook, base, [helper, nextItems])).toBe('base-result');
+    expect(base).toHaveBeenCalledTimes(2);
+    expect(helper.Appearance).toEqual(nextItems);
+
+    // The rebuilt lookup cached the new Asset: this call hits the new snapshot.
+    expect(invokeHook(controller.hook, base, [helper, nextItems.slice()])).toBeUndefined();
+    expect(base).toHaveBeenCalledTimes(2);
+    expect(controller.getStats()).toMatchObject({ fastPathHits: 1, baseCalls: 2 });
+  });
+
   it('falls back safely and refreshes the snapshot when the Asset table changes', () => {
     const { win, helper, items, base, controller } = setup();
 

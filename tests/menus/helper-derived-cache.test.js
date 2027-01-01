@@ -692,7 +692,7 @@ describe('PoseRefresh helper cache', () => {
     expect(w.controller.getStats().pose).toEqual({ fastPathHits: 2, baseCalls: 2 });
   });
 
-  it('delegates when current PoseMapping.BodyHands is truthy to keep the old-mapping side effect', () => {
+  it('hits when current PoseMapping.BodyHands is truthy and replays the legacy delete', () => {
     const w = createPoseWorld();
     invokeHook(w.controller.hookPose, w.poseBase, [w.helper]);
     invokeHook(w.controller.hookPose, w.poseBase, [w.helper]);
@@ -703,9 +703,78 @@ describe('PoseRefresh helper cache', () => {
     oldMapping.BodyHands = 'TapedHands';
     oldMapping.BodyUpper = 'BackCuffs';
     invokeHook(w.controller.hookPose, w.poseBase, [w.helper]);
-    expect(w.poseBase).toHaveBeenCalledTimes(2);
+    expect(w.poseBase).toHaveBeenCalledTimes(1);
     expect('BodyHands' in oldMapping).toBe(false);
-    expect(w.controller.getStats().pose).toEqual({ fastPathHits: 1, baseCalls: 2 });
+    expect(w.helper.PoseMapping).not.toBe(oldMapping);
+    expectPoseMappings(w.helper);
+    expect(w.controller.getStats().pose).toEqual({ fastPathHits: 2, baseCalls: 1 });
+  });
+
+  it('replays BodyUpper deletion when old BodyHands is truthy and BodyUpper is BaseUpper', () => {
+    const w = createPoseWorld();
+    invokeHook(w.controller.hookPose, w.poseBase, [w.helper]);
+    const oldMapping = w.helper.PoseMapping;
+    oldMapping.BodyHands = 'TapedHands';
+    oldMapping.BodyUpper = 'BaseUpper';
+    oldMapping.BodyLower = 'Kneel';
+
+    invokeHook(w.controller.hookPose, w.poseBase, [w.helper]);
+    expect(w.poseBase).toHaveBeenCalledTimes(1);
+    expect('BodyUpper' in oldMapping).toBe(false);
+    expect(oldMapping.BodyHands).toBe('TapedHands');
+    expect(w.controller.getStats().pose).toEqual({ fastPathHits: 1, baseCalls: 1 });
+  });
+
+  it('hits with real R135 BodyHands asset patterns and replays the delete every time', () => {
+    const w = createPoseWorld();
+    w.itemA.Property.AllowActivePose = ['TapedHands'];
+    w.itemA.Property.SetPose = ['TapedHands'];
+    w.helper.ActivePoseMapping = { BodyHands: 'TapedHands' };
+
+    expect(invokeHook(w.controller.hookPose, w.poseBase, [w.helper])).toBeUndefined();
+    expect(w.poseBase).toHaveBeenCalledTimes(1);
+    expect(w.helper.PoseMapping).toEqual({
+      BodyHands: 'TapedHands',
+      BodyUpper: 'BaseUpper',
+      BodyLower: 'BaseLower',
+    });
+
+    const firstOld = w.helper.PoseMapping;
+    expect(invokeHook(w.controller.hookPose, w.poseBase, [w.helper])).toBeUndefined();
+    expect(w.poseBase).toHaveBeenCalledTimes(1);
+    expect('BodyUpper' in firstOld).toBe(false);
+    expect(w.helper.PoseMapping).not.toBe(firstOld);
+    expect(w.helper.PoseMapping.BodyHands).toBe('TapedHands');
+
+    const secondOld = w.helper.PoseMapping;
+    expect(invokeHook(w.controller.hookPose, w.poseBase, [w.helper])).toBeUndefined();
+    expect(w.poseBase).toHaveBeenCalledTimes(1);
+    expect('BodyUpper' in secondOld).toBe(false);
+    expect(w.controller.getStats().pose).toEqual({ fastPathHits: 2, baseCalls: 1 });
+  });
+
+  it('runs the base when replaying the legacy delete throws on a frozen old mapping', () => {
+    const output = { BodyLower: 'Kneel', BodyUpper: 'BackCuffs' };
+    const base = vi.fn((C) => {
+      C.AllowedActivePoseMapping = { BodyLower: ['Kneel'] };
+      C.PoseMapping = { ...output };
+      return 'base-after-delete-failure';
+    });
+    const w = createPoseWorld({ basePose: base });
+    expect(invokeHook(w.controller.hookPose, base, [w.helper])).toBe('base-after-delete-failure');
+    expect(base).toHaveBeenCalledTimes(1);
+
+    const frozenOld = Object.freeze({
+      BodyLower: 'Kneel',
+      BodyUpper: 'BackCuffs',
+      BodyHands: 'TapedHands',
+    });
+    w.helper.PoseMapping = frozenOld;
+    expect(invokeHook(w.controller.hookPose, base, [w.helper])).toBe('base-after-delete-failure');
+    expect(base).toHaveBeenCalledTimes(2);
+    expect('BodyHands' in frozenOld).toBe(true);
+    expect(w.helper.PoseMapping).toEqual(output);
+    expect(w.controller.getStats().pose).toEqual({ fastPathHits: 0, baseCalls: 2 });
   });
 
   it.each([

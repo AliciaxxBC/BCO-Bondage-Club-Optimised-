@@ -91,7 +91,7 @@ function setupModule({ presentTargets = null, queue = [], player = true, now = n
  * Small direct tracker harness with a mutable clock, for TTL tests that do not
  * need the full module hooks.
  */
-function createTrackerHarness({ ttlMs } = {}) {
+function createTrackerHarness({ ttlMs, queue } = {}) {
   const clock = { value: 1000 };
   const log = { counters: {}, notes: {}, events: [], warn: [] };
   const diagnostics = {
@@ -108,8 +108,10 @@ function createTrackerHarness({ ttlMs } = {}) {
       log.warn.push(message);
     },
   };
+  const win = { Player: { MemberNumber: 1000 } };
+  if (Array.isArray(queue)) win.ServerSendRateLimitQueue = queue;
   const tracker = createChatEchoTracker({
-    win: { Player: { MemberNumber: 1000 } },
+    win,
     diagnostics,
     now: () => clock.value,
     ttlMs,
@@ -562,6 +564,31 @@ describe('chat echo confirmation tracker', () => {
       timeoutSpy.mockRestore();
       intervalSpy.mockRestore();
     }
+  });
+
+  it('expires a queued entry without MsgId only after a readable send queue no longer holds it', () => {
+    const queue = [];
+    const { tracker, log, clock } = createTrackerHarness({ queue });
+    const queued = chatPayload('Chat');
+    queue.push({ Message: 'ChatRoomChat', args: [queued] });
+
+    tracker.trackSend(['ChatRoomChat', queued]);
+    expect(tracker.getStats().pending).toBe(1);
+
+    // Still in the readable game queue: kept even after the TTL.
+    clock.value = 1000 + BCO_LIMITS.NET_PENDING_CHAT_TTL_MS;
+    expect(tracker.getStats().pending).toBe(1);
+    expect(log.counters['net.chat.unconfirmed']).toBeUndefined();
+    clock.value = 1000 + BCO_LIMITS.NET_PENDING_CHAT_TTL_MS * 100;
+    expect(tracker.getStats().pending).toBe(1);
+
+    // Another payload in the queue does not keep this one alive.
+    queue[0] = { Message: 'ChatRoomChat', args: [chatPayload('Chat')] };
+    expect(tracker.getStats().pending).toBe(0);
+    expect(log.counters['net.chat.unconfirmed']).toBe(1);
+    expect(log.events).toHaveLength(1);
+    expect(log.events[0]).toContain('confirmation window');
+    expect(log.notes['net.chat.pending']).toBe(0);
   });
 
   it('expires on send and batches several expired entries into one event', () => {

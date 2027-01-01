@@ -136,7 +136,9 @@ export function createSendMonitor({ win, diagnostics, now, chatTracker = null })
       } catch {
         // Observation must never affect the game or the base send.
       }
-      if (trackSend !== null) {
+      // Only chat payloads can be echoed back; skip the echo-tracker call (and
+      // its guard) for every other ServerSend type.
+      if (trackSend !== null && args && args[0] === 'ChatRoomChat') {
         try {
           trackSend(args);
         } catch {

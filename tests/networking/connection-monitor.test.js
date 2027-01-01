@@ -119,7 +119,11 @@ describe('networking connection monitor', () => {
     expect(log.warn[0]).toContain('3');
     expect(log.warn[0]).toContain('does not resend');
     expect(log.events.some((e) => e.includes('3'))).toBe(true);
+    expect(log.events.some((e) => e.includes('reason: ErrorTest'))).toBe(true);
+    expect(log.warn[0]).toContain('reason: ErrorTest');
     expect(log.notes['net.connected']).toBe(false);
+    expect(log.notes['net.lastDisconnectReason']).toBe('ErrorTest');
+    expect(log.notes['net.lastDisconnectClose']).toBe(false);
     expect(module.getStats().connected).toBe(false);
 
     // Nothing was cleared, reordered, or replaced; nothing was emitted by BCO.
@@ -208,6 +212,51 @@ describe('networking connection monitor', () => {
     }
     expect(caughtConnect).toBe(connectError);
     expect(log.counters['net.connects']).toBeUndefined();
+  });
+
+  it('counts and warns once when base disconnect re-enters ServerDisconnect', () => {
+    const { win, hooks, log, module } = setupConnection({ queue: [{ Message: 'A' }] });
+    let depth = 0;
+    let nestedResult = null;
+    const base = (args) => {
+      if (depth === 0) {
+        depth += 1;
+        // Simulates R135 ForceDisconnect closing the socket, which fires the
+        // socket disconnect handler synchronously and calls ServerDisconnect().
+        nestedResult = invoke(hooks.ServerDisconnect, base, win, []);
+      }
+      win.disconnectArgs = args;
+      return 'outer-result';
+    };
+
+    const result = invoke(hooks.ServerDisconnect, base, win, ['ErrorTest', true]);
+    expect(result).toBe('outer-result');
+    expect(nestedResult).toBe('outer-result');
+    expect(depth).toBe(1);
+    expect(log.counters['net.disconnects']).toBe(1);
+    expect(log.warn).toHaveLength(1);
+    expect(log.events.filter((e) => e.includes('Disconnected with'))).toHaveLength(1);
+    expect(log.notes['net.lastDisconnectReason']).toBe('ErrorTest');
+    expect(log.notes['net.lastDisconnectClose']).toBe(true);
+    expect(module.getStats().connected).toBe(false);
+
+    // A later independent disconnect is still observed.
+    depth = 1;
+    invoke(hooks.ServerDisconnect, base, win, []);
+    expect(log.counters['net.disconnects']).toBe(2);
+  });
+
+  it('records a bounded disconnect reason without warning when nothing is at risk', () => {
+    const { win, hooks, log } = setupConnection({ queue: [] });
+    const longReason = `Error${'x'.repeat(400)}`;
+    invoke(hooks.ServerDisconnect, win.ServerDisconnect, win, [longReason, true]);
+    expect(log.warn).toHaveLength(0);
+    expect(log.notes['net.lastDisconnectReason']).toBe(longReason.slice(0, 200));
+    expect(log.notes['net.lastDisconnectClose']).toBe(true);
+
+    invoke(hooks.ServerDisconnect, win.ServerDisconnect, win, [null, false]);
+    expect(log.notes['net.lastDisconnectReason']).toBe(longReason.slice(0, 200));
+    expect(log.notes['net.lastDisconnectClose']).toBe(false);
   });
 
   it('never breaks connection handling when diagnostics throw', () => {

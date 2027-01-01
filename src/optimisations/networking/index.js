@@ -8,7 +8,8 @@
  * for recent outbound chat messages (bounded pending list) and expose whether
  * an echo was seen. Emitted pending entries lazily expire after
  * `BCO_LIMITS.NET_PENDING_CHAT_TTL_MS` on the next observation (no timer);
- * entries still queued without a MsgId are never expired by that rule. It
+ * entries without a MsgId expire after that window only when the readable game
+ * send queue no longer holds the payload, and an unreadable queue keeps them. It
  * never changes the game's protocol, rate limits, queue, ordering, or delivery
  * behaviour, and it never sends or resends anything.
  *

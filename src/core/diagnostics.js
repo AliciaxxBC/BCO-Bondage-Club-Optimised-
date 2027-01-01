@@ -91,9 +91,10 @@ export function createDiagnostics({
     counter(name, delta = 1) {
       const key = typeof name === 'string' ? name : String(name);
       // One Map lookup for the common existing-key path. A stored counter is
-      // always a finite number, so `undefined` reliably means a new key.
+      // always a finite number, so `undefined` reliably means a new key. The
+      // common `+1` path skips the finite-number check.
       const current = counters.get(key);
-      const step = Number.isFinite(delta) ? delta : 1;
+      const step = delta === 1 ? 1 : Number.isFinite(delta) ? delta : 1;
       if (current !== undefined) {
         counters.set(key, current + step);
         return;
@@ -108,7 +109,9 @@ export function createDiagnostics({
      */
     note(name, value) {
       const key = typeof name === 'string' ? name : String(name);
-      if (!state.has(key) && state.size >= keyLimit) return;
+      // Check the budget before the membership lookup: below the key limit a
+      // note is one Map.set, with no Map.has on every hot-path update.
+      if (state.size >= keyLimit && !state.has(key)) return;
       state.set(key, value);
     },
 

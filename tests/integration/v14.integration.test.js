@@ -54,11 +54,11 @@ function clothGroup(win) {
 }
 
 describe('BCO v1.4 - startup, registry and cache-budget manager', () => {
-  it('starts 7/7 modules with 18 hooks, no production warm-up hook and a five-category cache snapshot', async () => {
+  it('starts 7/7 modules with 18 hooks, no DialogInventoryBuild hook and a three-category cache snapshot', async () => {
     const sim = track(await bootSim());
     const { window: win } = sim;
     expect(win.BCO.version).toBe(BCO_VERSION);
-    expect(BCO_VERSION).toBe('1.7.0');
+    expect(BCO_VERSION).toMatch(/^\d+\.\d+\.\d+$/);
 
     const diag = win.BCO.getDiagnostics();
     expect(diag.modules.map((m) => m.id)).toEqual([
@@ -71,7 +71,6 @@ describe('BCO v1.4 - startup, registry and cache-budget manager', () => {
       'menu-preload',
     ]);
     expect(diag.modules.filter((m) => m.status !== 'active')).toEqual([]);
-    expect(diag.modules.find((m) => m.id === 'warmup')).toBeUndefined();
     expect(diag.hooks).toHaveLength(18);
     const byTarget = Object.fromEntries(diag.hooks.map((hook) => [hook.target, hook]));
     expect(byTarget.DialogInventoryBuild).toBeUndefined();
@@ -87,7 +86,7 @@ describe('BCO v1.4 - startup, registry and cache-budget manager', () => {
     expect(buildInfo ? buildInfo.hookedByMods.includes('BCO') : false).toBe(false);
     const infoLines = sim.capture.info.filter((line) => line.includes('[BCO]'));
     expect(infoLines).toHaveLength(1);
-    expect(infoLines[0]).toContain('v1.7.0 active: 7/7 modules.');
+    expect(infoLines[0]).toContain(`v${BCO_VERSION} active: 7/7 modules.`);
 
     // Central cache manager snapshot shape and category budgets.
     expect(diag.caches).toBeTruthy();
@@ -97,8 +96,6 @@ describe('BCO v1.4 - startup, registry and cache-budget manager', () => {
       'menu',
       'appearance',
       'text',
-      'images',
-      'warmup',
     ]);
     const categoryBudgets = Object.fromEntries(
       diag.caches.categories.map((category) => [category.id, category.budgetBytes]),
@@ -107,8 +104,6 @@ describe('BCO v1.4 - startup, registry and cache-budget manager', () => {
       menu: BCO_LIMITS.CACHE_MENU_BUDGET_BYTES,
       appearance: BCO_LIMITS.CACHE_APPEARANCE_BUDGET_BYTES,
       text: BCO_LIMITS.CACHE_TEXT_BUDGET_BYTES,
-      images: BCO_LIMITS.CACHE_IMAGE_BUDGET_BYTES,
-      warmup: BCO_LIMITS.CACHE_WARMUP_BUDGET_BYTES,
     });
     const categorySum = diag.caches.categories.reduce((sum, category) => sum + category.bytes, 0);
     expect(diag.caches.totalBytes).toBe(categorySum);
@@ -147,9 +142,17 @@ describe('BCO v1.4 - startup, registry and cache-budget manager', () => {
       priority: 3,
       scope: 'session',
     });
-    // Production warm-up is disabled since v1.5.1, so its room-scoped provider
-    // is not registered.
-    expect(cacheSnapshot(diag, 'image-warm.images')).toBeNull();
+    // Only the five shipped cache providers are registered.
+    const registeredCacheIds = diag.caches.categories
+      .flatMap((category) => category.caches.map((cache) => cache.id))
+      .sort();
+    expect(registeredCacheIds).toEqual([
+      'menu-cache.appearance',
+      'menu-cache.helperDerived',
+      'menu-cache.replaceAppearance',
+      'rendering-text.wrap',
+      'rendering-text.wrapSize',
+    ]);
 
     expect(bcoErrors(sim)).toEqual([]);
     expect(sim.capture.windowErrors).toEqual([]);
@@ -262,7 +265,6 @@ describe('BCO v1.5.1 - production preview warm-up is disabled', () => {
     expect(sim.state.imageGets).toEqual([]);
     expect(sim.state.imageLoads).toEqual([]);
     expect(sim.idlePending()).toBe(0);
-    expect(sim.moduleStats('warmup')).toBeNull();
 
     // Repeat builds and user input do not schedule idle work or timers either.
     win.DialogInventoryBuild(win.Player, clothGroup(win));

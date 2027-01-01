@@ -27,7 +27,7 @@ Goal: understand the real problem, constraints and smallest safe change before e
 ## 4. Define the smallest safe change
 
 - Name the owner files and the layer where the fix belongs. Do not patch a symptom in a deeper/shallower layer.
-- Reuse existing services: cache manager, compatibility gate, simulator. The warm-up scheduler is optional disabled source in production since v1.5.1; do not wire it into production without live evidence and a `MustDraw` redraw mitigation.
+- Reuse existing services: cache manager, compatibility gate, simulator. Preview warming is absent: v1.5.1 removed it from production and v1.8.0 deleted the unused source/tests/limits. Do not add preview warming without live evidence and a `MustDraw` redraw mitigation.
 - List invariants that must not change: call order, return values, base errors, validation, visual output, protocol, addon hooks.
 - Define shared contracts before parallel work. The lead owns `src/core/`, `src/entry/`, `src/shared/constants.js`, docs, versioning and release.
 - Write the evidence level required: source inspection, unit tests, integration simulation, benchmark/live check, or audit.
@@ -38,7 +38,7 @@ Goal: understand the real problem, constraints and smallest safe change before e
 | --- | --- | --- |
 | Low | comments, docs, skill text, small test updates | `node scripts/check-ai-infra.js` for AI docs; focused syntax or test |
 | Medium | one module hook/cache/controller | focused Vitest files; simulator integration if interaction changes |
-| High | compat gate, core wiring, menu fast paths, version/release, optional disabled warm-up source | focused tests, full `npm run check`, relevant benchmarks, independent audit |
+| High | compat gate, core wiring, menu fast paths, version/release | focused tests, full `npm run check`, relevant benchmarks, independent audit |
 
 ## 6. Start the checkpoint
 

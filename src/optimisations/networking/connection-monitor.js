@@ -30,6 +30,7 @@ export function createConnectionMonitor({ win, diagnostics, chatTracker = null }
   /** @type {boolean | null} */
   let connected = null;
   let disconnected = false;
+  let inDisconnect = false;
 
   return {
     /** ServerConnect hook. @param {any[]} args @param {(args: any[]) => any} next */
@@ -52,6 +53,25 @@ export function createConnectionMonitor({ win, diagnostics, chatTracker = null }
 
     /** ServerDisconnect hook. @param {any[]} args @param {(args: any[]) => any} next */
     onDisconnect(args, next) {
+      // R135 ForceDisconnect calls ServerDisconnect(data, true), whose base
+      // closes the socket and can synchronously trigger the socket disconnect
+      // handler -> ServerDisconnect() again. Delegate nested calls only so one
+      // disconnect is counted and warned once.
+      if (inDisconnect) return next(args);
+
+      let reason = null;
+      let close = false;
+      try {
+        if (Array.isArray(args)) {
+          const rawReason = args[0];
+          if (typeof rawReason === 'string' && rawReason.length > 0) reason = rawReason.slice(0, 200);
+          close = args[1] === true;
+        }
+      } catch {
+        reason = null;
+        close = false;
+      }
+
       let pending = 0;
       let queueKnown = false;
       try {
@@ -64,12 +84,22 @@ export function createConnectionMonitor({ win, diagnostics, chatTracker = null }
         // Ignore queue lookup errors; base disconnect still runs.
       }
 
-      const result = next(args);
+      let result;
+      inDisconnect = true;
+      try {
+        result = next(args);
+      } finally {
+        inDisconnect = false;
+      }
 
       try {
         disconnected = true;
         connected = false;
-        if (note !== null) note('net.connected', false);
+        if (note !== null) {
+          note('net.connected', false);
+          note('net.lastDisconnectClose', close);
+          if (reason !== null) note('net.lastDisconnectReason', reason);
+        }
         if (counter !== null) counter('net.disconnects');
         const hadQueued = queueKnown && pending > 0;
         let chatPending = 0;
@@ -94,10 +124,11 @@ export function createConnectionMonitor({ win, diagnostics, chatTracker = null }
             eventParts.push(`${chatPending} chat message(s) awaiting server confirmation`);
             warnParts.push(`${chatPending} chat message(s) were awaiting server confirmation`);
           }
-          if (event !== null) event(`Disconnected with ${eventParts.join(' and ')}.`);
+          const reasonSuffix = reason !== null ? ` (reason: ${reason})` : '';
+          if (event !== null) event(`Disconnected with ${eventParts.join(' and ')}${reasonSuffix}.`);
           if (warn !== null) {
             warn(
-              `Connection lost while ${warnParts.join(' and ')}. ` +
+              `Connection lost while ${warnParts.join(' and ')}${reasonSuffix}. ` +
                 'BCO does not resend them automatically.'
             );
           }

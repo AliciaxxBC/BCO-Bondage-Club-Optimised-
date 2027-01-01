@@ -11,6 +11,7 @@
  */
 import { describe, it, expect } from 'vitest';
 
+import { BCO_LIMITS } from '../../src/shared/constants.js';
 import { createMemoryModule } from '../../src/optimisations/memory/index.js';
 
 function makeMemoCaches() {
@@ -127,6 +128,7 @@ describe('simulated long-session memory stability (accelerated simulation, not r
     const CYCLES = 300;
     let totalSent = 0;
     let normalReleases = 0;
+    let onlineInCache = 0;
     let expectedClears = 0;
     const listRef = win.ChatRoomLastMessage;
     let savedSpeechLen = win.ChatRoomLastMessage.length;
@@ -140,6 +142,7 @@ describe('simulated long-session memory stability (accelerated simulation, not r
       for (let i = 0; i < onlineCount; i++) {
         win.Character.push({ AccountName: `Online-${cycle}-${i}`, MemberNumber: 1000 + i });
       }
+      onlineInCache += onlineCount;
       win.Character.push({ AccountName: `Fixed-${cycle % 3}`, MemberNumber: 0 });
       win.DrawingGetTextSize.size += 20 + (cycle % 37);
       win.RectFitIntoRect.size += 10 + (cycle % 19);
@@ -169,8 +172,9 @@ describe('simulated long-session memory stability (accelerated simulation, not r
       }
 
       // ── Leave the room: every 25th exit is a hard exit (base clears
-      // characters itself); BCO must clear caches on both paths and release
-      // Online-* entries on normal exits without touching history. ──────────
+      // characters itself); BCO clears caches on both paths, keeps Online-*
+      // entries while the cached count is within the limit, and releases them
+      // only when the cache exceeds it. History is never touched. ─────────────
       const hardExit = cycle % 25 === 24;
       const baseLeave = (args) => {
         win.ChatRoomData = null;
@@ -179,10 +183,19 @@ describe('simulated long-session memory stability (accelerated simulation, not r
       };
       const result = hooks.ChatRoomLeave.callback([hardExit ? true : undefined], (args) => baseLeave(args));
       expect(result).toBe('left');
-      if (!hardExit) normalReleases += onlineCount;
+      if (hardExit) {
+        onlineInCache = 0;
+      } else if (onlineInCache > BCO_LIMITS.ONLINE_CHARACTER_CACHE_LIMIT) {
+        normalReleases += onlineInCache;
+        onlineInCache = 0;
+      }
       expectedClears += 3;
 
-      expect(win.Character.some((character) => character.AccountName.startsWith('Online-'))).toBe(false);
+      const onlineRemaining = win.Character.filter((character) =>
+        character.AccountName.startsWith('Online-'),
+      ).length;
+      expect(onlineRemaining).toBe(onlineInCache);
+      expect(onlineRemaining).toBeLessThanOrEqual(BCO_LIMITS.ONLINE_CHARACTER_CACHE_LIMIT);
       expect(win.DrawingGetTextSize.size).toBe(0);
       expect(win.RectFitIntoRect.size).toBe(0);
       expect(win.ExtendedItemRequirementCheckMessageMemo.size).toBe(0);
@@ -200,6 +213,7 @@ describe('simulated long-session memory stability (accelerated simulation, not r
     expect(win.ChatRoomLastMessage[win.ChatRoomLastMessage.length - 1]).toBe(
       `cycle-${CYCLES - 1}-msg-${(CYCLES - 1) % 5}`,
     );
+    expect(normalReleases).toBeGreaterThan(0);
     expect(counters.get('memory.onlineCharactersReleased')).toBe(normalReleases);
     expect(counters.get('memory.memoCachesCleared')).toBe(expectedClears);
     expect(errors).toHaveLength(0);

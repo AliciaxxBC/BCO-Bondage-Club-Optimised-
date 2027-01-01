@@ -18,15 +18,15 @@ Goal: implement a verified optimisation safely, with tests and evidence.
    - visuals, animations, sorting, previews, messages and protocol;
    - addon hooks: fast paths check the compat gate and delegate when an external hook/patch exists.
 4. No permanent timers, polling, always-on rAF loops, synchronous bursts, forced GC or dummy allocations.
-5. Production has **no** preview warm-up since v1.5.1: do not import/register the optional `warmup` module without live evidence that interaction improves and a design that avoids R135 `ImageCache` `MustDraw` redraws. If the optional disabled warm-up source is ever redesigned: use `createWarmupScheduler`; request-only hook; bounded idle slices (2–4 ms target); adaptive selection batches; pause for interaction/busy/no-idle; clear the callback on timeout/no-idle without a retry and re-arm only on a fresh `schedule()`; cancel stale work; event-driven image completion; use game cache only.
+5. There is **no** preview warm-up: the `warmup`/`images`/`warmup-scheduler` source, its unit tests, limits and cache categories were deleted in v1.8.0. Do not reintroduce preview URL selection, image requests, warm-up listeners or `DialogInventoryBuild` hooks without live evidence and a design that avoids R135 `ImageCache` `MustDraw` redraws.
 6. For caches: cheap hit path, bounded size, correct invalidation, copy-on-return where required, fallback on uncertainty. Remove or narrow any cache that costs more than it saves.
 7. For fast paths: single-pass validation where possible without weakening checks; compat gate first.
 8. Keep diagnostics/stat keys bounded and useful. Update `getStats()` deliberately; document changed keys.
 
 ## 3. Tests first or alongside
 
-- Unit tests in the owning `tests/<area>/` folder with fake `ctx`/window; no `src/core/` imports import in unit tests.
-- Tests for cache hit/miss/invalidation, stale cancellation, budget/deferral, duplicate prevention, disposal/re-init.
+- Unit tests in the owning `tests/<area>/` folder with fake `ctx`/window; unit tests must not import `src/core/`.
+- Tests for cache hit/miss/invalidation, cleanup, bounds, duplicate prevention, disposal/re-init.
 - Tests for compat gate: no compat (fast path), exclusive, external hook before/after BCO, outer/inner priority, external patches, throws, base error propagation.
 - Integration tests in `tests/integration/` using the R135-faithful simulator; add simulator features only for verified R135 behaviour.
 - Do not weaken or delete existing assertions to pass. Update tests only when intended behaviour changed; strengthen them for the new contract.
@@ -38,9 +38,10 @@ Goal: implement a verified optimisation safely, with tests and evidence.
 3. Build (`node scripts/build.mjs`) and integration tests on the built artifact.
 4. Full `npm run check` before release.
 5. Relevant benchmarks on the final build:
-   - synthetic: `node scripts/benchmark-v15.mjs`;
-   - live page (v1.7 focused helper cache): `BCO_V17_VARIANTS='plain=none;v1.6.1=git:f75b40f;candidate=file:dist/bco.user.js' BCO_V17_SAMPLES=12 BCO_V17_FRAMES=120 BCO_V17_OUT=benchmarks/v1.7-live-raw.json node scripts/benchmark-live-v17.mjs` (or the current focused/chat-action harness for the version being changed);
+   - focused helper/menu harness: `scripts/benchmark-live-v17.mjs` (headless live R135, not logged in; add `BCO_V17_EXTRA=1` for BodyHands/cold-miss);
+   - chat/action harness: `scripts/benchmark-live-v161.mjs`;
    - proxies: `npm run benchmark:browser`, `node --expose-gc scripts/benchmark.mjs`.
+   Historical scripts are for their original versions only; see `benchmarks/methodology.md`.
 6. Record only observed results with environment and evidence level. If something was not observed, write **NOT TESTED**.
 
 ## 5. Handoff and documentation

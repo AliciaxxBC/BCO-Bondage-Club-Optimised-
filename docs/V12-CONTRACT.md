@@ -63,7 +63,7 @@ cache entries, 32 pending echo entries, 50 diagnostic events, 64 diagnostic keys
 
 | Limit | Value | Meaning |
 | --- | --- | --- |
-| `NET_PENDING_CHAT_TTL_MS` | 30000 | Lazy expiry for pending chat entries that already carry an emitted `MsgId` (no timer; checked on send/echo/disconnect/stats). Queued entries without `MsgId` are never expired by this rule. |
+| `NET_PENDING_CHAT_TTL_MS` | 30000 | Lazy expiry for pending chat entries (no timer; checked on send/echo/disconnect/stats). Entries with an emitted `MsgId` expire after TTL; entries without `MsgId` expire only when the readable game send queue no longer holds that exact payload (an unreadable queue keeps them conservatively). v1.7.1. |
 | `RENDER_WRAP_SIZE_CACHE_ENTRIES` | 256 | Bound for the `GetWrapTextSize` result-font cache (implemented and verified against the base font output). |
 
 Do not add a new limit without asking the lead (put it in the final report). Do not hard-code a

@@ -8,6 +8,7 @@ Goal: ship a consistent, verified version without losing work or claiming unveri
 - `git status --short` inspected; unrelated or user changes are preserved. Never reset, clean or discard.
 - `git fetch origin`; inspect `git log --oneline HEAD..origin/main` and `origin/main..HEAD`. If remote moved, reconcile safely; never force-push.
 - Confirm version is the intended next version and has not already been released on remote.
+- Confirm the project tree contains one production implementation only: no reference copies inside the repository, no scratch builds, no temp benchmark profiles/logs. Reference copies outside the repository are preserved.
 
 ## 2. Version and docs consistency
 
@@ -15,7 +16,7 @@ Update together:
 - `src/shared/constants.js` (`BCO_VERSION`),
 - `package.json` and `package-lock.json`,
 - `AI/CURRENT-STATE.md` (version, artifact size/hash, test counts, benchmark summary, commit reference),
-- `PROGRESS.md`, `README.md`, `QUICKSTART.md`, `ARCHITECTURE-MAP.md`, `docs/INTEGRATION-CONTRACT.md`, current contract (`docs/V17-CONTRACT.md`; earlier contracts are historical),
+- `PROGRESS.md`, `README.md`, `QUICKSTART.md`, `ARCHITECTURE-MAP.md`, `docs/INTEGRATION-CONTRACT.md`, current contract (`docs/V18-CONTRACT.md`; earlier contracts are historical),
 - affected `AI/` maps, workflows/skills if rules changed,
 - `benchmarks/` final reports and `benchmarks/methodology.md`.
 
@@ -38,24 +39,24 @@ Confirm:
 
 ## 4. Benchmarks on the final build
 
-Run in a sensible order and record the exact commands and artifact hash:
-1. `npm run benchmark:browser`
-2. `node --expose-gc scripts/benchmark.mjs`
-3. `node scripts/benchmark-v15.mjs`
-4. For v1.7.0: `BCO_V17_VARIANTS='plain=none;v1.6.1=git:f75b40f;candidate=file:dist/bco.user.js' BCO_V17_SAMPLES=12 BCO_V17_FRAMES=120 BCO_V17_OUT=benchmarks/v1.7-live-raw.json node scripts/benchmark-live-v17.mjs` (headless R135 other-player/helper cache, not logged in). Use the verified previous-release ref/output for later versions; v1.5/v1.6 scripts and reports remain historical. Write a new versioned results report; never replace historical reports.
-5. `node scripts/check-ai-infra.js`
+Run the two live R135 harnesses on the final build and record exact commands, variant hashes and artifact sizes (headless R135, not logged in):
 
-Never report synthetic/headless results as logged-in gameplay. Keep historical reports intact.
+1. Focused helper/menu harness `scripts/benchmark-live-v17.mjs` with plain, FAST A v1.0.0 (`git:11d6b64`), FAST B v1.3.0 (`git:d3ad7eb`), v1.7.1 (saved reconstructed bundle) and candidate, `BCO_V17_EXTRA=1`, three runs (`benchmarks/v1.8-v17-raw-1.json` through `-3`), rotated variant order.
+2. Chat/action harness `scripts/benchmark-live-v161.mjs` with the same five variants, three runs (`benchmarks/v1.8-v161-raw-1.json` through `-3`), rotated variant order.
+3. Proxies as needed: `npm run benchmark:browser`, `node --expose-gc scripts/benchmark.mjs`.
+4. `node scripts/check-ai-infra.js`.
+
+Write new versioned result reports (`benchmarks/v1.8-live-results.md`, `benchmarks/v1.8-regression-results.md`); never replace historical reports. Older scripts remain for their original versions only; deleted v1.4/v1.5 generator scripts must not be referenced. Never report synthetic/headless results as logged-in gameplay.
 
 ## 5. Audit and final diff
 
 - Run one independent read-only audit after integration (see `independent-review.md`).
 - Fix valid findings; re-run affected tests/checks/benchmarks; update docs if behaviour/stats changed.
-- Inspect `git status` and `git diff` (plus full new files) for temp files, secrets, debug leftovers, hand-edited dist, stale docs, version drift.
+- Inspect `git status` and `git diff` (plus full new files) for temp files, secrets, debug leftovers, hand-edited dist, stale docs, version drift, reference copies.
 
 ## 6. Commit, push, verify remote
 
-1. Stage source, tests, docs, benchmark reports and generated `dist/bco.user.js` together. Do not commit ignored temp files (`.freebuff/`).
+1. Stage source, tests, docs, benchmark reports/raw data and generated `dist/bco.user.js` together. Do not commit ignored temp files (`.freebuff/`).
 2. Commit with a descriptive message. Include co-author footer only if required by the project instructions.
 3. Push `origin main` only after checks pass. Never force-push.
 4. Verify:

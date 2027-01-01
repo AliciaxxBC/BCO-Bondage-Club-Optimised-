@@ -214,7 +214,15 @@ export function createAddonCompatGate({
   /** Refresh when the cached metadata is missing or older than refreshMs. */
   function ensureCurrent() {
     if (disposed) return;
-    const current = readClock(clock);
+    // Inline clock read: this runs on every fast-path call, so skip the helper
+    // call and keep the same conservative throw/NaN handling.
+    let current = null;
+    try {
+      const value = Number(clock());
+      if (Number.isFinite(value)) current = value;
+    } catch {
+      current = null;
+    }
     if (lastCheckedAt === null) {
       readFromSdk(current);
       return;

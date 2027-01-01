@@ -27,25 +27,25 @@ compatibility specialist and linked from `AGENTS.md`. Verified game/addon facts 
 | 2 | `chat-retention` | `ChatRoomMessageGetById` | 0 | No | Calls base first; archive fallback only when base returns null. |
 | 3 | `chat-retention` | `ChatRoomScrollToReplyID` | 0 | No | Restores archived node, then calls base scroll. |
 | 4 | `chat-retention` | `ChatRoomClearAllElements` | 0 | No | Resets archive state around base call. |
-| 5 | `memory` | `ChatRoomLeave` | -100 | No | Cleanup only after base leave when `ChatRoomData == null`. |
+| 5 | `memory` | `ChatRoomLeave` | -100 | No | Cleanup only after base leave when `ChatRoomData == null`; keeps `Online-*` reuse up to 128 and calls base delete above the limit (v1.7.1). |
 | 6 | `rendering-text` | `fragmentText` | 0 | **Yes** (cache hit) | Delegates when an external hook/patch exists. |
 | 7 | `rendering-text` | `GetWrapTextSize` | 0 | **Yes** (cache hit) | Delegates when an external hook/patch exists. |
 | 8 | `runtime` | `ServerSendQueueProcess` | -10000 | **Yes** (empty queue) | Delegates when an external hook/patch exists. |
 | 9 | `networking` | `ServerSend` | 0 | No | Observation only, after base. |
 | 10 | `networking` | `ChatRoomMessage` | 0 | No | Read-only echo observation around base. |
 | 11 | `networking` | `ServerConnect` | 0 | No | Observation only. |
-| 12 | `networking` | `ServerDisconnect` | 0 | No | Counts at-risk pending chat after base; one warning. |
+| 12 | `networking` | `ServerDisconnect` | 0 | No | Reentrant nested calls delegate only; counts at-risk pending chat after base; records bounded reason/close notes; one warning. |
 | 13 | `networking` | `ServerReconnecting` | 0 | No | Counts reconnect attempts only. |
 | 14 | `menu-cache` | `AssetGetAllAppearanceForCharacter` | 0 | **Yes** (cache hit) | Fresh Map/arrays returned; delegates when an external hook/patch exists. |
 | 15 | `menu-cache` | `DialogInventorySort` | 0 | **Yes** (fast sort) | Same order; same `undefined` return; delegates on external hooks. |
 | 16 | `menu-cache` | `InventoryReplaceAppearance` | 0 | **Yes** (helper fast path) | Narrow `InventoryAllow` helper snapshot; delegates otherwise. |
 | 17 | `menu-cache` | `CharacterLoadEffect` | 0 | **Yes** (helper cache hit) | Only `InventoryAllow` helper; full appearance/effect/attribute input snapshot; fresh outputs; delegates for other characters or mismatches. |
-| 18 | `menu-cache` | `PoseRefresh` | 0 | **Yes** (helper cache hit) | Only `InventoryAllow` helper; validates pose inputs, `PoseRecord`, `PoseFemale3DCG` and fallback dependencies; delegates for other characters, invalid pose input or truthy `BodyHands`. |
+| 18 | `menu-cache` | `PoseRefresh` | 0 | **Yes** (helper cache hit) | Only `InventoryAllow` helper; validates pose inputs, `PoseRecord`, `PoseFemale3DCG` and fallback dependencies; replays the legacy old-mapping `BodyHands` delete on hits (v1.7.1) and delegates for other characters or invalid pose input. |
 
-`DialogInventoryBuild` is **not hooked** in production since v1.5.1. `ChatRoomChatInputChangeHandler`
+`DialogInventoryBuild` is **not hooked** and its policy entry was removed in v1.8.0 alongside
+the deleted `warmup`/`images` experiment source and tests. `ChatRoomChatInputChangeHandler`
 is **not hooked** since v1.6.1; R135 runs its synchronous handler directly, so there is no BCO
-input hook to defer or gate. The optional, disabled `warmup` source and its policy entry remain
-in the repository for future experiments only; importing it would add one module and hook.
+input hook to defer or gate.
 Production has 7 modules / 18 hooks; eight hooks have gated skip fast paths (the six earlier paths plus `CharacterLoadEffect` and `PoseRefresh`).
 
 Production hooks use the light hook adapter (`lightHooks: true`). Each audited callback catches
@@ -58,9 +58,8 @@ Non-SDK listeners: `chat-retention` installs one passive click capture listener 
 on dispose; it never stops/prepends the event. It moves from temporary `document` capture to
 `#chat-room-reply-indicator` once the chat UI exists, so unrelated document clicks (menus,
 inventory, action items, canvas) do no BCO work. No production module installs input listeners
-or idle handles. The optional disabled warm-up scheduler would install four passive capture
-listeners (`pointerdown`, `keydown`, `wheel`, `touchstart`) for its quiet pause; they are not
-registered in the shipped build (see `src/shared/warmup-scheduler.js`).
+or preview-warm-up idle handles. `menu-preload` has at most one bounded idle/timeout handle
+and stops on timeout-only idle or dispose.
 
 ## 3. Fast-path compatibility gate (`src/shared/addon-compat.js`)
 

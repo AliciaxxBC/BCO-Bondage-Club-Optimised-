@@ -28,7 +28,7 @@ Read this file first. For live versions, commit state, test counts and benchmark
 
 ## Architecture and ownership
 
-Seven modules run behind one SDK registration: `chat-retention`, `memory`, `rendering-text`, `runtime`, `networking`, `menu-cache`, `menu-preload` (18 SDK hooks). The optional `warmup`/`images`/`warmup-scheduler` source is **not imported in production since v1.5.1**; the `rendering` input module was removed in v1.6.1. Since v1.7.0 `menu-cache` also hooks `CharacterLoadEffect` and `PoseRefresh` for the shared `InventoryAllow` helper only. Details: [`AI/ARCHITECTURE.md`](AI/ARCHITECTURE.md), [`docs/INTEGRATION-CONTRACT.md`](docs/INTEGRATION-CONTRACT.md) and [`docs/V17-CONTRACT.md`](docs/V17-CONTRACT.md).
+Seven modules run behind one SDK registration: `chat-retention`, `memory`, `rendering-text`, `runtime`, `networking`, `menu-cache`, `menu-preload` (18 SDK hooks). Version 1.8.0 is the clean rebuild of that architecture: it deletes the unused `warmup`/`images`/`warmup-scheduler` experiment and its tests, removes the `DialogInventoryBuild` policy, rebalances the soft cache budgets to menu 120 / appearance 120 / text 60 MiB, and trims hot-path work in diagnostics, monitors, compatibility clock checks, helper miss allocations, text-cache accounting and queue reads without changing behaviour. The `rendering` input module was removed in v1.6.1; `menu-cache` hooks `CharacterLoadEffect` and `PoseRefresh` only for the shared `InventoryAllow` helper; v1.7.1 keeps the BodyHands hit replay and the other regression fixes. Details: [`AI/ARCHITECTURE.md`](AI/ARCHITECTURE.md), [`docs/INTEGRATION-CONTRACT.md`](docs/INTEGRATION-CONTRACT.md) and [`docs/V18-CONTRACT.md`](docs/V18-CONTRACT.md).
 
 | Area | Owns |
 | --- | --- |
@@ -38,7 +38,7 @@ Seven modules run behind one SDK registration: `chat-retention`, `memory`, `rend
 | Runtime / networking | `src/optimisations/runtime/`, `src/optimisations/networking/`, `tests/runtime/`, `tests/networking/` |
 | Memory specialist | `src/optimisations/memory/`, `tests/memory/` |
 | Menu / preload specialist | `src/optimisations/menus/`, `src/optimisations/preload/`, `tests/menus/`, `tests/preload/` |
-| Cache / warm-up specialist | `src/shared/cache-manager.js`, `src/shared/warmup-scheduler.js`, `src/optimisations/images/`, `src/optimisations/warmup/`, `tests/cache/`, `tests/images/`, `tests/warmup/` |
+| Cache / memory specialist | `src/shared/cache-manager.js`, `tests/cache/` |
 | Verification specialist | `tests/helpers/`, `tests/integration/`, `scripts/benchmark*.mjs`, `benchmarks/` |
 | Auditor | Read-only review; reports findings to the lead |
 
@@ -58,9 +58,8 @@ Workers edit only their scope. The lead defines shared interfaces before paralle
 
 - **Chat input runs vanilla since v1.6.1.** BCO does not hook `ChatRoomChatInputChangeHandler`; R135 runs its synchronous handler for every input event. Never add an animation-frame deferral around input: v1.6.0's coalescer delayed visible input by a frame in the headless probe even though it reduced handler calls.
 - **Chat retention runs after the base append and prunes in batches.** `ChatRoomAppendChat` must call `next(args)` before retiring messages; removing DOM before the game append forces extra browser layout. Batch size is `CHAT_PRUNE_BATCH_MESSAGES` (25), so the unprotected active log holds 50–74 messages and is exactly 50 at batch boundaries. Never prune a collapsed section; skipped pruning after an uncollapse append is intentional. See `chat-performance`.
-- **Helper derived-state cache is narrow and gated (v1.7.0).** `CharacterLoadEffect` and `PoseRefresh` fast paths exist only for the shared `InventoryAllow` helper and skip base work only after a full input snapshot check. Every other character delegates. Hits return fresh arrays/objects; base errors propagate and invalidate the snapshot; non-helper calls read no compat state or window data. Keep `CharacterRefresh` unhooked.
-- **Production has no preview warm-up since v1.5.1.** R135 `ImageCache` marks characters wearing a newly loaded asset `MustDraw = true`; background preview loads can therefore add redraw work during play. Do not import or register the optional `warmup` module without new live interaction evidence and a design that avoids that redraw churn. Never do preview-path, hidden-check, URL or queue work synchronously inside an interaction hook such as `DialogInventoryBuild`. `menu-preload` yields permanently when the browser offers no genuine idle (timeout-only callback); do not add retry timers for it.
-- The optional disabled warm-up experiment uses `src/shared/warmup-scheduler.js`: one handle, target 2–4 ms per slice (`WARMUP_TASK_BUDGET_MS`), adaptive selection batches, pause during active input (`WARMUP_INTERACTION_QUIET_MS`), screen loading, hidden documents and when the browser gives no genuine idle time; timeout callbacks defer with no work or retry timer. If ever re-enabled, cancel stale work on context change, room leave and dispose.
+- **Helper derived-state cache is narrow and gated (v1.7.0; BodyHands fix v1.7.1).** `CharacterLoadEffect` and `PoseRefresh` fast paths exist only for the shared `InventoryAllow` helper and skip base work only after a full input snapshot check. Every other character delegates. Hits return fresh arrays/objects; empty effect inputs may reuse one frozen internal array (v1.8.0), never a returned value; base errors propagate and invalidate the snapshot; non-helper calls read no compat state or window data. A truthy current `PoseMapping.BodyHands` is validated and the exact R135 legacy delete is replayed on the old mapping object on hits; do not blanket-delegate it. Keep `CharacterRefresh` unhooked.
+- **There is no preview warm-up (removed from production in v1.5.1; source deleted in v1.8.0).** R135 `ImageCache` marks characters wearing a newly loaded asset `MustDraw = true`; background preview loads can therefore add redraw work during play. Do not add preview URL construction, hidden-item checks, image requests, image-warm caches or warm-up listeners. Never do preview-path, hidden-check, URL or queue work synchronously inside an interaction hook such as `DialogInventoryBuild` (not hooked in production). `menu-preload` yields permanently when the browser offers no genuine idle (timeout-only callback); do not add retry timers for it.
 - Cache only expensive, frequently reused work. Keep hits cheap; no expensive validation on every call. Invalidate on inventory, appearance, asset table, screen, room, addon mutation, disposal and version change. If validity is uncertain, call the base function.
 - The configured cache budget is soft headroom, never a fill target. Report BCO-managed estimates separately from JS heap and browser memory.
 - Keep main-thread work small and non-recurring. Measure task duration; split, defer or remove work that regularly exceeds the budget.
@@ -86,12 +85,10 @@ npm run build                 # rebuild dist/bco.user.js from source
 npm run verify                # distribution checks (node scripts/verify-dist.mjs)
 npm run benchmark:browser     # headless Chromium layout proxy -> benchmarks/browser-results.md
 node --expose-gc scripts/benchmark.mjs
-node scripts/benchmark-v15.mjs            # synthetic v1.5 microbenchmarks (historical helper surface)
-BCO_V16_VARIANTS='plain=none;v1.2=git:cf895db;v1.5.1=git:ab4b1a3;candidate=file:dist/bco.user.js' BCO_V16_CHAT_SAMPLES=24 BCO_V16_WRAP_ROUNDS=8 BCO_V16_ACTION_SAMPLES=12 BCO_V16_GAP_MS=250 BCO_V16_OUT=benchmarks/v1.6-live-raw.json node scripts/benchmark-live-v16.mjs  # historical v1.6.0 comparison
-BCO_V17_VARIANTS='plain=none;v1.6.1=git:f75b40f;candidate=file:dist/bco.user.js' BCO_V17_SAMPLES=12 BCO_V17_FRAMES=120 BCO_V17_OUT=benchmarks/v1.7-live-raw.json node scripts/benchmark-live-v17.mjs  # headless live R135 other-player/helper cache (not logged in)
-BCO_V161_VARIANTS='plain=none;v1.6.1=git:f75b40f;candidate=file:dist/bco.user.js' BCO_V161_CHAT_SAMPLES=24 BCO_V161_WRAP_ROUNDS=8 BCO_V161_ACTION_SAMPLES=12 BCO_V161_GAP_MS=250 BCO_V161_OUT=benchmarks/v1.7-regression-raw.json node scripts/benchmark-live-v161.mjs  # v1.7 chat/action regression check vs v1.6.1 (headless R135, not logged in)
-BCO_V161_VARIANTS='plain=none;v1.6.0=git:633fee1;candidate=file:dist/bco.user.js' BCO_V161_CHAT_SAMPLES=24 BCO_V161_WRAP_ROUNDS=8 BCO_V161_ACTION_SAMPLES=12 BCO_V161_GAP_MS=250 BCO_V161_OUT=benchmarks/v1.6.1-live-raw.json node scripts/benchmark-live-v161.mjs  # v1.6.1 chat/action harness (historical baseline; not logged in); add BCO_V161_ADDON=1 for simulated Mod SDK addon mode
 node scripts/check-ai-infra.js            # AI knowledge-base validator
+# Headless live R135 benchmarks (not logged in; see benchmarks/methodology.md):
+BCO_V17_VARIANTS='plain=none;v1.0=git:11d6b64;v1.3=git:d3ad7eb;v1.7.1=file:<path>;v1.8.0=file:dist/bco.user.js' BCO_V17_SAMPLES=12 BCO_V17_FRAMES=120 BCO_V17_EXTRA=1 BCO_V17_OUT=benchmarks/v1.8-v17-raw-1.json node scripts/benchmark-live-v17.mjs
+BCO_V161_VARIANTS='plain=none;v1.0=git:11d6b64;v1.3=git:d3ad7eb;v1.7.1=file:<path>;v1.8.0=file:dist/bco.user.js' BCO_V161_CHAT_SAMPLES=24 BCO_V161_WRAP_ROUNDS=8 BCO_V161_ACTION_SAMPLES=12 BCO_V161_GAP_MS=250 BCO_V161_OUT=benchmarks/v1.8-v161-raw-1.json node scripts/benchmark-live-v161.mjs
 ```
 
 Evidence levels are always separated: source inspection, unit tests, JSDOM simulation, Node synthetic benchmark, headless browser proxy, live R135 page with synthetic player (not signed in), live logged-in gameplay, real addon install. If it was not observed, write **NOT TESTED**.
@@ -111,7 +108,7 @@ To resume: read this file, `AI/CURRENT-STATE.md` and `AI/TASK-HANDOFF.md`; check
 
 1. Inspect Git state and remote; never discard user work, force-push or reset.
 2. Update `src/shared/constants.js`, `package.json` and `package-lock.json` together.
-3. Update affected code, tests, `AI/` maps, `AI/CURRENT-STATE.md`, `PROGRESS.md`, `README.md`, `docs/` and the current contract (`docs/V17-CONTRACT.md`; `docs/V16-CONTRACT.md` is historical).
+3. Update affected code, tests, `AI/` maps, `AI/CURRENT-STATE.md`, `PROGRESS.md`, `README.md`, `docs/` and the current contract (`docs/V18-CONTRACT.md`; earlier contracts are historical).
 4. Run `npm run check`; run focused tests and the relevant benchmarks on the final build; run `node scripts/check-ai-infra.js`.
 5. Run one independent read-only audit; fix worthwhile findings and re-check.
 6. Inspect the full diff; commit source, tests, docs and generated `dist/bco.user.js` together.

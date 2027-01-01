@@ -1,0 +1,4189 @@
+{
+  "startedAt": "2027-01-01T16:30:21.913Z",
+  "url": "https://www.bondageprojects.elementfx.com/R135/BondageClub/",
+  "evidenceLevel": "headless Chrome on live R135 page, not logged in, seeded synthetic player and seeded synthetic online target; local scripted call timings, network/server excluded; synthetic pose/effect properties only if noted in targetSetup.helperRelevant",
+  "node": "v26.15.1",
+  "platform": "win32 10.0.26300 x64",
+  "browserPath": "C:/Program Files/Google/Chrome/Application/chrome.exe",
+  "settings": {
+    "samples": 12,
+    "frames": 120,
+    "gapMs": 50,
+    "extra": true,
+    "extraOnly": true,
+    "variantsSpec": "plain=none;v1.6.1=git:f75b40f;v1.7.0=git:879c626;candidate=file:dist/bco.user.js"
+  },
+  "notes": [
+    "All times are synchronous main-thread execution on the live R135 page, measured with performance.now(); they exclude network and server processing.",
+    "Base wrapper counts/times measure the wrapped original game functions. On a BCO fast-path hit, BCO skips next(args), so InventoryReplaceAppearance / CharacterLoadEffect / PoseRefresh base counters stay flat; InventoryAllow and InventoryDisallow are not hooked and still run.",
+    "The synthetic online target is not logged in and not in a chat room; the scripted benches do not call ServerSend or ChatRoomPublishAction, though the live page may produce ambient wrapped ServerSend calls, which are recorded in integrity.network.",
+    "The struggle bench calls the real StruggleMinigameWasInterrupted(target) with saved/restored struggle globals and a candidate asset in a group the target has empty; it is not the real minigame UI or timing.",
+    "The apply bench is a scripted R135 DialogInventoryBuild -> InventoryDisallow loop -> InventoryRemove -> InventoryWear -> CharacterRefresh(target, true, true) -> DialogInventoryBuild approximation; it is not the real DialogStruggleStop network publish path. One base CharacterLoadEffect/PoseRefresh call per sample is expected from the target CharacterRefresh itself; helper calls should collapse on v1.7.0 hits.",
+    "BCO helper Effect/Attribute/AllowedActivePoseMapping/PoseMapping are checked for stability across samples and compared with direct calls to the unwrapped original base functions on the same helper state.",
+    "Live page headless Chrome without GPU; one fresh browser profile per variant; not logged in; no real addons or Violentmonkey installation."
+  ],
+  "browserProduct": "Chrome/159.0.8154.113",
+  "variants": {
+    "plain": {
+      "label": "plain",
+      "sourceKind": "none",
+      "sourceLabel": null,
+      "bytes": 0,
+      "sha256": null,
+      "browserProduct": "Chrome/159.0.8154.113",
+      "startInfo": {
+        "gameVersion": "R135",
+        "sdkVersion": "1.2.0",
+        "apiVersion": 1,
+        "assetIsArray": true,
+        "assetLength": 2780
+      },
+      "wrapInfo": {
+        "wrapped": [
+          "InventoryAllow",
+          "InventoryDisallow",
+          "InventoryReplaceAppearance",
+          "CharacterLoadEffect",
+          "PoseRefresh",
+          "CharacterRefresh",
+          "InventoryWear",
+          "InventoryRemove",
+          "DialogInventoryBuild",
+          "DialogInventorySort",
+          "AssetGetAllAppearanceForCharacter",
+          "StruggleMinigameWasInterrupted",
+          "ChatRoomPublishAction",
+          "ServerSend"
+        ],
+        "missing": [],
+        "count": 14
+      },
+      "startupDiag": null,
+      "setup": {
+        "ok": true,
+        "owned": 420,
+        "appearance": 27,
+        "wardrobe": 24
+      },
+      "targetSetup": {
+        "ok": true,
+        "group": "Cloth",
+        "usableCount": 131,
+        "rejectedCount": 3,
+        "usableSample": [
+          "RavenLeatherTop",
+          "SimpleStripeTShirt",
+          "CollegeOutfit1",
+          "MaidOutfit1",
+          "MaidOutfit2",
+          "StudentOutfit1",
+          "StudentOutfit2",
+          "StudentOutfit3"
+        ],
+        "target": {
+          "characterID": "BCO-TARGET",
+          "memberNumber": 67890,
+          "isPlayer": false,
+          "appearance": 30,
+          "effect": [
+            "Leash",
+            "Slow"
+          ],
+          "attribute": [
+            "UpperLarge",
+            "PussyLayer",
+            "Pussy1",
+            "GenitaliaCover",
+            "SuitLower",
+            "CanAttachMittens"
+          ],
+          "poseMapping": {
+            "BodyUpper": "BaseUpper",
+            "BodyLower": "LegsClosed"
+          },
+          "allowedActivePoseMapping": {
+            "BodyLower": [
+              "LegsClosed",
+              "Kneel"
+            ],
+            "BodyFull": [
+              "Hogtied",
+              "AllFours"
+            ]
+          }
+        },
+        "helperRelevant": {
+          "items": 30,
+          "beforeSynthetic": {
+            "allowPose": 1,
+            "setPose": 1,
+            "effects": 2,
+            "attrs": 5
+          },
+          "effectItems": 2,
+          "attrItems": 5,
+          "allowPoseItems": 1,
+          "setPoseItems": 1,
+          "syntheticPose": false,
+          "syntheticEffect": false,
+          "syntheticAttribute": false,
+          "realPropNames": [
+            "ClothAccessory/DollHandle",
+            "Corset/BarrelCorset",
+            "SuitLower/Catsuit",
+            "Bra/HarnessBra1"
+          ]
+        }
+      },
+      "actions": {
+        "bodyHands": {
+          "ok": true,
+          "samples": 12,
+          "group": "Cloth",
+          "candidateCount": 3,
+          "mitt": "ItemHands/FuturisticMittens",
+          "coat": "ClothOuter/Transparentraincoat",
+          "bodyHands": "TapedHands",
+          "sampleBodyHands": [
+            "TapedHands",
+            "TapedHands",
+            "TapedHands",
+            "TapedHands",
+            "TapedHands",
+            "TapedHands",
+            "TapedHands",
+            "TapedHands",
+            "TapedHands",
+            "TapedHands",
+            "TapedHands",
+            "TapedHands"
+          ],
+          "times": {
+            "samples": [
+              0.20000004768371582,
+              0.40000009536743164,
+              0.19999980926513672,
+              0.20000004768371582,
+              0.2999999523162842,
+              0.20000004768371582,
+              0.19999980926513672,
+              0.2999999523162842,
+              0.2999999523162842,
+              0.40000009536743164,
+              0.20000004768371582,
+              0.20000004768371582
+            ]
+          },
+          "results": [
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true
+          ],
+          "allExpected": true,
+          "bodyHandsAll": true,
+          "digestStable": true,
+          "helperDigest": {
+            "appearanceLength": 33,
+            "effect": [
+              "Leash",
+              "Slow",
+              "Block",
+              "BlockWardrobe",
+              "MergedFingers",
+              "UseRemote"
+            ],
+            "attribute": [
+              "UpperLarge",
+              "PussyLayer",
+              "Pussy1",
+              "GenitaliaCover",
+              "SuitLower",
+              "CanAttachMittens",
+              "FuturisticRecolor",
+              "FuturisticLock"
+            ],
+            "allowedActivePoseMapping": {
+              "BodyLower": [
+                "LegsClosed",
+                "Kneel"
+              ],
+              "BodyFull": [
+                "Hogtied",
+                "AllFours"
+              ],
+              "BodyHands": [
+                "TapedHands"
+              ],
+              "BodyUpper": [
+                "BackElbowTouch",
+                "BaseUpper",
+                "BackBoxTie"
+              ]
+            },
+            "poseMapping": {
+              "BodyUpper": "BaseUpper",
+              "BodyLower": "LegsClosed",
+              "BodyHands": "TapedHands"
+            }
+          },
+          "digestMatchesBase": true,
+          "baseDigestError": null,
+          "counters": {
+            "base": {
+              "InventoryAllow": {
+                "calls": 12,
+                "totalMs": 3.1
+              },
+              "InventoryDisallow": {
+                "calls": 12,
+                "totalMs": 3
+              },
+              "InventoryReplaceAppearance": {
+                "calls": 12,
+                "totalMs": 1.1
+              },
+              "CharacterLoadEffect": {
+                "calls": 12,
+                "totalMs": 0.7
+              },
+              "PoseRefresh": {
+                "calls": 12,
+                "totalMs": 0.7
+              },
+              "CharacterRefresh": {
+                "calls": 0,
+                "totalMs": 0
+              },
+              "InventoryWear": {
+                "calls": 0,
+                "totalMs": 0
+              },
+              "InventoryRemove": {
+                "calls": 12,
+                "totalMs": 0.1
+              },
+              "DialogInventoryBuild": {
+                "calls": 0,
+                "totalMs": 0
+              },
+              "DialogInventorySort": {
+                "calls": 0,
+                "totalMs": 0
+              },
+              "AssetGetAllAppearanceForCharacter": {
+                "calls": 0,
+                "totalMs": 0
+              },
+              "StruggleMinigameWasInterrupted": {
+                "calls": 0,
+                "totalMs": 0
+              },
+              "ChatRoomPublishAction": {
+                "calls": 0,
+                "totalMs": 0
+              },
+              "ServerSend": {
+                "calls": 1,
+                "totalMs": 0.9
+              }
+            }
+          },
+          "summary": {
+            "samples": {
+              "n": 12,
+              "median": 0.2,
+              "mean": 0.258,
+              "min": 0.2,
+              "max": 0.4,
+              "p95": 0.4
+            }
+          }
+        },
+        "coldMiss": {
+          "ok": true,
+          "samples": 12,
+          "group": "Cloth",
+          "asset": "Cloth/RavenLeatherTop",
+          "times": {
+            "samples": [
+              0.19999980926513672,
+              0.20000004768371582,
+              0.09999990463256836,
+              0.20000004768371582,
+              0.20000004768371582,
+              0.19999980926513672,
+              0.09999990463256836,
+              0.2999999523162842,
+              0.20000004768371582,
+              0.09999990463256836,
+              0.20000004768371582,
+              0.19999980926513672
+            ]
+          },
+          "results": [
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true
+          ],
+          "verified": true,
+          "perSampleBase": [
+            {
+              "CharacterLoadEffect": 1,
+              "PoseRefresh": 1,
+              "InventoryReplaceAppearance": 1
+            },
+            {
+              "CharacterLoadEffect": 1,
+              "PoseRefresh": 1,
+              "InventoryReplaceAppearance": 1
+            },
+            {
+              "CharacterLoadEffect": 1,
+              "PoseRefresh": 1,
+              "InventoryReplaceAppearance": 1
+            },
+            {
+              "CharacterLoadEffect": 1,
+              "PoseRefresh": 1,
+              "InventoryReplaceAppearance": 1
+            },
+            {
+              "CharacterLoadEffect": 1,
+              "PoseRefresh": 1,
+              "InventoryReplaceAppearance": 1
+            },
+            {
+              "CharacterLoadEffect": 1,
+              "PoseRefresh": 1,
+              "InventoryReplaceAppearance": 1
+            },
+            {
+              "CharacterLoadEffect": 1,
+              "PoseRefresh": 1,
+              "InventoryReplaceAppearance": 1
+            },
+            {
+              "CharacterLoadEffect": 1,
+              "PoseRefresh": 1,
+              "InventoryReplaceAppearance": 1
+            },
+            {
+              "CharacterLoadEffect": 1,
+              "PoseRefresh": 1,
+              "InventoryReplaceAppearance": 1
+            },
+            {
+              "CharacterLoadEffect": 1,
+              "PoseRefresh": 1,
+              "InventoryReplaceAppearance": 1
+            },
+            {
+              "CharacterLoadEffect": 1,
+              "PoseRefresh": 1,
+              "InventoryReplaceAppearance": 1
+            },
+            {
+              "CharacterLoadEffect": 1,
+              "PoseRefresh": 1,
+              "InventoryReplaceAppearance": 1
+            }
+          ],
+          "counters": {
+            "base": {
+              "InventoryAllow": {
+                "calls": 12,
+                "totalMs": 2.1
+              },
+              "InventoryDisallow": {
+                "calls": 12,
+                "totalMs": 2.1
+              },
+              "InventoryReplaceAppearance": {
+                "calls": 12,
+                "totalMs": 0.8
+              },
+              "CharacterLoadEffect": {
+                "calls": 12,
+                "totalMs": 0.5
+              },
+              "PoseRefresh": {
+                "calls": 12,
+                "totalMs": 0.6
+              },
+              "CharacterRefresh": {
+                "calls": 0,
+                "totalMs": 0
+              },
+              "InventoryWear": {
+                "calls": 6,
+                "totalMs": 1
+              },
+              "InventoryRemove": {
+                "calls": 18,
+                "totalMs": 0.1
+              },
+              "DialogInventoryBuild": {
+                "calls": 0,
+                "totalMs": 0
+              },
+              "DialogInventorySort": {
+                "calls": 0,
+                "totalMs": 0
+              },
+              "AssetGetAllAppearanceForCharacter": {
+                "calls": 0,
+                "totalMs": 0
+              },
+              "StruggleMinigameWasInterrupted": {
+                "calls": 0,
+                "totalMs": 0
+              },
+              "ChatRoomPublishAction": {
+                "calls": 0,
+                "totalMs": 0
+              },
+              "ServerSend": {
+                "calls": 0,
+                "totalMs": 0
+              }
+            }
+          },
+          "summary": {
+            "samples": {
+              "n": 12,
+              "median": 0.2,
+              "mean": 0.183,
+              "min": 0.1,
+              "max": 0.3,
+              "p95": 0.3
+            }
+          }
+        }
+      },
+      "integrity": {
+        "bodyHands": {
+          "ok": true,
+          "bodyHands": "TapedHands",
+          "bodyHandsAll": true,
+          "resultsAllExpected": true,
+          "digestStable": true,
+          "digestMatchesBase": true,
+          "baseDigestError": null,
+          "perCheckBase": {
+            "InventoryAllow": {
+              "calls": 12,
+              "totalMs": 3.1
+            },
+            "InventoryDisallow": {
+              "calls": 12,
+              "totalMs": 3
+            },
+            "InventoryReplaceAppearance": {
+              "calls": 12,
+              "totalMs": 1.1
+            },
+            "CharacterLoadEffect": {
+              "calls": 12,
+              "totalMs": 0.7
+            },
+            "PoseRefresh": {
+              "calls": 12,
+              "totalMs": 0.7
+            },
+            "CharacterRefresh": {
+              "calls": 0,
+              "totalMs": 0
+            }
+          }
+        },
+        "coldMiss": {
+          "ok": true,
+          "verified": true,
+          "samples": 12,
+          "perSampleBaseCalls": {
+            "CharacterLoadEffect": 12,
+            "PoseRefresh": 12,
+            "InventoryReplaceAppearance": 12
+          },
+          "oneEffectPosePerSample": true
+        }
+      },
+      "errors": [],
+      "consoleWarnings": 0,
+      "finalDiag": null,
+      "ok": true
+    },
+    "v1.6.1": {
+      "label": "v1.6.1",
+      "sourceKind": "git",
+      "sourceLabel": "f75b40f:dist/bco.user.js",
+      "bytes": 186148,
+      "sha256": "766bd2f35297dc0e33fb87a672d26b176481fff8dc0d298e744d95dcf8182081",
+      "browserProduct": "Chrome/159.0.8154.113",
+      "startInfo": {
+        "gameVersion": "R135",
+        "sdkVersion": "1.2.0",
+        "apiVersion": 1,
+        "assetIsArray": true,
+        "assetLength": 2780
+      },
+      "wrapInfo": {
+        "wrapped": [
+          "InventoryAllow",
+          "InventoryDisallow",
+          "InventoryReplaceAppearance",
+          "CharacterLoadEffect",
+          "PoseRefresh",
+          "CharacterRefresh",
+          "InventoryWear",
+          "InventoryRemove",
+          "DialogInventoryBuild",
+          "DialogInventorySort",
+          "AssetGetAllAppearanceForCharacter",
+          "StruggleMinigameWasInterrupted",
+          "ChatRoomPublishAction",
+          "ServerSend"
+        ],
+        "missing": [],
+        "count": 14
+      },
+      "startupDiag": {
+        "bcoVersion": "1.6.1",
+        "status": "active",
+        "modules": [
+          {
+            "id": "chat-retention",
+            "status": "active",
+            "stats": {
+              "activeRendered": 0,
+              "activeLimit": 50,
+              "archiveSize": 0,
+              "archiveLimit": 300,
+              "archiveEvicted": 0,
+              "appended": 0,
+              "retired": 0,
+              "separatorsRetired": 0,
+              "restored": 0,
+              "restoredVisible": false,
+              "searchCalls": 0,
+              "pruningDisabled": false
+            }
+          },
+          {
+            "id": "memory",
+            "status": "active",
+            "stats": {
+              "sentHistory": {
+                "length": 1
+              },
+              "onlineCharacters": 0,
+              "imageCaches": {
+                "draw": 3,
+                "glDraw": 77
+              },
+              "heapMB": 64.4
+            }
+          },
+          {
+            "id": "rendering-text",
+            "status": "active",
+            "stats": {
+              "hookRegistered": true,
+              "cacheSize": 0,
+              "cacheLimit": 2048,
+              "cacheBytes": 0,
+              "hits": 0,
+              "misses": 0,
+              "evictions": 0,
+              "wrapSizeHookRegistered": true,
+              "wrapSize": {
+                "hookRegistered": true,
+                "cacheSize": 0,
+                "cacheLimit": 2048,
+                "cacheBytes": 0,
+                "hits": 0,
+                "misses": 0,
+                "evictions": 0
+              }
+            }
+          },
+          {
+            "id": "runtime",
+            "status": "active",
+            "stats": {
+              "hookRegistered": true,
+              "skipped": 87,
+              "basePumps": 0
+            }
+          },
+          {
+            "id": "networking",
+            "status": "active",
+            "stats": {
+              "saturated": false,
+              "connected": null,
+              "lastChatQueuedAt": null,
+              "chatPending": 0,
+              "echoTracking": true
+            }
+          },
+          {
+            "id": "menu-cache",
+            "status": "active",
+            "stats": {
+              "hooks": {
+                "appearanceMap": true,
+                "inventorySort": true,
+                "replaceAppearance": true
+              },
+              "appearance": {
+                "size": 1,
+                "limit": 16,
+                "hits": 0,
+                "misses": 1,
+                "evictions": 0,
+                "bypasses": 0,
+                "estimatedBytes": 6320
+              },
+              "inventorySort": {
+                "fastSorts": 0,
+                "delegated": 0
+              },
+              "replaceAppearance": {
+                "fastPathHits": 465,
+                "baseCalls": 32,
+                "estimatedBytes": 1264
+              }
+            }
+          },
+          {
+            "id": "menu-preload",
+            "status": "active",
+            "stats": {
+              "started": true,
+              "finished": true,
+              "unavailable": false,
+              "prefetched": 11,
+              "deferred": 0,
+              "errors": 0,
+              "remaining": 0
+            }
+          }
+        ],
+        "hooks": [
+          {
+            "target": "ChatRoomAppendChat",
+            "module": "chat-retention",
+            "priority": -10000,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ChatRoomMessageGetById",
+            "module": "chat-retention",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ChatRoomScrollToReplyID",
+            "module": "chat-retention",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ChatRoomClearAllElements",
+            "module": "chat-retention",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ChatRoomLeave",
+            "module": "memory",
+            "priority": -100,
+            "lifecycle": "active"
+          },
+          {
+            "target": "fragmentText",
+            "module": "rendering-text",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "GetWrapTextSize",
+            "module": "rendering-text",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ServerSendQueueProcess",
+            "module": "runtime",
+            "priority": -10000,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ServerSend",
+            "module": "networking",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ServerConnect",
+            "module": "networking",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ServerDisconnect",
+            "module": "networking",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ServerReconnecting",
+            "module": "networking",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ChatRoomMessage",
+            "module": "networking",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "AssetGetAllAppearanceForCharacter",
+            "module": "menu-cache",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "DialogInventorySort",
+            "module": "menu-cache",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "InventoryReplaceAppearance",
+            "module": "menu-cache",
+            "priority": 0,
+            "lifecycle": "active"
+          }
+        ],
+        "compat": {
+          "available": true,
+          "checkedAt": 1798821044674,
+          "externalTargets": []
+        },
+        "caches": {
+          "budgetBytes": 314572800,
+          "totalBytes": 7584,
+          "pressureEvents": 0,
+          "evictions": 0,
+          "roomClears": 0,
+          "categories": [
+            {
+              "id": "menu",
+              "budgetBytes": 62914560,
+              "bytes": 0,
+              "caches": []
+            },
+            {
+              "id": "appearance",
+              "budgetBytes": 62914560,
+              "bytes": 7584,
+              "caches": [
+                {
+                  "id": "menu-cache.appearance",
+                  "category": "appearance",
+                  "priority": 3,
+                  "scope": "room",
+                  "bytes": 6320,
+                  "entries": 1,
+                  "hits": 0,
+                  "misses": 1,
+                  "evictions": 0,
+                  "lastUsed": 1798821043179,
+                  "cleared": 0
+                },
+                {
+                  "id": "menu-cache.replaceAppearance",
+                  "category": "appearance",
+                  "priority": 3,
+                  "scope": "session",
+                  "bytes": 1264,
+                  "entries": 1,
+                  "hits": 465,
+                  "misses": 32,
+                  "evictions": 0,
+                  "lastUsed": 1798821043274,
+                  "cleared": 0
+                }
+              ]
+            },
+            {
+              "id": "text",
+              "budgetBytes": 36700160,
+              "bytes": 0,
+              "caches": [
+                {
+                  "id": "rendering-text.wrap",
+                  "category": "text",
+                  "priority": 3,
+                  "scope": "session",
+                  "bytes": 0,
+                  "entries": 0,
+                  "hits": 0,
+                  "misses": 0,
+                  "evictions": 0,
+                  "lastUsed": 1798821042629,
+                  "cleared": 0
+                },
+                {
+                  "id": "rendering-text.wrapSize",
+                  "category": "text",
+                  "priority": 3,
+                  "scope": "session",
+                  "bytes": 0,
+                  "entries": 0,
+                  "hits": 0,
+                  "misses": 0,
+                  "evictions": 0,
+                  "lastUsed": 1798821042629,
+                  "cleared": 0
+                }
+              ]
+            },
+            {
+              "id": "images",
+              "budgetBytes": 115343360,
+              "bytes": 0,
+              "caches": []
+            },
+            {
+              "id": "warmup",
+              "budgetBytes": 36700160,
+              "bytes": 0,
+              "caches": []
+            }
+          ],
+          "browserMemory": {
+            "source": "performance.memory",
+            "usedJSHeapSize": 67564395,
+            "totalJSHeapSize": 98176579,
+            "jsHeapSizeLimit": 4395630592
+          }
+        },
+        "patches": 0,
+        "bcoRegs": 1,
+        "hookCount": 16,
+        "moduleCount": 7
+      },
+      "setup": {
+        "ok": true,
+        "owned": 420,
+        "appearance": 27,
+        "wardrobe": 24
+      },
+      "targetSetup": {
+        "ok": true,
+        "group": "Cloth",
+        "usableCount": 131,
+        "rejectedCount": 3,
+        "usableSample": [
+          "RavenLeatherTop",
+          "SimpleStripeTShirt",
+          "CollegeOutfit1",
+          "MaidOutfit1",
+          "MaidOutfit2",
+          "StudentOutfit1",
+          "StudentOutfit2",
+          "StudentOutfit3"
+        ],
+        "target": {
+          "characterID": "BCO-TARGET",
+          "memberNumber": 67890,
+          "isPlayer": false,
+          "appearance": 30,
+          "effect": [
+            "Leash",
+            "Slow"
+          ],
+          "attribute": [
+            "UpperLarge",
+            "PussyLayer",
+            "Pussy1",
+            "GenitaliaCover",
+            "SuitLower",
+            "CanAttachMittens"
+          ],
+          "poseMapping": {
+            "BodyUpper": "BaseUpper",
+            "BodyLower": "LegsClosed"
+          },
+          "allowedActivePoseMapping": {
+            "BodyLower": [
+              "LegsClosed",
+              "Kneel"
+            ],
+            "BodyFull": [
+              "Hogtied",
+              "AllFours"
+            ]
+          }
+        },
+        "helperRelevant": {
+          "items": 30,
+          "beforeSynthetic": {
+            "allowPose": 1,
+            "setPose": 1,
+            "effects": 2,
+            "attrs": 5
+          },
+          "effectItems": 2,
+          "attrItems": 5,
+          "allowPoseItems": 1,
+          "setPoseItems": 1,
+          "syntheticPose": false,
+          "syntheticEffect": false,
+          "syntheticAttribute": false,
+          "realPropNames": [
+            "ClothAccessory/DollHandle",
+            "Corset/BarrelCorset",
+            "SuitLower/Catsuit",
+            "Bra/HarnessBra1"
+          ]
+        }
+      },
+      "actions": {
+        "bodyHands": {
+          "ok": true,
+          "samples": 12,
+          "group": "Cloth",
+          "candidateCount": 3,
+          "mitt": "ItemHands/FuturisticMittens",
+          "coat": "ClothOuter/Transparentraincoat",
+          "bodyHands": "TapedHands",
+          "sampleBodyHands": [
+            "TapedHands",
+            "TapedHands",
+            "TapedHands",
+            "TapedHands",
+            "TapedHands",
+            "TapedHands",
+            "TapedHands",
+            "TapedHands",
+            "TapedHands",
+            "TapedHands",
+            "TapedHands",
+            "TapedHands"
+          ],
+          "times": {
+            "samples": [
+              0.09999990463256836,
+              0.2999999523162842,
+              0.19999980926513672,
+              0.20000004768371582,
+              0.2999999523162842,
+              0.19999980926513672,
+              0.20000004768371582,
+              0.09999990463256836,
+              0.19999980926513672,
+              0.20000004768371582,
+              0.20000004768371582,
+              0.2999999523162842
+            ]
+          },
+          "results": [
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true
+          ],
+          "allExpected": true,
+          "bodyHandsAll": true,
+          "digestStable": true,
+          "helperDigest": {
+            "appearanceLength": 33,
+            "effect": [
+              "Leash",
+              "Slow",
+              "Block",
+              "BlockWardrobe",
+              "MergedFingers",
+              "UseRemote"
+            ],
+            "attribute": [
+              "UpperLarge",
+              "PussyLayer",
+              "Pussy1",
+              "GenitaliaCover",
+              "SuitLower",
+              "CanAttachMittens",
+              "FuturisticRecolor",
+              "FuturisticLock"
+            ],
+            "allowedActivePoseMapping": {
+              "BodyLower": [
+                "LegsClosed",
+                "Kneel"
+              ],
+              "BodyFull": [
+                "Hogtied",
+                "AllFours"
+              ],
+              "BodyHands": [
+                "TapedHands"
+              ],
+              "BodyUpper": [
+                "BackElbowTouch",
+                "BaseUpper",
+                "BackBoxTie"
+              ]
+            },
+            "poseMapping": {
+              "BodyUpper": "BaseUpper",
+              "BodyLower": "LegsClosed",
+              "BodyHands": "TapedHands"
+            }
+          },
+          "digestMatchesBase": true,
+          "baseDigestError": null,
+          "counters": {
+            "base": {
+              "InventoryAllow": {
+                "calls": 12,
+                "totalMs": 2.5
+              },
+              "InventoryDisallow": {
+                "calls": 12,
+                "totalMs": 2.5
+              },
+              "InventoryReplaceAppearance": {
+                "calls": 0,
+                "totalMs": 0
+              },
+              "CharacterLoadEffect": {
+                "calls": 12,
+                "totalMs": 0.9
+              },
+              "PoseRefresh": {
+                "calls": 12,
+                "totalMs": 0.9
+              },
+              "CharacterRefresh": {
+                "calls": 0,
+                "totalMs": 0
+              },
+              "InventoryWear": {
+                "calls": 0,
+                "totalMs": 0
+              },
+              "InventoryRemove": {
+                "calls": 0,
+                "totalMs": 0
+              },
+              "DialogInventoryBuild": {
+                "calls": 0,
+                "totalMs": 0
+              },
+              "DialogInventorySort": {
+                "calls": 0,
+                "totalMs": 0
+              },
+              "AssetGetAllAppearanceForCharacter": {
+                "calls": 0,
+                "totalMs": 0
+              },
+              "StruggleMinigameWasInterrupted": {
+                "calls": 0,
+                "totalMs": 0
+              },
+              "ChatRoomPublishAction": {
+                "calls": 0,
+                "totalMs": 0
+              },
+              "ServerSend": {
+                "calls": 1,
+                "totalMs": 0.7
+              }
+            }
+          },
+          "summary": {
+            "samples": {
+              "n": 12,
+              "median": 0.2,
+              "mean": 0.208,
+              "min": 0.1,
+              "max": 0.3,
+              "p95": 0.3
+            }
+          }
+        },
+        "coldMiss": {
+          "ok": true,
+          "samples": 12,
+          "group": "Cloth",
+          "asset": "Cloth/RavenLeatherTop",
+          "times": {
+            "samples": [
+              0.39999985694885254,
+              0.20000004768371582,
+              0.39999985694885254,
+              0.2999999523162842,
+              0.2999999523162842,
+              0.39999985694885254,
+              0.2999999523162842,
+              0.20000004768371582,
+              0.09999990463256836,
+              0.2999999523162842,
+              0.2999999523162842,
+              0.19999980926513672
+            ]
+          },
+          "results": [
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true
+          ],
+          "verified": true,
+          "perSampleBase": [
+            {
+              "CharacterLoadEffect": 1,
+              "PoseRefresh": 1,
+              "InventoryReplaceAppearance": 1
+            },
+            {
+              "CharacterLoadEffect": 1,
+              "PoseRefresh": 1,
+              "InventoryReplaceAppearance": 1
+            },
+            {
+              "CharacterLoadEffect": 1,
+              "PoseRefresh": 1,
+              "InventoryReplaceAppearance": 1
+            },
+            {
+              "CharacterLoadEffect": 1,
+              "PoseRefresh": 1,
+              "InventoryReplaceAppearance": 1
+            },
+            {
+              "CharacterLoadEffect": 1,
+              "PoseRefresh": 1,
+              "InventoryReplaceAppearance": 1
+            },
+            {
+              "CharacterLoadEffect": 1,
+              "PoseRefresh": 1,
+              "InventoryReplaceAppearance": 1
+            },
+            {
+              "CharacterLoadEffect": 1,
+              "PoseRefresh": 1,
+              "InventoryReplaceAppearance": 1
+            },
+            {
+              "CharacterLoadEffect": 1,
+              "PoseRefresh": 1,
+              "InventoryReplaceAppearance": 1
+            },
+            {
+              "CharacterLoadEffect": 1,
+              "PoseRefresh": 1,
+              "InventoryReplaceAppearance": 1
+            },
+            {
+              "CharacterLoadEffect": 1,
+              "PoseRefresh": 1,
+              "InventoryReplaceAppearance": 1
+            },
+            {
+              "CharacterLoadEffect": 1,
+              "PoseRefresh": 1,
+              "InventoryReplaceAppearance": 1
+            },
+            {
+              "CharacterLoadEffect": 1,
+              "PoseRefresh": 1,
+              "InventoryReplaceAppearance": 1
+            }
+          ],
+          "counters": {
+            "base": {
+              "InventoryAllow": {
+                "calls": 12,
+                "totalMs": 3.3
+              },
+              "InventoryDisallow": {
+                "calls": 12,
+                "totalMs": 3.3
+              },
+              "InventoryReplaceAppearance": {
+                "calls": 12,
+                "totalMs": 0.7
+              },
+              "CharacterLoadEffect": {
+                "calls": 12,
+                "totalMs": 0.3
+              },
+              "PoseRefresh": {
+                "calls": 12,
+                "totalMs": 0.7
+              },
+              "CharacterRefresh": {
+                "calls": 0,
+                "totalMs": 0
+              },
+              "InventoryWear": {
+                "calls": 6,
+                "totalMs": 0.9
+              },
+              "InventoryRemove": {
+                "calls": 18,
+                "totalMs": 0.3
+              },
+              "DialogInventoryBuild": {
+                "calls": 0,
+                "totalMs": 0
+              },
+              "DialogInventorySort": {
+                "calls": 0,
+                "totalMs": 0
+              },
+              "AssetGetAllAppearanceForCharacter": {
+                "calls": 0,
+                "totalMs": 0
+              },
+              "StruggleMinigameWasInterrupted": {
+                "calls": 0,
+                "totalMs": 0
+              },
+              "ChatRoomPublishAction": {
+                "calls": 0,
+                "totalMs": 0
+              },
+              "ServerSend": {
+                "calls": 0,
+                "totalMs": 0
+              }
+            }
+          },
+          "summary": {
+            "samples": {
+              "n": 12,
+              "median": 0.3,
+              "mean": 0.283,
+              "min": 0.1,
+              "max": 0.4,
+              "p95": 0.4
+            }
+          }
+        }
+      },
+      "integrity": {
+        "bodyHands": {
+          "ok": true,
+          "bodyHands": "TapedHands",
+          "bodyHandsAll": true,
+          "resultsAllExpected": true,
+          "digestStable": true,
+          "digestMatchesBase": true,
+          "baseDigestError": null,
+          "perCheckBase": {
+            "InventoryAllow": {
+              "calls": 12,
+              "totalMs": 2.5
+            },
+            "InventoryDisallow": {
+              "calls": 12,
+              "totalMs": 2.5
+            },
+            "InventoryReplaceAppearance": {
+              "calls": 0,
+              "totalMs": 0
+            },
+            "CharacterLoadEffect": {
+              "calls": 12,
+              "totalMs": 0.9
+            },
+            "PoseRefresh": {
+              "calls": 12,
+              "totalMs": 0.9
+            },
+            "CharacterRefresh": {
+              "calls": 0,
+              "totalMs": 0
+            }
+          }
+        },
+        "coldMiss": {
+          "ok": true,
+          "verified": true,
+          "samples": 12,
+          "perSampleBaseCalls": {
+            "CharacterLoadEffect": 12,
+            "PoseRefresh": 12,
+            "InventoryReplaceAppearance": 12
+          },
+          "oneEffectPosePerSample": true
+        }
+      },
+      "errors": [],
+      "consoleWarnings": 0,
+      "finalDiag": {
+        "bcoVersion": "1.6.1",
+        "status": "active",
+        "modules": [
+          {
+            "id": "chat-retention",
+            "status": "active",
+            "stats": {
+              "activeRendered": 0,
+              "activeLimit": 50,
+              "archiveSize": 0,
+              "archiveLimit": 300,
+              "archiveEvicted": 0,
+              "appended": 0,
+              "retired": 0,
+              "separatorsRetired": 0,
+              "restored": 0,
+              "restoredVisible": false,
+              "searchCalls": 0,
+              "pruningDisabled": false
+            }
+          },
+          {
+            "id": "memory",
+            "status": "active",
+            "stats": {
+              "sentHistory": {
+                "length": 1
+              },
+              "onlineCharacters": 0,
+              "imageCaches": {
+                "draw": 18,
+                "glDraw": 139
+              },
+              "heapMB": 57.2
+            }
+          },
+          {
+            "id": "rendering-text",
+            "status": "active",
+            "stats": {
+              "hookRegistered": true,
+              "cacheSize": 0,
+              "cacheLimit": 2048,
+              "cacheBytes": 0,
+              "hits": 0,
+              "misses": 0,
+              "evictions": 0,
+              "wrapSizeHookRegistered": true,
+              "wrapSize": {
+                "hookRegistered": true,
+                "cacheSize": 0,
+                "cacheLimit": 2048,
+                "cacheBytes": 0,
+                "hits": 0,
+                "misses": 0,
+                "evictions": 0
+              }
+            }
+          },
+          {
+            "id": "runtime",
+            "status": "active",
+            "stats": {
+              "hookRegistered": true,
+              "skipped": 178,
+              "basePumps": 1
+            }
+          },
+          {
+            "id": "networking",
+            "status": "active",
+            "stats": {
+              "saturated": false,
+              "connected": null,
+              "lastChatQueuedAt": null,
+              "chatPending": 0,
+              "echoTracking": true
+            }
+          },
+          {
+            "id": "menu-cache",
+            "status": "active",
+            "stats": {
+              "hooks": {
+                "appearanceMap": true,
+                "inventorySort": true,
+                "replaceAppearance": true
+              },
+              "appearance": {
+                "size": 4,
+                "limit": 16,
+                "hits": 0,
+                "misses": 4,
+                "evictions": 0,
+                "bypasses": 0,
+                "estimatedBytes": 66440
+              },
+              "inventorySort": {
+                "fastSorts": 0,
+                "delegated": 0
+              },
+              "replaceAppearance": {
+                "fastPathHits": 1327,
+                "baseCalls": 102,
+                "estimatedBytes": 1296
+              }
+            }
+          },
+          {
+            "id": "menu-preload",
+            "status": "active",
+            "stats": {
+              "started": true,
+              "finished": true,
+              "unavailable": false,
+              "prefetched": 11,
+              "deferred": 0,
+              "errors": 0,
+              "remaining": 0
+            }
+          }
+        ],
+        "hooks": [
+          {
+            "target": "ChatRoomAppendChat",
+            "module": "chat-retention",
+            "priority": -10000,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ChatRoomMessageGetById",
+            "module": "chat-retention",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ChatRoomScrollToReplyID",
+            "module": "chat-retention",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ChatRoomClearAllElements",
+            "module": "chat-retention",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ChatRoomLeave",
+            "module": "memory",
+            "priority": -100,
+            "lifecycle": "active"
+          },
+          {
+            "target": "fragmentText",
+            "module": "rendering-text",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "GetWrapTextSize",
+            "module": "rendering-text",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ServerSendQueueProcess",
+            "module": "runtime",
+            "priority": -10000,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ServerSend",
+            "module": "networking",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ServerConnect",
+            "module": "networking",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ServerDisconnect",
+            "module": "networking",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ServerReconnecting",
+            "module": "networking",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ChatRoomMessage",
+            "module": "networking",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "AssetGetAllAppearanceForCharacter",
+            "module": "menu-cache",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "DialogInventorySort",
+            "module": "menu-cache",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "InventoryReplaceAppearance",
+            "module": "menu-cache",
+            "priority": 0,
+            "lifecycle": "active"
+          }
+        ],
+        "compat": {
+          "available": true,
+          "checkedAt": 1798821046706,
+          "externalTargets": []
+        },
+        "caches": {
+          "budgetBytes": 314572800,
+          "totalBytes": 67736,
+          "pressureEvents": 0,
+          "evictions": 0,
+          "roomClears": 0,
+          "categories": [
+            {
+              "id": "menu",
+              "budgetBytes": 62914560,
+              "bytes": 0,
+              "caches": []
+            },
+            {
+              "id": "appearance",
+              "budgetBytes": 62914560,
+              "bytes": 67736,
+              "caches": [
+                {
+                  "id": "menu-cache.appearance",
+                  "category": "appearance",
+                  "priority": 3,
+                  "scope": "room",
+                  "bytes": 66440,
+                  "entries": 4,
+                  "hits": 0,
+                  "misses": 4,
+                  "evictions": 0,
+                  "lastUsed": 1798821045788,
+                  "cleared": 0
+                },
+                {
+                  "id": "menu-cache.replaceAppearance",
+                  "category": "appearance",
+                  "priority": 3,
+                  "scope": "session",
+                  "bytes": 1296,
+                  "entries": 1,
+                  "hits": 1327,
+                  "misses": 102,
+                  "evictions": 0,
+                  "lastUsed": 1798821048186,
+                  "cleared": 0
+                }
+              ]
+            },
+            {
+              "id": "text",
+              "budgetBytes": 36700160,
+              "bytes": 0,
+              "caches": [
+                {
+                  "id": "rendering-text.wrap",
+                  "category": "text",
+                  "priority": 3,
+                  "scope": "session",
+                  "bytes": 0,
+                  "entries": 0,
+                  "hits": 0,
+                  "misses": 0,
+                  "evictions": 0,
+                  "lastUsed": 1798821042629,
+                  "cleared": 0
+                },
+                {
+                  "id": "rendering-text.wrapSize",
+                  "category": "text",
+                  "priority": 3,
+                  "scope": "session",
+                  "bytes": 0,
+                  "entries": 0,
+                  "hits": 0,
+                  "misses": 0,
+                  "evictions": 0,
+                  "lastUsed": 1798821042629,
+                  "cleared": 0
+                }
+              ]
+            },
+            {
+              "id": "images",
+              "budgetBytes": 115343360,
+              "bytes": 0,
+              "caches": []
+            },
+            {
+              "id": "warmup",
+              "budgetBytes": 36700160,
+              "bytes": 0,
+              "caches": []
+            }
+          ],
+          "browserMemory": {
+            "source": "performance.memory",
+            "usedJSHeapSize": 60007862,
+            "totalJSHeapSize": 116546626,
+            "jsHeapSizeLimit": 4395630592
+          }
+        },
+        "patches": 0,
+        "bcoRegs": 1,
+        "hookCount": 16,
+        "moduleCount": 7
+      },
+      "ok": true
+    },
+    "v1.7.0": {
+      "label": "v1.7.0",
+      "sourceKind": "git",
+      "sourceLabel": "879c626:dist/bco.user.js",
+      "bytes": 209934,
+      "sha256": "9f31bc49e62992b029821d36867b777aa4fb0bc31466d9a0ee679ba00992ed41",
+      "browserProduct": "Chrome/159.0.8154.113",
+      "startInfo": {
+        "gameVersion": "R135",
+        "sdkVersion": "1.2.0",
+        "apiVersion": 1,
+        "assetIsArray": true,
+        "assetLength": 2780
+      },
+      "wrapInfo": {
+        "wrapped": [
+          "InventoryAllow",
+          "InventoryDisallow",
+          "InventoryReplaceAppearance",
+          "CharacterLoadEffect",
+          "PoseRefresh",
+          "CharacterRefresh",
+          "InventoryWear",
+          "InventoryRemove",
+          "DialogInventoryBuild",
+          "DialogInventorySort",
+          "AssetGetAllAppearanceForCharacter",
+          "StruggleMinigameWasInterrupted",
+          "ChatRoomPublishAction",
+          "ServerSend"
+        ],
+        "missing": [],
+        "count": 14
+      },
+      "startupDiag": {
+        "bcoVersion": "1.7.0",
+        "status": "active",
+        "modules": [
+          {
+            "id": "chat-retention",
+            "status": "active",
+            "stats": {
+              "activeRendered": 0,
+              "activeLimit": 50,
+              "archiveSize": 0,
+              "archiveLimit": 300,
+              "archiveEvicted": 0,
+              "appended": 0,
+              "retired": 0,
+              "separatorsRetired": 0,
+              "restored": 0,
+              "restoredVisible": false,
+              "searchCalls": 0,
+              "pruningDisabled": false
+            }
+          },
+          {
+            "id": "memory",
+            "status": "active",
+            "stats": {
+              "sentHistory": {
+                "length": 1
+              },
+              "onlineCharacters": 0,
+              "imageCaches": {
+                "draw": 3,
+                "glDraw": 56
+              },
+              "heapMB": 51.1
+            }
+          },
+          {
+            "id": "rendering-text",
+            "status": "active",
+            "stats": {
+              "hookRegistered": true,
+              "cacheSize": 0,
+              "cacheLimit": 2048,
+              "cacheBytes": 0,
+              "hits": 0,
+              "misses": 0,
+              "evictions": 0,
+              "wrapSizeHookRegistered": true,
+              "wrapSize": {
+                "hookRegistered": true,
+                "cacheSize": 0,
+                "cacheLimit": 2048,
+                "cacheBytes": 0,
+                "hits": 0,
+                "misses": 0,
+                "evictions": 0
+              }
+            }
+          },
+          {
+            "id": "runtime",
+            "status": "active",
+            "stats": {
+              "hookRegistered": true,
+              "skipped": 125,
+              "basePumps": 0
+            }
+          },
+          {
+            "id": "networking",
+            "status": "active",
+            "stats": {
+              "saturated": false,
+              "connected": null,
+              "lastChatQueuedAt": null,
+              "chatPending": 0,
+              "echoTracking": true
+            }
+          },
+          {
+            "id": "menu-cache",
+            "status": "active",
+            "stats": {
+              "hooks": {
+                "appearanceMap": true,
+                "inventorySort": true,
+                "replaceAppearance": true,
+                "characterLoadEffect": true,
+                "poseRefresh": true
+              },
+              "appearance": {
+                "size": 1,
+                "limit": 16,
+                "hits": 0,
+                "misses": 1,
+                "evictions": 0,
+                "bypasses": 0,
+                "estimatedBytes": 6320
+              },
+              "inventorySort": {
+                "fastSorts": 0,
+                "delegated": 0
+              },
+              "replaceAppearance": {
+                "fastPathHits": 357,
+                "baseCalls": 28,
+                "estimatedBytes": 1136
+              },
+              "helperDerived": {
+                "effect": {
+                  "fastPathHits": 357,
+                  "baseCalls": 28
+                },
+                "pose": {
+                  "fastPathHits": 357,
+                  "baseCalls": 28
+                },
+                "estimatedBytes": 3952
+              }
+            }
+          },
+          {
+            "id": "menu-preload",
+            "status": "active",
+            "stats": {
+              "started": true,
+              "finished": true,
+              "unavailable": false,
+              "prefetched": 11,
+              "deferred": 0,
+              "errors": 0,
+              "remaining": 0
+            }
+          }
+        ],
+        "hooks": [
+          {
+            "target": "ChatRoomAppendChat",
+            "module": "chat-retention",
+            "priority": -10000,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ChatRoomMessageGetById",
+            "module": "chat-retention",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ChatRoomScrollToReplyID",
+            "module": "chat-retention",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ChatRoomClearAllElements",
+            "module": "chat-retention",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ChatRoomLeave",
+            "module": "memory",
+            "priority": -100,
+            "lifecycle": "active"
+          },
+          {
+            "target": "fragmentText",
+            "module": "rendering-text",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "GetWrapTextSize",
+            "module": "rendering-text",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ServerSendQueueProcess",
+            "module": "runtime",
+            "priority": -10000,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ServerSend",
+            "module": "networking",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ServerConnect",
+            "module": "networking",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ServerDisconnect",
+            "module": "networking",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ServerReconnecting",
+            "module": "networking",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ChatRoomMessage",
+            "module": "networking",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "AssetGetAllAppearanceForCharacter",
+            "module": "menu-cache",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "DialogInventorySort",
+            "module": "menu-cache",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "InventoryReplaceAppearance",
+            "module": "menu-cache",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "CharacterLoadEffect",
+            "module": "menu-cache",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "PoseRefresh",
+            "module": "menu-cache",
+            "priority": 0,
+            "lifecycle": "active"
+          }
+        ],
+        "compat": {
+          "available": true,
+          "checkedAt": 1798821058732,
+          "externalTargets": []
+        },
+        "caches": {
+          "budgetBytes": 314572800,
+          "totalBytes": 11408,
+          "pressureEvents": 0,
+          "evictions": 0,
+          "roomClears": 0,
+          "categories": [
+            {
+              "id": "menu",
+              "budgetBytes": 62914560,
+              "bytes": 0,
+              "caches": []
+            },
+            {
+              "id": "appearance",
+              "budgetBytes": 62914560,
+              "bytes": 11408,
+              "caches": [
+                {
+                  "id": "menu-cache.appearance",
+                  "category": "appearance",
+                  "priority": 3,
+                  "scope": "room",
+                  "bytes": 6320,
+                  "entries": 1,
+                  "hits": 0,
+                  "misses": 1,
+                  "evictions": 0,
+                  "lastUsed": 1798821057237,
+                  "cleared": 0
+                },
+                {
+                  "id": "menu-cache.replaceAppearance",
+                  "category": "appearance",
+                  "priority": 3,
+                  "scope": "session",
+                  "bytes": 1136,
+                  "entries": 1,
+                  "hits": 357,
+                  "misses": 28,
+                  "evictions": 0,
+                  "lastUsed": 1798821057269,
+                  "cleared": 0
+                },
+                {
+                  "id": "menu-cache.helperDerived",
+                  "category": "appearance",
+                  "priority": 3,
+                  "scope": "session",
+                  "bytes": 3952,
+                  "entries": 1,
+                  "hits": 714,
+                  "misses": 56,
+                  "evictions": 0,
+                  "lastUsed": 1798821057269,
+                  "cleared": 0
+                }
+              ]
+            },
+            {
+              "id": "text",
+              "budgetBytes": 36700160,
+              "bytes": 0,
+              "caches": [
+                {
+                  "id": "rendering-text.wrap",
+                  "category": "text",
+                  "priority": 3,
+                  "scope": "session",
+                  "bytes": 0,
+                  "entries": 0,
+                  "hits": 0,
+                  "misses": 0,
+                  "evictions": 0,
+                  "lastUsed": 1798821056712,
+                  "cleared": 0
+                },
+                {
+                  "id": "rendering-text.wrapSize",
+                  "category": "text",
+                  "priority": 3,
+                  "scope": "session",
+                  "bytes": 0,
+                  "entries": 0,
+                  "hits": 0,
+                  "misses": 0,
+                  "evictions": 0,
+                  "lastUsed": 1798821056712,
+                  "cleared": 0
+                }
+              ]
+            },
+            {
+              "id": "images",
+              "budgetBytes": 115343360,
+              "bytes": 0,
+              "caches": []
+            },
+            {
+              "id": "warmup",
+              "budgetBytes": 36700160,
+              "bytes": 0,
+              "caches": []
+            }
+          ],
+          "browserMemory": {
+            "source": "performance.memory",
+            "usedJSHeapSize": 53591500,
+            "totalJSHeapSize": 90337500,
+            "jsHeapSizeLimit": 4395630592
+          }
+        },
+        "patches": 0,
+        "bcoRegs": 1,
+        "hookCount": 18,
+        "moduleCount": 7
+      },
+      "setup": {
+        "ok": true,
+        "owned": 420,
+        "appearance": 27,
+        "wardrobe": 24
+      },
+      "targetSetup": {
+        "ok": true,
+        "group": "Cloth",
+        "usableCount": 131,
+        "rejectedCount": 3,
+        "usableSample": [
+          "RavenLeatherTop",
+          "SimpleStripeTShirt",
+          "CollegeOutfit1",
+          "MaidOutfit1",
+          "MaidOutfit2",
+          "StudentOutfit1",
+          "StudentOutfit2",
+          "StudentOutfit3"
+        ],
+        "target": {
+          "characterID": "BCO-TARGET",
+          "memberNumber": 67890,
+          "isPlayer": false,
+          "appearance": 30,
+          "effect": [
+            "Leash",
+            "Slow"
+          ],
+          "attribute": [
+            "UpperLarge",
+            "PussyLayer",
+            "Pussy1",
+            "GenitaliaCover",
+            "SuitLower",
+            "CanAttachMittens"
+          ],
+          "poseMapping": {
+            "BodyUpper": "BaseUpper",
+            "BodyLower": "LegsClosed"
+          },
+          "allowedActivePoseMapping": {
+            "BodyLower": [
+              "LegsClosed",
+              "Kneel"
+            ],
+            "BodyFull": [
+              "Hogtied",
+              "AllFours"
+            ]
+          }
+        },
+        "helperRelevant": {
+          "items": 30,
+          "beforeSynthetic": {
+            "allowPose": 1,
+            "setPose": 1,
+            "effects": 2,
+            "attrs": 5
+          },
+          "effectItems": 2,
+          "attrItems": 5,
+          "allowPoseItems": 1,
+          "setPoseItems": 1,
+          "syntheticPose": false,
+          "syntheticEffect": false,
+          "syntheticAttribute": false,
+          "realPropNames": [
+            "ClothAccessory/DollHandle",
+            "Corset/BarrelCorset",
+            "SuitLower/Catsuit",
+            "Bra/HarnessBra1"
+          ]
+        }
+      },
+      "actions": {
+        "bodyHands": {
+          "ok": true,
+          "samples": 12,
+          "group": "Cloth",
+          "candidateCount": 3,
+          "mitt": "ItemHands/FuturisticMittens",
+          "coat": "ClothOuter/Transparentraincoat",
+          "bodyHands": "TapedHands",
+          "sampleBodyHands": [
+            "TapedHands",
+            "TapedHands",
+            "TapedHands",
+            "TapedHands",
+            "TapedHands",
+            "TapedHands",
+            "TapedHands",
+            "TapedHands",
+            "TapedHands",
+            "TapedHands",
+            "TapedHands",
+            "TapedHands"
+          ],
+          "times": {
+            "samples": [
+              0.3000001907348633,
+              0.5,
+              0.19999980926513672,
+              0.2999999523162842,
+              0.20000004768371582,
+              0.2999999523162842,
+              0.39999985694885254,
+              0.20000004768371582,
+              0.2999999523162842,
+              0.2999999523162842,
+              0.2999999523162842,
+              0.2999999523162842
+            ]
+          },
+          "results": [
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true
+          ],
+          "allExpected": true,
+          "bodyHandsAll": true,
+          "digestStable": true,
+          "helperDigest": {
+            "appearanceLength": 33,
+            "effect": [
+              "Leash",
+              "Slow",
+              "Block",
+              "BlockWardrobe",
+              "MergedFingers",
+              "UseRemote"
+            ],
+            "attribute": [
+              "UpperLarge",
+              "PussyLayer",
+              "Pussy1",
+              "GenitaliaCover",
+              "SuitLower",
+              "CanAttachMittens",
+              "FuturisticRecolor",
+              "FuturisticLock"
+            ],
+            "allowedActivePoseMapping": {
+              "BodyLower": [
+                "LegsClosed",
+                "Kneel"
+              ],
+              "BodyFull": [
+                "Hogtied",
+                "AllFours"
+              ],
+              "BodyHands": [
+                "TapedHands"
+              ],
+              "BodyUpper": [
+                "BackElbowTouch",
+                "BaseUpper",
+                "BackBoxTie"
+              ]
+            },
+            "poseMapping": {
+              "BodyUpper": "BaseUpper",
+              "BodyLower": "LegsClosed",
+              "BodyHands": "TapedHands"
+            }
+          },
+          "digestMatchesBase": true,
+          "baseDigestError": null,
+          "counters": {
+            "base": {
+              "InventoryAllow": {
+                "calls": 12,
+                "totalMs": 3.5
+              },
+              "InventoryDisallow": {
+                "calls": 12,
+                "totalMs": 3.4
+              },
+              "InventoryReplaceAppearance": {
+                "calls": 0,
+                "totalMs": 0
+              },
+              "CharacterLoadEffect": {
+                "calls": 0,
+                "totalMs": 0
+              },
+              "PoseRefresh": {
+                "calls": 12,
+                "totalMs": 0.8
+              },
+              "CharacterRefresh": {
+                "calls": 0,
+                "totalMs": 0
+              },
+              "InventoryWear": {
+                "calls": 0,
+                "totalMs": 0
+              },
+              "InventoryRemove": {
+                "calls": 0,
+                "totalMs": 0
+              },
+              "DialogInventoryBuild": {
+                "calls": 0,
+                "totalMs": 0
+              },
+              "DialogInventorySort": {
+                "calls": 0,
+                "totalMs": 0
+              },
+              "AssetGetAllAppearanceForCharacter": {
+                "calls": 0,
+                "totalMs": 0
+              },
+              "StruggleMinigameWasInterrupted": {
+                "calls": 0,
+                "totalMs": 0
+              },
+              "ChatRoomPublishAction": {
+                "calls": 0,
+                "totalMs": 0
+              },
+              "ServerSend": {
+                "calls": 0,
+                "totalMs": 0
+              }
+            }
+          },
+          "summary": {
+            "samples": {
+              "n": 12,
+              "median": 0.3,
+              "mean": 0.3,
+              "min": 0.2,
+              "max": 0.5,
+              "p95": 0.5
+            }
+          }
+        },
+        "coldMiss": {
+          "ok": true,
+          "samples": 12,
+          "group": "Cloth",
+          "asset": "Cloth/RavenLeatherTop",
+          "times": {
+            "samples": [
+              0.2999999523162842,
+              0.2999999523162842,
+              0.39999985694885254,
+              0.40000009536743164,
+              0.2999999523162842,
+              0.2999999523162842,
+              0.40000009536743164,
+              0.2999999523162842,
+              0.5,
+              0.2999999523162842,
+              0.2999999523162842,
+              0.5
+            ]
+          },
+          "results": [
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true
+          ],
+          "verified": true,
+          "perSampleBase": [
+            {
+              "CharacterLoadEffect": 1,
+              "PoseRefresh": 1,
+              "InventoryReplaceAppearance": 1
+            },
+            {
+              "CharacterLoadEffect": 1,
+              "PoseRefresh": 1,
+              "InventoryReplaceAppearance": 1
+            },
+            {
+              "CharacterLoadEffect": 1,
+              "PoseRefresh": 1,
+              "InventoryReplaceAppearance": 1
+            },
+            {
+              "CharacterLoadEffect": 1,
+              "PoseRefresh": 1,
+              "InventoryReplaceAppearance": 1
+            },
+            {
+              "CharacterLoadEffect": 1,
+              "PoseRefresh": 1,
+              "InventoryReplaceAppearance": 1
+            },
+            {
+              "CharacterLoadEffect": 1,
+              "PoseRefresh": 1,
+              "InventoryReplaceAppearance": 1
+            },
+            {
+              "CharacterLoadEffect": 1,
+              "PoseRefresh": 1,
+              "InventoryReplaceAppearance": 1
+            },
+            {
+              "CharacterLoadEffect": 1,
+              "PoseRefresh": 1,
+              "InventoryReplaceAppearance": 1
+            },
+            {
+              "CharacterLoadEffect": 1,
+              "PoseRefresh": 1,
+              "InventoryReplaceAppearance": 1
+            },
+            {
+              "CharacterLoadEffect": 1,
+              "PoseRefresh": 1,
+              "InventoryReplaceAppearance": 1
+            },
+            {
+              "CharacterLoadEffect": 1,
+              "PoseRefresh": 1,
+              "InventoryReplaceAppearance": 1
+            },
+            {
+              "CharacterLoadEffect": 1,
+              "PoseRefresh": 1,
+              "InventoryReplaceAppearance": 1
+            }
+          ],
+          "counters": {
+            "base": {
+              "InventoryAllow": {
+                "calls": 12,
+                "totalMs": 4.3
+              },
+              "InventoryDisallow": {
+                "calls": 12,
+                "totalMs": 4.3
+              },
+              "InventoryReplaceAppearance": {
+                "calls": 12,
+                "totalMs": 1.3
+              },
+              "CharacterLoadEffect": {
+                "calls": 12,
+                "totalMs": 0.3
+              },
+              "PoseRefresh": {
+                "calls": 12,
+                "totalMs": 0.7
+              },
+              "CharacterRefresh": {
+                "calls": 0,
+                "totalMs": 0
+              },
+              "InventoryWear": {
+                "calls": 6,
+                "totalMs": 1.1
+              },
+              "InventoryRemove": {
+                "calls": 18,
+                "totalMs": 0.6
+              },
+              "DialogInventoryBuild": {
+                "calls": 0,
+                "totalMs": 0
+              },
+              "DialogInventorySort": {
+                "calls": 0,
+                "totalMs": 0
+              },
+              "AssetGetAllAppearanceForCharacter": {
+                "calls": 0,
+                "totalMs": 0
+              },
+              "StruggleMinigameWasInterrupted": {
+                "calls": 0,
+                "totalMs": 0
+              },
+              "ChatRoomPublishAction": {
+                "calls": 0,
+                "totalMs": 0
+              },
+              "ServerSend": {
+                "calls": 1,
+                "totalMs": 0.8
+              }
+            }
+          },
+          "summary": {
+            "samples": {
+              "n": 12,
+              "median": 0.3,
+              "mean": 0.358,
+              "min": 0.3,
+              "max": 0.5,
+              "p95": 0.5
+            }
+          }
+        }
+      },
+      "integrity": {
+        "bodyHands": {
+          "ok": true,
+          "bodyHands": "TapedHands",
+          "bodyHandsAll": true,
+          "resultsAllExpected": true,
+          "digestStable": true,
+          "digestMatchesBase": true,
+          "baseDigestError": null,
+          "perCheckBase": {
+            "InventoryAllow": {
+              "calls": 12,
+              "totalMs": 3.5
+            },
+            "InventoryDisallow": {
+              "calls": 12,
+              "totalMs": 3.4
+            },
+            "InventoryReplaceAppearance": {
+              "calls": 0,
+              "totalMs": 0
+            },
+            "CharacterLoadEffect": {
+              "calls": 0,
+              "totalMs": 0
+            },
+            "PoseRefresh": {
+              "calls": 12,
+              "totalMs": 0.8
+            },
+            "CharacterRefresh": {
+              "calls": 0,
+              "totalMs": 0
+            }
+          }
+        },
+        "coldMiss": {
+          "ok": true,
+          "verified": true,
+          "samples": 12,
+          "perSampleBaseCalls": {
+            "CharacterLoadEffect": 12,
+            "PoseRefresh": 12,
+            "InventoryReplaceAppearance": 12
+          },
+          "oneEffectPosePerSample": true
+        }
+      },
+      "errors": [],
+      "consoleWarnings": 0,
+      "finalDiag": {
+        "bcoVersion": "1.7.0",
+        "status": "active",
+        "modules": [
+          {
+            "id": "chat-retention",
+            "status": "active",
+            "stats": {
+              "activeRendered": 0,
+              "activeLimit": 50,
+              "archiveSize": 0,
+              "archiveLimit": 300,
+              "archiveEvicted": 0,
+              "appended": 0,
+              "retired": 0,
+              "separatorsRetired": 0,
+              "restored": 0,
+              "restoredVisible": false,
+              "searchCalls": 0,
+              "pruningDisabled": false
+            }
+          },
+          {
+            "id": "memory",
+            "status": "active",
+            "stats": {
+              "sentHistory": {
+                "length": 1
+              },
+              "onlineCharacters": 0,
+              "imageCaches": {
+                "draw": 18,
+                "glDraw": 117
+              },
+              "heapMB": 65.7
+            }
+          },
+          {
+            "id": "rendering-text",
+            "status": "active",
+            "stats": {
+              "hookRegistered": true,
+              "cacheSize": 0,
+              "cacheLimit": 2048,
+              "cacheBytes": 0,
+              "hits": 0,
+              "misses": 0,
+              "evictions": 0,
+              "wrapSizeHookRegistered": true,
+              "wrapSize": {
+                "hookRegistered": true,
+                "cacheSize": 0,
+                "cacheLimit": 2048,
+                "cacheBytes": 0,
+                "hits": 0,
+                "misses": 0,
+                "evictions": 0
+              }
+            }
+          },
+          {
+            "id": "runtime",
+            "status": "active",
+            "stats": {
+              "hookRegistered": true,
+              "skipped": 217,
+              "basePumps": 1
+            }
+          },
+          {
+            "id": "networking",
+            "status": "active",
+            "stats": {
+              "saturated": false,
+              "connected": null,
+              "lastChatQueuedAt": null,
+              "chatPending": 0,
+              "echoTracking": true
+            }
+          },
+          {
+            "id": "menu-cache",
+            "status": "active",
+            "stats": {
+              "hooks": {
+                "appearanceMap": true,
+                "inventorySort": true,
+                "replaceAppearance": true,
+                "characterLoadEffect": true,
+                "poseRefresh": true
+              },
+              "appearance": {
+                "size": 4,
+                "limit": 16,
+                "hits": 0,
+                "misses": 4,
+                "evictions": 0,
+                "bypasses": 0,
+                "estimatedBytes": 66440
+              },
+              "inventorySort": {
+                "fastSorts": 0,
+                "delegated": 0
+              },
+              "replaceAppearance": {
+                "fastPathHits": 1219,
+                "baseCalls": 98,
+                "estimatedBytes": 1296
+              },
+              "helperDerived": {
+                "effect": {
+                  "fastPathHits": 1219,
+                  "baseCalls": 98
+                },
+                "pose": {
+                  "fastPathHits": 1201,
+                  "baseCalls": 116
+                },
+                "estimatedBytes": 4912
+              }
+            }
+          },
+          {
+            "id": "menu-preload",
+            "status": "active",
+            "stats": {
+              "started": true,
+              "finished": true,
+              "unavailable": false,
+              "prefetched": 11,
+              "deferred": 0,
+              "errors": 0,
+              "remaining": 0
+            }
+          }
+        ],
+        "hooks": [
+          {
+            "target": "ChatRoomAppendChat",
+            "module": "chat-retention",
+            "priority": -10000,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ChatRoomMessageGetById",
+            "module": "chat-retention",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ChatRoomScrollToReplyID",
+            "module": "chat-retention",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ChatRoomClearAllElements",
+            "module": "chat-retention",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ChatRoomLeave",
+            "module": "memory",
+            "priority": -100,
+            "lifecycle": "active"
+          },
+          {
+            "target": "fragmentText",
+            "module": "rendering-text",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "GetWrapTextSize",
+            "module": "rendering-text",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ServerSendQueueProcess",
+            "module": "runtime",
+            "priority": -10000,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ServerSend",
+            "module": "networking",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ServerConnect",
+            "module": "networking",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ServerDisconnect",
+            "module": "networking",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ServerReconnecting",
+            "module": "networking",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ChatRoomMessage",
+            "module": "networking",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "AssetGetAllAppearanceForCharacter",
+            "module": "menu-cache",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "DialogInventorySort",
+            "module": "menu-cache",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "InventoryReplaceAppearance",
+            "module": "menu-cache",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "CharacterLoadEffect",
+            "module": "menu-cache",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "PoseRefresh",
+            "module": "menu-cache",
+            "priority": 0,
+            "lifecycle": "active"
+          }
+        ],
+        "compat": {
+          "available": true,
+          "checkedAt": 1798821060769,
+          "externalTargets": []
+        },
+        "caches": {
+          "budgetBytes": 314572800,
+          "totalBytes": 72648,
+          "pressureEvents": 0,
+          "evictions": 0,
+          "roomClears": 0,
+          "categories": [
+            {
+              "id": "menu",
+              "budgetBytes": 62914560,
+              "bytes": 0,
+              "caches": []
+            },
+            {
+              "id": "appearance",
+              "budgetBytes": 62914560,
+              "bytes": 72648,
+              "caches": [
+                {
+                  "id": "menu-cache.appearance",
+                  "category": "appearance",
+                  "priority": 3,
+                  "scope": "room",
+                  "bytes": 66440,
+                  "entries": 4,
+                  "hits": 0,
+                  "misses": 4,
+                  "evictions": 0,
+                  "lastUsed": 1798821059844,
+                  "cleared": 0
+                },
+                {
+                  "id": "menu-cache.replaceAppearance",
+                  "category": "appearance",
+                  "priority": 3,
+                  "scope": "session",
+                  "bytes": 1296,
+                  "entries": 1,
+                  "hits": 1219,
+                  "misses": 98,
+                  "evictions": 0,
+                  "lastUsed": 1798821062045,
+                  "cleared": 0
+                },
+                {
+                  "id": "menu-cache.helperDerived",
+                  "category": "appearance",
+                  "priority": 3,
+                  "scope": "session",
+                  "bytes": 4912,
+                  "entries": 1,
+                  "hits": 2420,
+                  "misses": 214,
+                  "evictions": 0,
+                  "lastUsed": 1798821062045,
+                  "cleared": 0
+                }
+              ]
+            },
+            {
+              "id": "text",
+              "budgetBytes": 36700160,
+              "bytes": 0,
+              "caches": [
+                {
+                  "id": "rendering-text.wrap",
+                  "category": "text",
+                  "priority": 3,
+                  "scope": "session",
+                  "bytes": 0,
+                  "entries": 0,
+                  "hits": 0,
+                  "misses": 0,
+                  "evictions": 0,
+                  "lastUsed": 1798821056712,
+                  "cleared": 0
+                },
+                {
+                  "id": "rendering-text.wrapSize",
+                  "category": "text",
+                  "priority": 3,
+                  "scope": "session",
+                  "bytes": 0,
+                  "entries": 0,
+                  "hits": 0,
+                  "misses": 0,
+                  "evictions": 0,
+                  "lastUsed": 1798821056712,
+                  "cleared": 0
+                }
+              ]
+            },
+            {
+              "id": "images",
+              "budgetBytes": 115343360,
+              "bytes": 0,
+              "caches": []
+            },
+            {
+              "id": "warmup",
+              "budgetBytes": 36700160,
+              "bytes": 0,
+              "caches": []
+            }
+          ],
+          "browserMemory": {
+            "source": "performance.memory",
+            "usedJSHeapSize": 68932247,
+            "totalJSHeapSize": 114470323,
+            "jsHeapSizeLimit": 4395630592
+          }
+        },
+        "patches": 0,
+        "bcoRegs": 1,
+        "hookCount": 18,
+        "moduleCount": 7
+      },
+      "ok": true
+    },
+    "candidate": {
+      "label": "candidate",
+      "sourceKind": "file",
+      "sourceLabel": "dist/bco.user.js",
+      "bytes": 213637,
+      "sha256": "e54134bf13433a65e1962edb0a12f8aec14fb6df236c17007a98bde5f6bda2bb",
+      "browserProduct": "Chrome/159.0.8154.113",
+      "startInfo": {
+        "gameVersion": "R135",
+        "sdkVersion": "1.2.0",
+        "apiVersion": 1,
+        "assetIsArray": true,
+        "assetLength": 2780
+      },
+      "wrapInfo": {
+        "wrapped": [
+          "InventoryAllow",
+          "InventoryDisallow",
+          "InventoryReplaceAppearance",
+          "CharacterLoadEffect",
+          "PoseRefresh",
+          "CharacterRefresh",
+          "InventoryWear",
+          "InventoryRemove",
+          "DialogInventoryBuild",
+          "DialogInventorySort",
+          "AssetGetAllAppearanceForCharacter",
+          "StruggleMinigameWasInterrupted",
+          "ChatRoomPublishAction",
+          "ServerSend"
+        ],
+        "missing": [],
+        "count": 14
+      },
+      "startupDiag": {
+        "bcoVersion": "1.7.1",
+        "status": "active",
+        "modules": [
+          {
+            "id": "chat-retention",
+            "status": "active",
+            "stats": {
+              "activeRendered": 0,
+              "activeLimit": 50,
+              "archiveSize": 0,
+              "archiveLimit": 300,
+              "archiveEvicted": 0,
+              "appended": 0,
+              "retired": 0,
+              "separatorsRetired": 0,
+              "restored": 0,
+              "restoredVisible": false,
+              "searchCalls": 0,
+              "pruningDisabled": false
+            }
+          },
+          {
+            "id": "memory",
+            "status": "active",
+            "stats": {
+              "sentHistory": {
+                "length": 1
+              },
+              "onlineCharacters": 0,
+              "imageCaches": {
+                "draw": 3,
+                "glDraw": 56
+              },
+              "heapMB": 50.8
+            }
+          },
+          {
+            "id": "rendering-text",
+            "status": "active",
+            "stats": {
+              "hookRegistered": true,
+              "cacheSize": 0,
+              "cacheLimit": 2048,
+              "cacheBytes": 0,
+              "hits": 0,
+              "misses": 0,
+              "evictions": 0,
+              "wrapSizeHookRegistered": true,
+              "wrapSize": {
+                "hookRegistered": true,
+                "cacheSize": 0,
+                "cacheLimit": 2048,
+                "cacheBytes": 0,
+                "hits": 0,
+                "misses": 0,
+                "evictions": 0
+              }
+            }
+          },
+          {
+            "id": "runtime",
+            "status": "active",
+            "stats": {
+              "hookRegistered": true,
+              "skipped": 125,
+              "basePumps": 0
+            }
+          },
+          {
+            "id": "networking",
+            "status": "active",
+            "stats": {
+              "saturated": false,
+              "connected": null,
+              "lastChatQueuedAt": null,
+              "chatPending": 0,
+              "echoTracking": true
+            }
+          },
+          {
+            "id": "menu-cache",
+            "status": "active",
+            "stats": {
+              "hooks": {
+                "appearanceMap": true,
+                "inventorySort": true,
+                "replaceAppearance": true,
+                "characterLoadEffect": true,
+                "poseRefresh": true
+              },
+              "appearance": {
+                "size": 1,
+                "limit": 16,
+                "hits": 0,
+                "misses": 1,
+                "evictions": 0,
+                "bypasses": 0,
+                "estimatedBytes": 6320
+              },
+              "inventorySort": {
+                "fastSorts": 0,
+                "delegated": 0
+              },
+              "replaceAppearance": {
+                "fastPathHits": 356,
+                "baseCalls": 28,
+                "estimatedBytes": 1136
+              },
+              "helperDerived": {
+                "effect": {
+                  "fastPathHits": 356,
+                  "baseCalls": 28
+                },
+                "pose": {
+                  "fastPathHits": 356,
+                  "baseCalls": 28
+                },
+                "estimatedBytes": 3920
+              }
+            }
+          },
+          {
+            "id": "menu-preload",
+            "status": "active",
+            "stats": {
+              "started": true,
+              "finished": true,
+              "unavailable": false,
+              "prefetched": 11,
+              "deferred": 0,
+              "errors": 0,
+              "remaining": 0
+            }
+          }
+        ],
+        "hooks": [
+          {
+            "target": "ChatRoomAppendChat",
+            "module": "chat-retention",
+            "priority": -10000,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ChatRoomMessageGetById",
+            "module": "chat-retention",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ChatRoomScrollToReplyID",
+            "module": "chat-retention",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ChatRoomClearAllElements",
+            "module": "chat-retention",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ChatRoomLeave",
+            "module": "memory",
+            "priority": -100,
+            "lifecycle": "active"
+          },
+          {
+            "target": "fragmentText",
+            "module": "rendering-text",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "GetWrapTextSize",
+            "module": "rendering-text",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ServerSendQueueProcess",
+            "module": "runtime",
+            "priority": -10000,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ServerSend",
+            "module": "networking",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ServerConnect",
+            "module": "networking",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ServerDisconnect",
+            "module": "networking",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ServerReconnecting",
+            "module": "networking",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ChatRoomMessage",
+            "module": "networking",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "AssetGetAllAppearanceForCharacter",
+            "module": "menu-cache",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "DialogInventorySort",
+            "module": "menu-cache",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "InventoryReplaceAppearance",
+            "module": "menu-cache",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "CharacterLoadEffect",
+            "module": "menu-cache",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "PoseRefresh",
+            "module": "menu-cache",
+            "priority": 0,
+            "lifecycle": "active"
+          }
+        ],
+        "compat": {
+          "available": true,
+          "checkedAt": 1798821072581,
+          "externalTargets": []
+        },
+        "caches": {
+          "budgetBytes": 314572800,
+          "totalBytes": 11376,
+          "pressureEvents": 0,
+          "evictions": 0,
+          "roomClears": 0,
+          "categories": [
+            {
+              "id": "menu",
+              "budgetBytes": 62914560,
+              "bytes": 0,
+              "caches": []
+            },
+            {
+              "id": "appearance",
+              "budgetBytes": 62914560,
+              "bytes": 11376,
+              "caches": [
+                {
+                  "id": "menu-cache.appearance",
+                  "category": "appearance",
+                  "priority": 3,
+                  "scope": "room",
+                  "bytes": 6320,
+                  "entries": 1,
+                  "hits": 0,
+                  "misses": 1,
+                  "evictions": 0,
+                  "lastUsed": 1798821071249,
+                  "cleared": 0
+                },
+                {
+                  "id": "menu-cache.replaceAppearance",
+                  "category": "appearance",
+                  "priority": 3,
+                  "scope": "session",
+                  "bytes": 1136,
+                  "entries": 1,
+                  "hits": 356,
+                  "misses": 28,
+                  "evictions": 0,
+                  "lastUsed": 1798821071279,
+                  "cleared": 0
+                },
+                {
+                  "id": "menu-cache.helperDerived",
+                  "category": "appearance",
+                  "priority": 3,
+                  "scope": "session",
+                  "bytes": 3920,
+                  "entries": 1,
+                  "hits": 712,
+                  "misses": 56,
+                  "evictions": 0,
+                  "lastUsed": 1798821071279,
+                  "cleared": 0
+                }
+              ]
+            },
+            {
+              "id": "text",
+              "budgetBytes": 36700160,
+              "bytes": 0,
+              "caches": [
+                {
+                  "id": "rendering-text.wrap",
+                  "category": "text",
+                  "priority": 3,
+                  "scope": "session",
+                  "bytes": 0,
+                  "entries": 0,
+                  "hits": 0,
+                  "misses": 0,
+                  "evictions": 0,
+                  "lastUsed": 1798821070569,
+                  "cleared": 0
+                },
+                {
+                  "id": "rendering-text.wrapSize",
+                  "category": "text",
+                  "priority": 3,
+                  "scope": "session",
+                  "bytes": 0,
+                  "entries": 0,
+                  "hits": 0,
+                  "misses": 0,
+                  "evictions": 0,
+                  "lastUsed": 1798821070569,
+                  "cleared": 0
+                }
+              ]
+            },
+            {
+              "id": "images",
+              "budgetBytes": 115343360,
+              "bytes": 0,
+              "caches": []
+            },
+            {
+              "id": "warmup",
+              "budgetBytes": 36700160,
+              "bytes": 0,
+              "caches": []
+            }
+          ],
+          "browserMemory": {
+            "source": "performance.memory",
+            "usedJSHeapSize": 53274448,
+            "totalJSHeapSize": 88768468,
+            "jsHeapSizeLimit": 4395630592
+          }
+        },
+        "patches": 0,
+        "bcoRegs": 1,
+        "hookCount": 18,
+        "moduleCount": 7
+      },
+      "setup": {
+        "ok": true,
+        "owned": 420,
+        "appearance": 27,
+        "wardrobe": 24
+      },
+      "targetSetup": {
+        "ok": true,
+        "group": "Cloth",
+        "usableCount": 131,
+        "rejectedCount": 3,
+        "usableSample": [
+          "RavenLeatherTop",
+          "SimpleStripeTShirt",
+          "CollegeOutfit1",
+          "MaidOutfit1",
+          "MaidOutfit2",
+          "StudentOutfit1",
+          "StudentOutfit2",
+          "StudentOutfit3"
+        ],
+        "target": {
+          "characterID": "BCO-TARGET",
+          "memberNumber": 67890,
+          "isPlayer": false,
+          "appearance": 30,
+          "effect": [
+            "Leash",
+            "Slow"
+          ],
+          "attribute": [
+            "UpperLarge",
+            "PussyLayer",
+            "Pussy1",
+            "GenitaliaCover",
+            "SuitLower",
+            "CanAttachMittens"
+          ],
+          "poseMapping": {
+            "BodyUpper": "BaseUpper",
+            "BodyLower": "LegsClosed"
+          },
+          "allowedActivePoseMapping": {
+            "BodyLower": [
+              "LegsClosed",
+              "Kneel"
+            ],
+            "BodyFull": [
+              "Hogtied",
+              "AllFours"
+            ]
+          }
+        },
+        "helperRelevant": {
+          "items": 30,
+          "beforeSynthetic": {
+            "allowPose": 1,
+            "setPose": 1,
+            "effects": 2,
+            "attrs": 5
+          },
+          "effectItems": 2,
+          "attrItems": 5,
+          "allowPoseItems": 1,
+          "setPoseItems": 1,
+          "syntheticPose": false,
+          "syntheticEffect": false,
+          "syntheticAttribute": false,
+          "realPropNames": [
+            "ClothAccessory/DollHandle",
+            "Corset/BarrelCorset",
+            "SuitLower/Catsuit",
+            "Bra/HarnessBra1"
+          ]
+        }
+      },
+      "actions": {
+        "bodyHands": {
+          "ok": true,
+          "samples": 12,
+          "group": "Cloth",
+          "candidateCount": 3,
+          "mitt": "ItemHands/FuturisticMittens",
+          "coat": "ClothOuter/Transparentraincoat",
+          "bodyHands": "TapedHands",
+          "sampleBodyHands": [
+            "TapedHands",
+            "TapedHands",
+            "TapedHands",
+            "TapedHands",
+            "TapedHands",
+            "TapedHands",
+            "TapedHands",
+            "TapedHands",
+            "TapedHands",
+            "TapedHands",
+            "TapedHands",
+            "TapedHands"
+          ],
+          "times": {
+            "samples": [
+              0.19999980926513672,
+              0.10000014305114746,
+              0.20000004768371582,
+              0.10000014305114746,
+              0.10000014305114746,
+              0.20000004768371582,
+              0.20000004768371582,
+              0.19999980926513672,
+              0.20000004768371582,
+              0.20000004768371582,
+              0.09999990463256836,
+              0.20000004768371582
+            ]
+          },
+          "results": [
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true
+          ],
+          "allExpected": true,
+          "bodyHandsAll": true,
+          "digestStable": true,
+          "helperDigest": {
+            "appearanceLength": 33,
+            "effect": [
+              "Leash",
+              "Slow",
+              "Block",
+              "BlockWardrobe",
+              "MergedFingers",
+              "UseRemote"
+            ],
+            "attribute": [
+              "UpperLarge",
+              "PussyLayer",
+              "Pussy1",
+              "GenitaliaCover",
+              "SuitLower",
+              "CanAttachMittens",
+              "FuturisticRecolor",
+              "FuturisticLock"
+            ],
+            "allowedActivePoseMapping": {
+              "BodyLower": [
+                "LegsClosed",
+                "Kneel"
+              ],
+              "BodyFull": [
+                "Hogtied",
+                "AllFours"
+              ],
+              "BodyHands": [
+                "TapedHands"
+              ],
+              "BodyUpper": [
+                "BackElbowTouch",
+                "BaseUpper",
+                "BackBoxTie"
+              ]
+            },
+            "poseMapping": {
+              "BodyUpper": "BaseUpper",
+              "BodyLower": "LegsClosed",
+              "BodyHands": "TapedHands"
+            }
+          },
+          "digestMatchesBase": true,
+          "baseDigestError": null,
+          "counters": {
+            "base": {
+              "InventoryAllow": {
+                "calls": 12,
+                "totalMs": 2
+              },
+              "InventoryDisallow": {
+                "calls": 12,
+                "totalMs": 1.9
+              },
+              "InventoryReplaceAppearance": {
+                "calls": 0,
+                "totalMs": 0
+              },
+              "CharacterLoadEffect": {
+                "calls": 0,
+                "totalMs": 0
+              },
+              "PoseRefresh": {
+                "calls": 0,
+                "totalMs": 0
+              },
+              "CharacterRefresh": {
+                "calls": 0,
+                "totalMs": 0
+              },
+              "InventoryWear": {
+                "calls": 0,
+                "totalMs": 0
+              },
+              "InventoryRemove": {
+                "calls": 0,
+                "totalMs": 0
+              },
+              "DialogInventoryBuild": {
+                "calls": 0,
+                "totalMs": 0
+              },
+              "DialogInventorySort": {
+                "calls": 0,
+                "totalMs": 0
+              },
+              "AssetGetAllAppearanceForCharacter": {
+                "calls": 0,
+                "totalMs": 0
+              },
+              "StruggleMinigameWasInterrupted": {
+                "calls": 0,
+                "totalMs": 0
+              },
+              "ChatRoomPublishAction": {
+                "calls": 0,
+                "totalMs": 0
+              },
+              "ServerSend": {
+                "calls": 0,
+                "totalMs": 0
+              }
+            }
+          },
+          "summary": {
+            "samples": {
+              "n": 12,
+              "median": 0.2,
+              "mean": 0.167,
+              "min": 0.1,
+              "max": 0.2,
+              "p95": 0.2
+            }
+          }
+        },
+        "coldMiss": {
+          "ok": true,
+          "samples": 12,
+          "group": "Cloth",
+          "asset": "Cloth/RavenLeatherTop",
+          "times": {
+            "samples": [
+              0.39999985694885254,
+              0.5,
+              0.2999999523162842,
+              0.2999999523162842,
+              0.40000009536743164,
+              0.39999985694885254,
+              0.20000004768371582,
+              0.2999999523162842,
+              0.20000004768371582,
+              0.2999999523162842,
+              0.3000001907348633,
+              0.19999980926513672
+            ]
+          },
+          "results": [
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true
+          ],
+          "verified": true,
+          "perSampleBase": [
+            {
+              "CharacterLoadEffect": 1,
+              "PoseRefresh": 1,
+              "InventoryReplaceAppearance": 1
+            },
+            {
+              "CharacterLoadEffect": 1,
+              "PoseRefresh": 1,
+              "InventoryReplaceAppearance": 1
+            },
+            {
+              "CharacterLoadEffect": 1,
+              "PoseRefresh": 1,
+              "InventoryReplaceAppearance": 1
+            },
+            {
+              "CharacterLoadEffect": 1,
+              "PoseRefresh": 1,
+              "InventoryReplaceAppearance": 1
+            },
+            {
+              "CharacterLoadEffect": 1,
+              "PoseRefresh": 1,
+              "InventoryReplaceAppearance": 1
+            },
+            {
+              "CharacterLoadEffect": 1,
+              "PoseRefresh": 1,
+              "InventoryReplaceAppearance": 1
+            },
+            {
+              "CharacterLoadEffect": 1,
+              "PoseRefresh": 1,
+              "InventoryReplaceAppearance": 1
+            },
+            {
+              "CharacterLoadEffect": 1,
+              "PoseRefresh": 1,
+              "InventoryReplaceAppearance": 1
+            },
+            {
+              "CharacterLoadEffect": 1,
+              "PoseRefresh": 1,
+              "InventoryReplaceAppearance": 1
+            },
+            {
+              "CharacterLoadEffect": 1,
+              "PoseRefresh": 1,
+              "InventoryReplaceAppearance": 1
+            },
+            {
+              "CharacterLoadEffect": 1,
+              "PoseRefresh": 1,
+              "InventoryReplaceAppearance": 1
+            },
+            {
+              "CharacterLoadEffect": 1,
+              "PoseRefresh": 1,
+              "InventoryReplaceAppearance": 1
+            }
+          ],
+          "counters": {
+            "base": {
+              "InventoryAllow": {
+                "calls": 12,
+                "totalMs": 3.8
+              },
+              "InventoryDisallow": {
+                "calls": 12,
+                "totalMs": 3.7
+              },
+              "InventoryReplaceAppearance": {
+                "calls": 12,
+                "totalMs": 0.7
+              },
+              "CharacterLoadEffect": {
+                "calls": 12,
+                "totalMs": 0.5
+              },
+              "PoseRefresh": {
+                "calls": 12,
+                "totalMs": 1
+              },
+              "CharacterRefresh": {
+                "calls": 0,
+                "totalMs": 0
+              },
+              "InventoryWear": {
+                "calls": 6,
+                "totalMs": 0.8
+              },
+              "InventoryRemove": {
+                "calls": 18,
+                "totalMs": 0.1
+              },
+              "DialogInventoryBuild": {
+                "calls": 0,
+                "totalMs": 0
+              },
+              "DialogInventorySort": {
+                "calls": 0,
+                "totalMs": 0
+              },
+              "AssetGetAllAppearanceForCharacter": {
+                "calls": 0,
+                "totalMs": 0
+              },
+              "StruggleMinigameWasInterrupted": {
+                "calls": 0,
+                "totalMs": 0
+              },
+              "ChatRoomPublishAction": {
+                "calls": 0,
+                "totalMs": 0
+              },
+              "ServerSend": {
+                "calls": 0,
+                "totalMs": 0
+              }
+            }
+          },
+          "summary": {
+            "samples": {
+              "n": 12,
+              "median": 0.3,
+              "mean": 0.317,
+              "min": 0.2,
+              "max": 0.5,
+              "p95": 0.5
+            }
+          }
+        }
+      },
+      "integrity": {
+        "bodyHands": {
+          "ok": true,
+          "bodyHands": "TapedHands",
+          "bodyHandsAll": true,
+          "resultsAllExpected": true,
+          "digestStable": true,
+          "digestMatchesBase": true,
+          "baseDigestError": null,
+          "perCheckBase": {
+            "InventoryAllow": {
+              "calls": 12,
+              "totalMs": 2
+            },
+            "InventoryDisallow": {
+              "calls": 12,
+              "totalMs": 1.9
+            },
+            "InventoryReplaceAppearance": {
+              "calls": 0,
+              "totalMs": 0
+            },
+            "CharacterLoadEffect": {
+              "calls": 0,
+              "totalMs": 0
+            },
+            "PoseRefresh": {
+              "calls": 0,
+              "totalMs": 0
+            },
+            "CharacterRefresh": {
+              "calls": 0,
+              "totalMs": 0
+            }
+          }
+        },
+        "coldMiss": {
+          "ok": true,
+          "verified": true,
+          "samples": 12,
+          "perSampleBaseCalls": {
+            "CharacterLoadEffect": 12,
+            "PoseRefresh": 12,
+            "InventoryReplaceAppearance": 12
+          },
+          "oneEffectPosePerSample": true
+        }
+      },
+      "errors": [],
+      "consoleWarnings": 0,
+      "finalDiag": {
+        "bcoVersion": "1.7.1",
+        "status": "active",
+        "modules": [
+          {
+            "id": "chat-retention",
+            "status": "active",
+            "stats": {
+              "activeRendered": 0,
+              "activeLimit": 50,
+              "archiveSize": 0,
+              "archiveLimit": 300,
+              "archiveEvicted": 0,
+              "appended": 0,
+              "retired": 0,
+              "separatorsRetired": 0,
+              "restored": 0,
+              "restoredVisible": false,
+              "searchCalls": 0,
+              "pruningDisabled": false
+            }
+          },
+          {
+            "id": "memory",
+            "status": "active",
+            "stats": {
+              "sentHistory": {
+                "length": 1
+              },
+              "onlineCharacters": 0,
+              "imageCaches": {
+                "draw": 18,
+                "glDraw": 118
+              },
+              "heapMB": 65.5
+            }
+          },
+          {
+            "id": "rendering-text",
+            "status": "active",
+            "stats": {
+              "hookRegistered": true,
+              "cacheSize": 0,
+              "cacheLimit": 2048,
+              "cacheBytes": 0,
+              "hits": 0,
+              "misses": 0,
+              "evictions": 0,
+              "wrapSizeHookRegistered": true,
+              "wrapSize": {
+                "hookRegistered": true,
+                "cacheSize": 0,
+                "cacheLimit": 2048,
+                "cacheBytes": 0,
+                "hits": 0,
+                "misses": 0,
+                "evictions": 0
+              }
+            }
+          },
+          {
+            "id": "runtime",
+            "status": "active",
+            "stats": {
+              "hookRegistered": true,
+              "skipped": 213,
+              "basePumps": 1
+            }
+          },
+          {
+            "id": "networking",
+            "status": "active",
+            "stats": {
+              "saturated": false,
+              "connected": null,
+              "lastChatQueuedAt": null,
+              "chatPending": 0,
+              "echoTracking": true
+            }
+          },
+          {
+            "id": "menu-cache",
+            "status": "active",
+            "stats": {
+              "hooks": {
+                "appearanceMap": true,
+                "inventorySort": true,
+                "replaceAppearance": true,
+                "characterLoadEffect": true,
+                "poseRefresh": true
+              },
+              "appearance": {
+                "size": 4,
+                "limit": 16,
+                "hits": 0,
+                "misses": 4,
+                "evictions": 0,
+                "bypasses": 0,
+                "estimatedBytes": 66440
+              },
+              "inventorySort": {
+                "fastSorts": 0,
+                "delegated": 0
+              },
+              "replaceAppearance": {
+                "fastPathHits": 1218,
+                "baseCalls": 98,
+                "estimatedBytes": 1296
+              },
+              "helperDerived": {
+                "effect": {
+                  "fastPathHits": 1218,
+                  "baseCalls": 98
+                },
+                "pose": {
+                  "fastPathHits": 1218,
+                  "baseCalls": 98
+                },
+                "estimatedBytes": 4912
+              }
+            }
+          },
+          {
+            "id": "menu-preload",
+            "status": "active",
+            "stats": {
+              "started": true,
+              "finished": true,
+              "unavailable": false,
+              "prefetched": 11,
+              "deferred": 0,
+              "errors": 0,
+              "remaining": 0
+            }
+          }
+        ],
+        "hooks": [
+          {
+            "target": "ChatRoomAppendChat",
+            "module": "chat-retention",
+            "priority": -10000,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ChatRoomMessageGetById",
+            "module": "chat-retention",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ChatRoomScrollToReplyID",
+            "module": "chat-retention",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ChatRoomClearAllElements",
+            "module": "chat-retention",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ChatRoomLeave",
+            "module": "memory",
+            "priority": -100,
+            "lifecycle": "active"
+          },
+          {
+            "target": "fragmentText",
+            "module": "rendering-text",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "GetWrapTextSize",
+            "module": "rendering-text",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ServerSendQueueProcess",
+            "module": "runtime",
+            "priority": -10000,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ServerSend",
+            "module": "networking",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ServerConnect",
+            "module": "networking",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ServerDisconnect",
+            "module": "networking",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ServerReconnecting",
+            "module": "networking",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "ChatRoomMessage",
+            "module": "networking",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "AssetGetAllAppearanceForCharacter",
+            "module": "menu-cache",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "DialogInventorySort",
+            "module": "menu-cache",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "InventoryReplaceAppearance",
+            "module": "menu-cache",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "CharacterLoadEffect",
+            "module": "menu-cache",
+            "priority": 0,
+            "lifecycle": "active"
+          },
+          {
+            "target": "PoseRefresh",
+            "module": "menu-cache",
+            "priority": 0,
+            "lifecycle": "active"
+          }
+        ],
+        "compat": {
+          "available": true,
+          "checkedAt": 1798821074621,
+          "externalTargets": []
+        },
+        "caches": {
+          "budgetBytes": 314572800,
+          "totalBytes": 72648,
+          "pressureEvents": 0,
+          "evictions": 0,
+          "roomClears": 0,
+          "categories": [
+            {
+              "id": "menu",
+              "budgetBytes": 62914560,
+              "bytes": 0,
+              "caches": []
+            },
+            {
+              "id": "appearance",
+              "budgetBytes": 62914560,
+              "bytes": 72648,
+              "caches": [
+                {
+                  "id": "menu-cache.appearance",
+                  "category": "appearance",
+                  "priority": 3,
+                  "scope": "room",
+                  "bytes": 66440,
+                  "entries": 4,
+                  "hits": 0,
+                  "misses": 4,
+                  "evictions": 0,
+                  "lastUsed": 1798821073680,
+                  "cleared": 0
+                },
+                {
+                  "id": "menu-cache.replaceAppearance",
+                  "category": "appearance",
+                  "priority": 3,
+                  "scope": "session",
+                  "bytes": 1296,
+                  "entries": 1,
+                  "hits": 1218,
+                  "misses": 98,
+                  "evictions": 0,
+                  "lastUsed": 1798821075952,
+                  "cleared": 0
+                },
+                {
+                  "id": "menu-cache.helperDerived",
+                  "category": "appearance",
+                  "priority": 3,
+                  "scope": "session",
+                  "bytes": 4912,
+                  "entries": 1,
+                  "hits": 2436,
+                  "misses": 196,
+                  "evictions": 0,
+                  "lastUsed": 1798821075952,
+                  "cleared": 0
+                }
+              ]
+            },
+            {
+              "id": "text",
+              "budgetBytes": 36700160,
+              "bytes": 0,
+              "caches": [
+                {
+                  "id": "rendering-text.wrap",
+                  "category": "text",
+                  "priority": 3,
+                  "scope": "session",
+                  "bytes": 0,
+                  "entries": 0,
+                  "hits": 0,
+                  "misses": 0,
+                  "evictions": 0,
+                  "lastUsed": 1798821070569,
+                  "cleared": 0
+                },
+                {
+                  "id": "rendering-text.wrapSize",
+                  "category": "text",
+                  "priority": 3,
+                  "scope": "session",
+                  "bytes": 0,
+                  "entries": 0,
+                  "hits": 0,
+                  "misses": 0,
+                  "evictions": 0,
+                  "lastUsed": 1798821070569,
+                  "cleared": 0
+                }
+              ]
+            },
+            {
+              "id": "images",
+              "budgetBytes": 115343360,
+              "bytes": 0,
+              "caches": []
+            },
+            {
+              "id": "warmup",
+              "budgetBytes": 36700160,
+              "bytes": 0,
+              "caches": []
+            }
+          ],
+          "browserMemory": {
+            "source": "performance.memory",
+            "usedJSHeapSize": 68642894,
+            "totalJSHeapSize": 111328610,
+            "jsHeapSizeLimit": 4395630592
+          }
+        },
+        "patches": 0,
+        "bcoRegs": 1,
+        "hookCount": 18,
+        "moduleCount": 7
+      },
+      "ok": true
+    }
+  },
+  "crossVariant": {
+    "okVariantCount": 4,
+    "helperDigestEqual": true,
+    "groupEqual": true,
+    "usableEqual": true
+  },
+  "finishedAt": "2027-01-01T16:31:16.296Z"
+}

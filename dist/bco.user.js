@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         BCO - Bondage Club Optimised
 // @namespace    https://github.com/AliciaxxBC/BCO-Bondage-Club-Optimised-
-// @version      1.7.0
+// @version      1.8.0
 // @description  Makes Bondage Club faster and more stable in long sessions. Same game, same look, same features.
 // @author       AliciaxxBC
 // @homepageURL  https://github.com/AliciaxxBC/BCO-Bondage-Club-Optimised-
@@ -26,7 +26,7 @@
 // License: MIT. Source: https://github.com/AliciaxxBC/BCO-Bondage-Club-Optimised-
 (() => {
   // src/shared/constants.js
-  var BCO_VERSION = "1.7.0";
+  var BCO_VERSION = "1.8.0";
   var BCO_NAME = "BCO";
   var BCO_FULL_NAME = "Bondage Club Optimised";
   var BCO_REPOSITORY = "https://github.com/AliciaxxBC/BCO-Bondage-Club-Optimised-";
@@ -66,52 +66,22 @@
     NET_PENDING_CHAT_MAX: 32,
     /** Lazy expiry (ms) for emitted pending chat entries that still have no echo. */
     NET_PENDING_CHAT_TTL_MS: 3e4,
+    /** Maximum Online-* character entries BCO keeps cached across normal room leaves. */
+    ONLINE_CHARACTER_CACHE_LIMIT: 128,
     /** Maximum cached AssetGetAllAppearanceForCharacter result maps. */
     MENU_APPEARANCE_CACHE_ENTRIES: 16,
     /** Soft total budget (bytes) for BCO-managed warm caches (300 MiB headroom). */
     CACHE_BUDGET_BYTES: 300 * 1024 * 1024,
     /** Soft category budget (bytes): menu and inventory metadata. */
-    CACHE_MENU_BUDGET_BYTES: 60 * 1024 * 1024,
+    CACHE_MENU_BUDGET_BYTES: 120 * 1024 * 1024,
     /** Soft category budget (bytes): appearance and asset lookup data. */
-    CACHE_APPEARANCE_BUDGET_BYTES: 60 * 1024 * 1024,
+    CACHE_APPEARANCE_BUDGET_BYTES: 120 * 1024 * 1024,
     /** Soft category budget (bytes): text and layout preparation. */
-    CACHE_TEXT_BUDGET_BYTES: 35 * 1024 * 1024,
-    /** Soft category budget (bytes): selectively warmed image resources. */
-    CACHE_IMAGE_BUDGET_BYTES: 110 * 1024 * 1024,
-    /** Soft category budget (bytes): predictive preparation. */
-    CACHE_WARMUP_BUDGET_BYTES: 35 * 1024 * 1024,
+    CACHE_TEXT_BUDGET_BYTES: 60 * 1024 * 1024,
     /** Under budget pressure, evict down to this fraction of the total budget. */
     CACHE_EVICT_TARGET_RATIO: 0.9,
-    /** Maximum preview image URLs tracked for warming per session. */
-    IMAGE_WARM_MAX_ENTRIES: 256,
-    /** Maximum preview image URLs queued for warming. */
-    IMAGE_WARM_MAX_PENDING: 64,
-    /** Maximum preview image URLs selected from one DialogInventoryBuild (3 pages of 9). */
-    IMAGE_WARM_MAX_PER_BUILD: 27,
-    /** Cap (bytes) for estimated decoded bytes of tracked warmed images. */
-    IMAGE_WARM_MAX_ESTIMATED_BYTES: 110 * 1024 * 1024,
-    /** Defensive maximum accepted length of a preview URL passed to warming. */
-    IMAGE_WARM_MAX_URL_LENGTH: 1024,
-    /** Defensive maximum length of a constructed preview URL accepted by selection. */
-    IMAGE_WARM_MAX_PREVIEW_URL_LENGTH: 512,
-    /** requestIdleCallback timeout (ms) for one image warming step. */
-    IMAGE_WARM_IDLE_TIMEOUT_MS: 2e3,
-    /** Soft target (ms) of main-thread work per warm-up idle slice. */
-    WARMUP_TASK_BUDGET_MS: 4,
-    /** Minimum remaining idle time (ms) before a warm-up slice may start. */
-    WARMUP_IDLE_MIN_REMAINING_MS: 1,
-    /** Maximum preview candidates inspected per selection slice (adaptive: 1..N). */
-    WARMUP_SELECT_BATCH_ITEMS: 8,
-    /** Quiet time (ms) after the last user input before warm-up may run. */
-    WARMUP_INTERACTION_QUIET_MS: 750,
     /** Maximum age (ms) of the addon-hook compatibility cache before a lazy refresh. */
     ADDON_COMPAT_REFRESH_MS: 2e3,
-    /** Retry delay (ms) while a screen is loading. */
-    IMAGE_WARM_BUSY_RETRY_MS: 750,
-    /** Recheck delay (ms) while the previous warmed image is still decoding. */
-    IMAGE_WARM_LOAD_RETRY_MS: 100,
-    /** Maximum time (ms) to wait for one started image before starting the next. */
-    IMAGE_WARM_AWAIT_TIMEOUT_MS: 8e3,
     /** Initial delay (ms) before menu text prefetch when no game-load promise exists. */
     MENU_PRELOAD_START_DELAY_MS: 1e3,
     /** requestIdleCallback timeout (ms) for one menu text prefetch step. */
@@ -231,7 +201,7 @@
       counter(name, delta = 1) {
         const key = typeof name === "string" ? name : String(name);
         const current = counters.get(key);
-        const step = Number.isFinite(delta) ? delta : 1;
+        const step = delta === 1 ? 1 : Number.isFinite(delta) ? delta : 1;
         if (current !== void 0) {
           counters.set(key, current + step);
           return;
@@ -245,7 +215,7 @@
        */
       note(name, value) {
         const key = typeof name === "string" ? name : String(name);
-        if (!state.has(key) && state.size >= keyLimit) return;
+        if (state.size >= keyLimit && !state.has(key)) return;
         state.set(key, value);
       },
       /**
@@ -366,11 +336,6 @@
       module: "menu-cache",
       purpose: "Reuse the InventoryAllow helper pose mappings only for an unchanged helper appearance and pose input snapshot",
       dependencies: Object.freeze(["InventoryAllow helper character", "Character.ActivePose", "Character.PoseMapping", "Item.Property", "Item.Asset", "PoseRecord", "PoseFemale3DCG"])
-    }),
-    DialogInventoryBuild: Object.freeze({
-      module: "warmup",
-      purpose: "Observe built inventory dialogs and queue bounded idle warming of likely preview images",
-      dependencies: Object.freeze(["DialogInventory", "AssetGetPreviewPath", "DrawGetImage", "DrawImageCache"])
     })
   });
   function resolvePath(win, target) {
@@ -669,9 +634,7 @@
   var CACHE_CATEGORIES = Object.freeze({
     MENU: "menu",
     APPEARANCE: "appearance",
-    TEXT: "text",
-    IMAGES: "images",
-    WARMUP: "warmup"
+    TEXT: "text"
   });
   var CACHE_PRIORITIES = Object.freeze({
     SPECULATIVE: 1,
@@ -681,16 +644,12 @@
   var CATEGORY_ORDER = Object.freeze([
     CACHE_CATEGORIES.MENU,
     CACHE_CATEGORIES.APPEARANCE,
-    CACHE_CATEGORIES.TEXT,
-    CACHE_CATEGORIES.IMAGES,
-    CACHE_CATEGORIES.WARMUP
+    CACHE_CATEGORIES.TEXT
   ]);
   var DEFAULT_CATEGORY_BUDGETS = Object.freeze({
     [CACHE_CATEGORIES.MENU]: BCO_LIMITS.CACHE_MENU_BUDGET_BYTES,
     [CACHE_CATEGORIES.APPEARANCE]: BCO_LIMITS.CACHE_APPEARANCE_BUDGET_BYTES,
-    [CACHE_CATEGORIES.TEXT]: BCO_LIMITS.CACHE_TEXT_BUDGET_BYTES,
-    [CACHE_CATEGORIES.IMAGES]: BCO_LIMITS.CACHE_IMAGE_BUDGET_BYTES,
-    [CACHE_CATEGORIES.WARMUP]: BCO_LIMITS.CACHE_WARMUP_BUDGET_BYTES
+    [CACHE_CATEGORIES.TEXT]: BCO_LIMITS.CACHE_TEXT_BUDGET_BYTES
   });
   var VALID_CATEGORIES = new Set(CATEGORY_ORDER);
   function normalizeBytes(value) {
@@ -1097,7 +1056,13 @@
     }
     function ensureCurrent() {
       if (disposed) return;
-      const current = readClock(clock);
+      let current = null;
+      try {
+        const value = Number(clock());
+        if (Number.isFinite(value)) current = value;
+      } catch {
+        current = null;
+      }
       if (lastCheckedAt === null) {
         readFromSdk(current);
         return;
@@ -2871,12 +2836,36 @@
 
   // src/optimisations/memory/room-cleanup.js
   var ROOM_CLEANUP_PRIORITY = -100;
-  function releaseOnlineCharacters(win, diagnostics = null) {
+  function releaseOnlineCharacters(win, diagnostics = null, limit = BCO_LIMITS.ONLINE_CHARACTER_CACHE_LIMIT) {
     if (win == null || win.ChatRoomData != null) return 0;
     if (typeof win.CharacterDeleteAllOnline !== "function") return 0;
-    const before = Array.isArray(win.Character) ? win.Character.length : null;
+    const threshold = typeof limit === "number" && Number.isFinite(limit) && limit >= 0 ? Math.floor(limit) : BCO_LIMITS.ONLINE_CHARACTER_CACHE_LIMIT;
+    let all = null;
+    try {
+      all = win.Character;
+    } catch {
+      all = null;
+    }
+    if (Array.isArray(all)) {
+      let online = 0;
+      for (let i = 0; i < all.length; i++) {
+        const character = all[i];
+        if (character && typeof character.AccountName === "string" && character.AccountName.startsWith("Online-")) {
+          online += 1;
+          if (online > threshold) break;
+        }
+      }
+      if (online <= threshold) return 0;
+    }
+    const before = Array.isArray(all) ? all.length : null;
     win.CharacterDeleteAllOnline();
-    const after = Array.isArray(win.Character) ? win.Character.length : null;
+    let remaining = null;
+    try {
+      remaining = win.Character;
+    } catch {
+      remaining = null;
+    }
+    const after = Array.isArray(remaining) ? remaining.length : null;
     const removed = before != null && after != null && before > after ? before - after : 0;
     if (removed > 0 && diagnostics && typeof diagnostics.counter === "function") {
       diagnostics.counter("memory.onlineCharactersReleased", removed);
@@ -3465,8 +3454,10 @@
       if (cacheable && font !== null) {
         try {
           if (Array.isArray(result)) {
+            const sizeBefore = cache.size;
+            const bytesBefore = cache.estimatedBytes;
             cache.set(font, text, maxWidth, result.slice());
-            managed.sync();
+            if (cache.size !== sizeBefore || cache.estimatedBytes !== bytesBefore) managed.sync();
           }
         } catch (error) {
           reportError2("Text wrap cache store failed and was bypassed.", error);
@@ -3552,8 +3543,10 @@
         try {
           const finalFont = canvas.font;
           if (typeof finalFont === "string" && finalFont.length > 0) {
+            const sizeBefore = cache.size;
+            const bytesBefore = cache.estimatedBytes;
             cache.set(startFont, text, width, maxLine, finalFont);
-            managed.sync();
+            if (cache.size !== sizeBefore || cache.estimatedBytes !== bytesBefore) managed.sync();
           }
         } catch (error) {
           reportError2("Text wrap size cache store failed and was bypassed.", error);
@@ -3700,14 +3693,14 @@
   // src/shared/server-queue.js
   function readServerSendQueue(win) {
     try {
-      if (win && Array.isArray(win.ServerSendRateLimitQueue)) {
-        return win.ServerSendRateLimitQueue;
+      if (typeof ServerSendRateLimitQueue !== "undefined" && Array.isArray(ServerSendRateLimitQueue)) {
+        return ServerSendRateLimitQueue;
       }
     } catch {
     }
     try {
-      if (typeof ServerSendRateLimitQueue !== "undefined" && Array.isArray(ServerSendRateLimitQueue)) {
-        return ServerSendRateLimitQueue;
+      if (win && Array.isArray(win.ServerSendRateLimitQueue)) {
+        return win.ServerSendRateLimitQueue;
       }
     } catch {
     }
@@ -3757,6 +3750,10 @@
     }
     let lexicalQueue = readLexicalQueue();
     function readQueue() {
+      if (lexicalQueue === null) {
+        lexicalQueue = readLexicalQueue();
+      }
+      if (lexicalQueue !== null) return lexicalQueue;
       if (win) {
         try {
           const windowQueue = win.ServerSendRateLimitQueue;
@@ -3764,10 +3761,7 @@
         } catch {
         }
       }
-      if (lexicalQueue === null) {
-        lexicalQueue = readLexicalQueue();
-      }
-      return lexicalQueue;
+      return null;
     }
     function count(name) {
       if (counter === null) return;
@@ -3790,7 +3784,8 @@
        */
       hook(args, next) {
         if (!disposed) {
-          const queue = readQueue();
+          let queue = lexicalQueue;
+          if (queue === null) queue = readQueue();
           if (queue !== null && queue.length === 0 && fastPathAllowed()) {
             skipped += 1;
             count("runtime.idlePumpsSkipped");
@@ -3983,7 +3978,7 @@
           observe(args);
         } catch {
         }
-        if (trackSend !== null) {
+        if (trackSend !== null && args && args[0] === "ChatRoomChat") {
           try {
             trackSend(args);
           } catch {
@@ -4014,6 +4009,7 @@
     const warn = bind("warn");
     let connected = null;
     let disconnected = false;
+    let inDisconnect = false;
     return {
       /** ServerConnect hook. @param {any[]} args @param {(args: any[]) => any} next */
       onConnect(args, next) {
@@ -4033,6 +4029,19 @@
       },
       /** ServerDisconnect hook. @param {any[]} args @param {(args: any[]) => any} next */
       onDisconnect(args, next) {
+        if (inDisconnect) return next(args);
+        let reason = null;
+        let close = false;
+        try {
+          if (Array.isArray(args)) {
+            const rawReason = args[0];
+            if (typeof rawReason === "string" && rawReason.length > 0) reason = rawReason.slice(0, 200);
+            close = args[1] === true;
+          }
+        } catch {
+          reason = null;
+          close = false;
+        }
         let pending = 0;
         let queueKnown = false;
         try {
@@ -4043,11 +4052,21 @@
           }
         } catch {
         }
-        const result = next(args);
+        let result;
+        inDisconnect = true;
+        try {
+          result = next(args);
+        } finally {
+          inDisconnect = false;
+        }
         try {
           disconnected = true;
           connected = false;
-          if (note !== null) note("net.connected", false);
+          if (note !== null) {
+            note("net.connected", false);
+            note("net.lastDisconnectClose", close);
+            if (reason !== null) note("net.lastDisconnectReason", reason);
+          }
           if (counter !== null) counter("net.disconnects");
           const hadQueued = queueKnown && pending > 0;
           let chatPending = 0;
@@ -4072,10 +4091,11 @@
               eventParts.push(`${chatPending} chat message(s) awaiting server confirmation`);
               warnParts.push(`${chatPending} chat message(s) were awaiting server confirmation`);
             }
-            if (event !== null) event(`Disconnected with ${eventParts.join(" and ")}.`);
+            const reasonSuffix = reason !== null ? ` (reason: ${reason})` : "";
+            if (event !== null) event(`Disconnected with ${eventParts.join(" and ")}${reasonSuffix}.`);
             if (warn !== null) {
               warn(
-                `Connection lost while ${warnParts.join(" and ")}. BCO does not resend them automatically.`
+                `Connection lost while ${warnParts.join(" and ")}${reasonSuffix}. BCO does not resend them automatically.`
               );
             }
           }
@@ -4137,14 +4157,26 @@
       return null;
     }
   }
+  function queueHasPayload(queue, data) {
+    for (let i = 0; i < queue.length; i += 1) {
+      const item = queue[i];
+      if (item && typeof item === "object") {
+        const args = item.args;
+        if (Array.isArray(args) && args[0] === data) return true;
+      }
+    }
+    return false;
+  }
   function createChatEchoTracker({ win, diagnostics, now, ttlMs } = {}) {
     const clock = typeof now === "function" ? now : () => Date.now();
     const cap = Number.isFinite(BCO_LIMITS.NET_PENDING_CHAT_MAX) && BCO_LIMITS.NET_PENDING_CHAT_MAX >= 1 ? Math.floor(BCO_LIMITS.NET_PENDING_CHAT_MAX) : 32;
     const defaultTtl = Number.isFinite(BCO_LIMITS.NET_PENDING_CHAT_TTL_MS) && BCO_LIMITS.NET_PENDING_CHAT_TTL_MS > 0 ? Math.floor(BCO_LIMITS.NET_PENDING_CHAT_TTL_MS) : 3e4;
     const ttl = Number.isFinite(ttlMs) && ttlMs > 0 ? Math.floor(ttlMs) : defaultTtl;
+    const EVICTED_EVENT = `An outbound chat message left the ${cap}-entry confirmation window without a server echo.`;
     const pending = [];
     let tracking = true;
     let disposed = false;
+    let notedPending = -1;
     const bind = (name) => {
       try {
         if (diagnostics && typeof diagnostics[name] === "function") {
@@ -4173,8 +4205,11 @@
     };
     const notePending = () => {
       if (noteFn === null) return;
+      const count = pending.length;
+      if (count === notedPending) return;
+      notedPending = count;
       try {
-        noteFn("net.chat.pending", pending.length);
+        noteFn("net.chat.pending", count);
       } catch {
       }
     };
@@ -4192,13 +4227,25 @@
       if (typeof nowMs !== "number" || !Number.isFinite(nowMs)) return 0;
       const oldest = pending[0];
       if (oldest.at !== null && nowMs - oldest.at < ttl) return 0;
+      let queueRead = false;
+      let queue = null;
       let expired = 0;
       let write = 0;
       for (let i = 0; i < pending.length; i += 1) {
         const entry = pending[i];
-        if (entry.at !== null && nowMs - entry.at >= ttl && readMsgId(entry.data) !== null) {
-          expired += 1;
-          continue;
+        if (entry.at !== null && nowMs - entry.at >= ttl) {
+          let expiredEntry = readMsgId(entry.data) !== null;
+          if (!expiredEntry) {
+            if (!queueRead) {
+              queue = readServerSendQueue(win);
+              queueRead = true;
+            }
+            if (Array.isArray(queue) && !queueHasPayload(queue, entry.data)) expiredEntry = true;
+          }
+          if (expiredEntry) {
+            expired += 1;
+            continue;
+          }
         }
         if (write !== i) pending[write] = entry;
         write += 1;
@@ -4289,7 +4336,7 @@
         while (pending.length > cap) {
           pending.shift();
           counter("net.chat.unconfirmed");
-          event(`An outbound chat message left the ${cap}-entry confirmation window without a server echo.`);
+          event(EVICTED_EVENT);
         }
         notePending();
       },
@@ -4840,11 +4887,27 @@
   function isObject2(value) {
     return !!value && typeof value === "object" && !Array.isArray(value);
   }
-  function itemsAreValid(items, assetTable) {
+  function readAssetLookup(lookup, assetTable) {
+    const length = assetTable.length;
+    const first = assetTable[0];
+    const last = assetTable[length - 1];
+    if (lookup.set !== null && lookup.table === assetTable && lookup.length === length && lookup.first === first && lookup.last === last) {
+      return lookup.set;
+    }
+    const set = new Set(assetTable);
+    lookup.table = assetTable;
+    lookup.length = length;
+    lookup.first = first;
+    lookup.last = last;
+    lookup.set = set;
+    return set;
+  }
+  function itemsAreValid(items, assetTable, lookup) {
     if (!Array.isArray(items) || !Array.isArray(assetTable)) return false;
+    const validAssets = readAssetLookup(lookup, assetTable);
     for (let i = 0; i < items.length; i++) {
       const item = items[i];
-      if (!isObject2(item) || !assetTable.includes(item.Asset)) return false;
+      if (!isObject2(item) || !validAssets.has(item.Asset)) return false;
     }
     return true;
   }
@@ -4883,6 +4946,13 @@
     compat = null
   } = {}) {
     let helperSnapshots = /* @__PURE__ */ new WeakMap();
+    const assetLookup = {
+      table: null,
+      length: -1,
+      first: void 0,
+      last: void 0,
+      set: null
+    };
     let trackedHelpers = /* @__PURE__ */ new WeakSet();
     let snapshotCount = 0;
     let estimatedBytes = 0;
@@ -4991,7 +5061,7 @@
         let eligible = false;
         if (exclusive && Array.isArray(assetTable)) {
           try {
-            eligible = itemsAreValid(items, assetTable);
+            eligible = itemsAreValid(items, assetTable, assetLookup);
           } catch {
             eligible = false;
           }
@@ -5173,8 +5243,8 @@
       if (!Array.isArray(attribute)) return null;
       items[i] = item;
       assets[i] = asset;
-      propEffects[i] = propEffect === null ? null : propEffect.slice();
-      assetEffects[i] = assetEffect === null ? null : assetEffect.slice();
+      propEffects[i] = propEffect === null ? null : propEffect.length === 0 ? EMPTY_ARRAY : propEffect.slice();
+      assetEffects[i] = assetEffect === null ? null : assetEffect.length === 0 ? EMPTY_ARRAY : assetEffect.slice();
       attributes[i] = attribute.length === 0 ? EMPTY_ARRAY : attribute.slice();
     }
     return { items, assets, propEffects, assetEffects, attributes };
@@ -5260,10 +5330,6 @@
     if (!Array.isArray(activePose) || !poseNamesAreCacheable(activePose, poseRecord, usedPoseNames)) {
       return null;
     }
-    const poseMapping = C.PoseMapping;
-    if (!isObject3(poseMapping)) return null;
-    const prevUpper = poseMapping.BodyUpper;
-    const prevLower = poseMapping.BodyLower;
     const poseDefs = [];
     for (const name of usedPoseNames) {
       const entry = poseRecord[name];
@@ -5275,8 +5341,6 @@
       assets,
       itemPoseInputs,
       activePose: activePose.slice(),
-      prevUpper,
-      prevLower,
       poseDefs,
       catalogRef: catalog,
       catalogLength: catalog.length,
@@ -5285,24 +5349,16 @@
       catalogCategories
     };
   }
-  function poseSnapshotMatches(snapshot, C, win) {
+  function poseSnapshotMatches(snapshot, C, win, poseMapping) {
     if (!isObject3(C) || C.CharacterID !== HELPER_CHARACTER_ID2) return false;
     const appearance = C.Appearance;
-    if (!Array.isArray(appearance) || appearance.length !== snapshot.items.length) return false;
-    const poseRecord = readPoseRecord(win);
-    const catalog = readPoseCatalog(win);
-    if (!isObject3(poseRecord) || !Array.isArray(catalog)) return false;
-    if (catalog !== snapshot.catalogRef || catalog.length !== snapshot.catalogLength || catalog[0] !== snapshot.catalogFirst || catalog[catalog.length - 1] !== snapshot.catalogLast || catalog.length !== snapshot.catalogCategories.length) {
-      return false;
-    }
-    for (let i = 0; i < catalog.length; i++) {
-      if (catalog[i] === null || catalog[i] === void 0) return false;
-      if (!sameValue(catalog[i].Category, snapshot.catalogCategories[i])) return false;
-    }
     const items = snapshot.items;
+    if (!Array.isArray(appearance) || appearance.length !== items.length) return false;
+    const length = items.length;
+    if (length > 0 && appearance[length - 1] !== items[length - 1]) return false;
     const assets = snapshot.assets;
     const inputs = snapshot.itemPoseInputs;
-    for (let i = 0; i < items.length; i++) {
+    for (let i = 0; i < length; i++) {
       const item = appearance[i];
       if (item !== items[i] || !isObject3(item)) return false;
       const asset = item.Asset;
@@ -5322,9 +5378,7 @@
     }
     const activePose = C.ActivePose;
     if (!Array.isArray(activePose) || !sameArray(activePose, snapshot.activePose)) return false;
-    const poseMapping = C.PoseMapping;
     if (!isObject3(poseMapping)) return false;
-    if (poseMapping.BodyHands) return false;
     if (!snapshot.pose.BodyFull) {
       if (snapshot.upperDependsOnOld && !sameValue(poseMapping.BodyUpper ?? "BaseUpper", snapshot.pose.BodyUpper)) {
         return false;
@@ -5333,6 +5387,8 @@
         return false;
       }
     }
+    const poseRecord = readPoseRecord(win);
+    if (!isObject3(poseRecord)) return false;
     const poseDefs = snapshot.poseDefs;
     for (let i = 0; i < poseDefs.length; i++) {
       const def = poseDefs[i];
@@ -5340,6 +5396,15 @@
       if (entry !== def.entry || !isObject3(entry) || entry.Category !== def.category) {
         return false;
       }
+    }
+    const catalog = readPoseCatalog(win);
+    if (!Array.isArray(catalog)) return false;
+    if (catalog !== snapshot.catalogRef || catalog.length !== snapshot.catalogLength || catalog[0] !== snapshot.catalogFirst || catalog[catalog.length - 1] !== snapshot.catalogLast || catalog.length !== snapshot.catalogCategories.length) {
+      return false;
+    }
+    for (let i = 0; i < catalog.length; i++) {
+      if (catalog[i] === null || catalog[i] === void 0) return false;
+      if (!sameValue(catalog[i].Category, snapshot.catalogCategories[i])) return false;
     }
     return true;
   }
@@ -5513,12 +5578,6 @@
         } catch {
         }
       }
-      let preInputs = null;
-      try {
-        preInputs = readEffectInputs(C);
-      } catch {
-        preInputs = null;
-      }
       effectBaseCalls += 1;
       let result;
       try {
@@ -5530,17 +5589,18 @@
         }
         throw error;
       }
-      if (preInputs !== null) {
-        try {
-          const effect = C.Effect;
-          const attribute = C.Attribute;
-          if (Array.isArray(effect) && Array.isArray(attribute)) {
+      try {
+        const effect = C.Effect;
+        const attribute = C.Attribute;
+        if (Array.isArray(effect) && Array.isArray(attribute)) {
+          const inputs = readEffectInputs(C);
+          if (inputs !== null) {
             const snapshot = {
-              items: preInputs.items,
-              assets: preInputs.assets,
-              propEffects: preInputs.propEffects,
-              assetEffects: preInputs.assetEffects,
-              attributes: preInputs.attributes,
+              items: inputs.items,
+              assets: inputs.assets,
+              propEffects: inputs.propEffects,
+              assetEffects: inputs.assetEffects,
+              attributes: inputs.attributes,
               effect: effect.slice(),
               attribute: attribute.slice(),
               bytes: 0
@@ -5548,8 +5608,8 @@
             snapshot.bytes = estimateEffectBytes(snapshot);
             setSnapshot(C, "effect", snapshot);
           }
-        } catch {
         }
+      } catch {
       }
       return result;
     }
@@ -5568,18 +5628,29 @@
         return next(args);
       }
       let hitSnapshot = null;
+      let validatedOldMapping = null;
       try {
         const existing = snapshots.get(C);
         const candidate = existing ? existing.pose : null;
-        if (candidate && poseSnapshotMatches(candidate, C, win)) hitSnapshot = candidate;
+        if (candidate) {
+          const mapping = C.PoseMapping;
+          if (poseSnapshotMatches(candidate, C, win, mapping)) {
+            hitSnapshot = candidate;
+            validatedOldMapping = mapping;
+          }
+        }
       } catch {
         hitSnapshot = null;
+        validatedOldMapping = null;
       }
       if (hitSnapshot !== null) {
         try {
           const allowed = copyAllowedMapping(hitSnapshot.allowed);
           const pose = copyPoseMapping(hitSnapshot.pose);
-          if (allowed !== null && pose !== null) {
+          if (allowed !== null && pose !== null && isObject3(validatedOldMapping)) {
+            if (validatedOldMapping.BodyHands) {
+              delete validatedOldMapping[!validatedOldMapping.BodyUpper || validatedOldMapping.BodyUpper === "BaseUpper" ? "BodyUpper" : "BodyHands"];
+            }
             C.AllowedActivePoseMapping = allowed;
             C.PoseMapping = pose;
             poseHits += 1;
@@ -5588,11 +5659,18 @@
         } catch {
         }
       }
-      let preInputs = null;
+      let oldPoseInputsValid = false;
+      let prevUpper;
+      let prevLower;
       try {
-        preInputs = readPoseInputs(C, win);
+        const oldMapping = C.PoseMapping;
+        if (isObject3(oldMapping)) {
+          prevUpper = oldMapping.BodyUpper;
+          prevLower = oldMapping.BodyLower;
+          oldPoseInputsValid = true;
+        }
       } catch {
-        preInputs = null;
+        oldPoseInputsValid = false;
       }
       poseBaseCalls += 1;
       let result;
@@ -5605,31 +5683,34 @@
         }
         throw error;
       }
-      if (preInputs !== null) {
+      if (oldPoseInputsValid) {
         try {
-          const allowed = copyAllowedMapping(C.AllowedActivePoseMapping);
-          const pose = copyPoseMapping(C.PoseMapping);
-          if (allowed !== null && pose !== null) {
-            const hasBodyFull = !!pose.BodyFull;
-            const snapshot = {
-              items: preInputs.items,
-              assets: preInputs.assets,
-              itemPoseInputs: preInputs.itemPoseInputs,
-              activePose: preInputs.activePose,
-              upperDependsOnOld: !hasBodyFull && sameValue(pose.BodyUpper, preInputs.prevUpper ?? "BaseUpper"),
-              lowerDependsOnOld: !hasBodyFull && sameValue(pose.BodyLower, preInputs.prevLower ?? "BaseLower"),
-              poseDefs: preInputs.poseDefs,
-              catalogRef: preInputs.catalogRef,
-              catalogLength: preInputs.catalogLength,
-              catalogFirst: preInputs.catalogFirst,
-              catalogLast: preInputs.catalogLast,
-              catalogCategories: preInputs.catalogCategories,
-              allowed,
-              pose,
-              bytes: 0
-            };
-            snapshot.bytes = estimatePoseBytes(snapshot);
-            setSnapshot(C, "pose", snapshot);
+          const inputs = readPoseInputs(C, win);
+          if (inputs !== null) {
+            const allowed = copyAllowedMapping(C.AllowedActivePoseMapping);
+            const pose = copyPoseMapping(C.PoseMapping);
+            if (allowed !== null && pose !== null) {
+              const hasBodyFull = !!pose.BodyFull;
+              const snapshot = {
+                items: inputs.items,
+                assets: inputs.assets,
+                itemPoseInputs: inputs.itemPoseInputs,
+                activePose: inputs.activePose,
+                upperDependsOnOld: !hasBodyFull && sameValue(pose.BodyUpper, prevUpper ?? "BaseUpper"),
+                lowerDependsOnOld: !hasBodyFull && sameValue(pose.BodyLower, prevLower ?? "BaseLower"),
+                poseDefs: inputs.poseDefs,
+                catalogRef: inputs.catalogRef,
+                catalogLength: inputs.catalogLength,
+                catalogFirst: inputs.catalogFirst,
+                catalogLast: inputs.catalogLast,
+                catalogCategories: inputs.catalogCategories,
+                allowed,
+                pose,
+                bytes: 0
+              };
+              snapshot.bytes = estimatePoseBytes(snapshot);
+              setSnapshot(C, "pose", snapshot);
+            }
           }
         } catch {
         }

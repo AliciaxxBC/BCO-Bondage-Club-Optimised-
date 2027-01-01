@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 /**
- * BCO v1.7.0 focused other-player helper cache benchmark harness.
+ * BCO focused other-player helper cache benchmark harness.
  *
  * Measures the shared "InventoryAllow" helper validation path on the live R135
  * page in headless Chrome (CDP), NOT logged in, with a seeded synthetic player
- * and a seeded synthetic online target. It focuses on the v1.7.0 option-2
- * target: cached helper CharacterLoadEffect/PoseRefresh inside InventoryDisallow.
+ * and a seeded synthetic online target. It covers the v1.7.0 helper cache target
+ * and, with BCO_V17_EXTRA=1, the v1.7.1 real BodyHands hit and cold helper-miss
+ * probes.
  *
  * Evidence level: headless Chrome on the live R135 page with synthetic player
  * and synthetic online target, not logged-in gameplay, not a real user session,
@@ -27,6 +28,8 @@
  *   BCO_V17_SAMPLES    helper-loop/apply samples (default 12; 3..30)
  *   BCO_V17_GAP_MS     pause between samples (default 50 ms; 0..3000)
  *   BCO_V17_FRAMES     StruggleMinigameWasInterrupted frames per sample (default 120; 20..600)
+ *   BCO_V17_EXTRA      '1' adds focused v1.7.1 BodyHands-helper and cold-miss loops
+ *   BCO_V17_EXTRA_ONLY '1' runs only the focused v1.7.1 loops (requires BCO_V17_EXTRA=1)
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -50,6 +53,8 @@ function readIntEnv(name, fallback, min, max) {
 const SAMPLES = readIntEnv('BCO_V17_SAMPLES', 12, 3, 30);
 const GAP_MS = readIntEnv('BCO_V17_GAP_MS', 50, 0, 3000);
 const FRAMES = readIntEnv('BCO_V17_FRAMES', 120, 20, 600);
+const EXTRA = process.env.BCO_V17_EXTRA === '1';
+const EXTRA_ONLY = EXTRA && process.env.BCO_V17_EXTRA_ONLY === '1';
 const DEFAULT_VARIANTS = 'plain=none;v1.6.1=git:f75b40f;candidate=file:dist/bco.user.js';
 const VARIANTS_SPEC = process.env.BCO_V17_VARIANTS || DEFAULT_VARIANTS;
 const OUT_PATH = process.env.BCO_V17_OUT
@@ -827,11 +832,192 @@ const PAGE_LIBRARY = `window.__v17 = (() => {
     }
   }
 
+  async function prepareBodyHandsTarget() {
+    const T = window.__benchTarget;
+    if (!T) throw new Error('Target setup missing');
+    const assetList = Array.isArray(Asset) ? Asset : [];
+    const isWearable = (a) => a && a.Enable !== false && a.Wear !== false && !a.IsLock
+      && a.Group && a.Group.Family === T.AssetFamily && a.Group.IsAppearance();
+    const getProp = (a, key) => {
+      if (!a) return undefined;
+      if (Array.isArray(a[key])) return a[key];
+      if (a.Property && Array.isArray(a.Property[key])) return a.Property[key];
+      return undefined;
+    };
+    const isMittAsset = (a) => a && a.Group && a.Group.Name === 'ItemHands'
+      && a.Group.Family === T.AssetFamily && a.Enable !== false
+      && (getProp(a, 'SetPose') || []).includes('TapedHands');
+    const isCoatAsset = (a) => a && a.Group && a.Group.IsAppearance()
+      && a.Group.Family === T.AssetFamily && a.Enable !== false
+      && (getProp(a, 'AllowActivePose') || []).includes('TapedHands');
+    const mitt = assetList.find((a) => isMittAsset(a) && a.Name === 'FuturisticMittens')
+      || assetList.find(isMittAsset);
+    const coat = assetList.find((a) => isCoatAsset(a) && a.Name === 'Transparentraincoat')
+      || assetList.find(isCoatAsset);
+    if (!mitt || !coat) {
+      throw new Error('Real BodyHands asset pair not found; ' + JSON.stringify({ family: T.AssetFamily, mitt: !!mitt, coat: !!coat }).slice(0, 300));
+    }
+    const mittItem = InventoryWear(T, mitt.Name, mitt.Group.Name, 'Default', undefined, undefined, undefined, false);
+    const coatItem = InventoryWear(T, coat.Name, coat.Group.Name, 'Default', undefined, undefined, undefined, false);
+    if (!mittItem || !coatItem) throw new Error('Could not wear real BodyHands asset pair');
+    const blocked = new Set([mitt.Group.Name, coat.Group.Name]);
+    const candidateGroups = [];
+    const feet = AssetGroup.find((g) => g && g.Name === 'ItemFeet');
+    if (feet) candidateGroups.push(feet);
+    for (const g of AssetGroup) {
+      if (g && g.IsAppearance() && !blocked.has(g.Name) && g !== feet) candidateGroups.push(g);
+    }
+    let group = null;
+    let usable = [];
+    for (const g of candidateGroups) {
+      const assets = assetList.filter((a) => a && isWearable(a) && a.Group === g);
+      if (assets.length === 0) continue;
+      const ok = [];
+      for (const a of assets) {
+        try { if (InventoryAllow(T, a, undefined, false) === true) ok.push(a); } catch (e) {}
+        if (ok.length >= 3) break;
+      }
+      if (ok.length > 0) { group = g; usable = ok; break; }
+    }
+    if (!group || usable.length === 0) throw new Error('No usable candidate asset with BodyHands pair');
+    try { InventoryRemove(T, group.Name, false); } catch (e) {}
+    return { T, mitt, coat, group, usable };
+  }
+
+  async function bodyHandsBench(samples, gapMs) {
+    try {
+      const prep = await prepareBodyHandsTarget();
+      const { T, mitt, coat, group, usable } = prep;
+      InventoryAllow(T, usable[0], undefined, false);
+      const h = CharacterLoadSimple('InventoryAllow');
+      const bodyHands = h && h.PoseMapping ? (h.PoseMapping.BodyHands || null) : null;
+      resetBase();
+      const start = readBase();
+      const times = [];
+      const results = [];
+      const sampleBodyHands = [];
+      let digestStable = true;
+      let firstDigest = null;
+      for (let i = 0; i < samples; i++) {
+        const a = usable[(i * 3 + 1) % usable.length];
+        const t0 = performance.now();
+        const res = InventoryAllow(T, a, undefined, false);
+        times.push(performance.now() - t0);
+        results.push(res);
+        const hh = CharacterLoadSimple('InventoryAllow');
+        sampleBodyHands.push(hh && hh.PoseMapping ? (hh.PoseMapping.BodyHands || null) : null);
+        const digest = JSON.stringify(helperState());
+        if (firstDigest === null) firstDigest = digest;
+        else if (digest !== firstDigest) digestStable = false;
+        if (i < samples - 1 && gapMs > 0) await sleep(gapMs);
+      }
+      const d = diffBase(start);
+      let digestMatchesBase = false;
+      let baseDigestError = null;
+      try {
+        const hd = CharacterLoadSimple('InventoryAllow');
+        const before = JSON.stringify(helperState());
+        if (typeof window.__origGameFns.loadEffect === 'function') window.__origGameFns.loadEffect(hd);
+        if (typeof window.__origGameFns.poseRefresh === 'function') window.__origGameFns.poseRefresh(hd);
+        digestMatchesBase = before === JSON.stringify(helperState());
+      } catch (e) {
+        baseDigestError = String(e && e.stack || e).slice(0, 700);
+      }
+      return {
+        ok: true,
+        samples,
+        group: group.Name,
+        candidateCount: usable.length,
+        mitt: mitt.Group.Name + '/' + mitt.Name,
+        coat: coat.Group.Name + '/' + coat.Name,
+        bodyHands,
+        sampleBodyHands,
+        times: { samples: times },
+        results,
+        allExpected: results.every((r) => r === true),
+        bodyHandsAll: sampleBodyHands.length === samples && sampleBodyHands.every((b) => b === bodyHands),
+        digestStable,
+        helperDigest: firstDigest ? JSON.parse(firstDigest) : null,
+        digestMatchesBase,
+        baseDigestError,
+        counters: d,
+      };
+    } catch (e) {
+      return { ok: false, error: String(e && e.stack || e).slice(0, 1400) };
+    }
+  }
+
+  async function coldMissBench(samples, gapMs) {
+    try {
+      const prep = await prepareBodyHandsTarget();
+      const { T, coat, group, usable } = prep;
+      const asset = usable[0];
+      const coatName = coat.Group.Name;
+      InventoryAllow(T, asset, undefined, false);
+      resetBase();
+      const start = readBase();
+      const times = [];
+      const results = [];
+      const perSampleBase = [];
+      let verified = true;
+      for (let i = 0; i < samples; i++) {
+        // Toggle the retained coat so the helper appearance changes every sample.
+        if (i % 2 === 0) {
+          InventoryRemove(T, coatName, false);
+        } else if (!InventoryWear(T, coat.Name, coatName, 'Default', undefined, undefined, undefined, false)) {
+          verified = false;
+        }
+        const b = window.__benchBase;
+        const before = {
+          CharacterLoadEffect: b.CharacterLoadEffect ? b.CharacterLoadEffect.calls : 0,
+          PoseRefresh: b.PoseRefresh ? b.PoseRefresh.calls : 0,
+          InventoryReplaceAppearance: b.InventoryReplaceAppearance ? b.InventoryReplaceAppearance.calls : 0,
+        };
+        const t0 = performance.now();
+        const res = InventoryAllow(T, asset, undefined, false);
+        times.push(performance.now() - t0);
+        results.push(res);
+        if (res !== true) verified = false;
+        const after = {
+          CharacterLoadEffect: b.CharacterLoadEffect ? b.CharacterLoadEffect.calls : 0,
+          PoseRefresh: b.PoseRefresh ? b.PoseRefresh.calls : 0,
+          InventoryReplaceAppearance: b.InventoryReplaceAppearance ? b.InventoryReplaceAppearance.calls : 0,
+        };
+        perSampleBase.push({
+          CharacterLoadEffect: after.CharacterLoadEffect - before.CharacterLoadEffect,
+          PoseRefresh: after.PoseRefresh - before.PoseRefresh,
+          InventoryReplaceAppearance: after.InventoryReplaceAppearance - before.InventoryReplaceAppearance,
+        });
+        if (i < samples - 1 && gapMs > 0) await sleep(gapMs);
+      }
+      try {
+        if (!InventoryGet(T, coatName)) {
+          InventoryWear(T, coat.Name, coatName, 'Default', undefined, undefined, undefined, false);
+        }
+      } catch (e) {}
+      return {
+        ok: true,
+        samples,
+        group: group.Name,
+        asset: group.Name + '/' + asset.Name,
+        times: { samples: times },
+        results,
+        verified,
+        perSampleBase,
+        counters: diffBase(start),
+      };
+    } catch (e) {
+      return { ok: false, error: String(e && e.stack || e).slice(0, 1400) };
+    }
+  }
+
   return {
     targetSetup,
     helperLoopBench,
     struggleBench,
     applyBench,
+    bodyHandsBench,
+    coldMissBench,
     resetBase,
     readBase,
     diffBase,
@@ -967,76 +1153,124 @@ async function runVariant(variant) {
   };
 
   try {
-    console.log('  actions: helper validation loop');
-    result.actions.helperLoop = summarizeObject(await callPage(game, 'helperLoopBench', SAMPLES, GAP_MS));
-    console.log('  actions: struggle frame checks');
-    result.actions.struggle = summarizeObject(await callPage(game, 'struggleBench', FRAMES, SAMPLES, GAP_MS));
-    console.log('  actions: scripted apply approximation');
-    result.actions.apply = summarizeObject(await callPage(game, 'applyBench', SAMPLES, GAP_MS));
+    if (!EXTRA_ONLY) {
+      console.log('  actions: helper validation loop');
+      result.actions.helperLoop = summarizeObject(await callPage(game, 'helperLoopBench', SAMPLES, GAP_MS));
+      console.log('  actions: struggle frame checks');
+      result.actions.struggle = summarizeObject(await callPage(game, 'struggleBench', FRAMES, SAMPLES, GAP_MS));
+      console.log('  actions: scripted apply approximation');
+      result.actions.apply = summarizeObject(await callPage(game, 'applyBench', SAMPLES, GAP_MS));
 
-    result.integrity.helperLoop = {
-      ok: result.actions.helperLoop.ok === true,
-      resultsAllExpected: result.actions.helperLoop.allExpected === true,
-      digestStable: result.actions.helperLoop.digestStable === true,
-      digestMatchesBase: result.actions.helperLoop.digestMatchesBase === true,
-      baseDigestError: result.actions.helperLoop.baseDigestError || null,
-      perCheckBase: summaryCounts(result.actions.helperLoop, [
-        'InventoryAllow', 'InventoryDisallow', 'InventoryReplaceAppearance',
-        'CharacterLoadEffect', 'PoseRefresh', 'CharacterRefresh'
-      ]),
-    };
-    result.integrity.struggle = {
-      ok: result.actions.struggle.ok === true,
-      allFalse: result.actions.struggle.allFalse === true,
-      frames: result.actions.struggle.frames || 0,
-      samples: result.actions.struggle.samples || 0,
-      perFrameBase: (() => {
-        const frames = result.actions.struggle.frames || 1;
-        const samples = result.actions.struggle.samples || 1;
-        const out = {};
-        for (const name of ['InventoryAllow', 'InventoryDisallow', 'InventoryReplaceAppearance', 'CharacterLoadEffect', 'PoseRefresh']) {
-          out[name] = Math.round((countOf(result.actions.struggle, name) / (frames * samples)) * 100) / 100;
-        }
-        return out;
-      })(),
-    };
-    const applySamples = result.actions.apply.samples || 0;
-    const refreshCalls = result.actions.apply.refreshCalls || [];
-    result.integrity.apply = {
-      ok: result.actions.apply.ok === true,
-      verified: result.actions.apply.verified === true,
-      refreshCalls,
-      oneRefreshPerSample: applySamples > 0
-        && refreshCalls.length === applySamples
-        && refreshCalls.every((n) => n === 1),
-      perSampleBase: summaryCounts(result.actions.apply, [
-        'CharacterRefresh', 'InventoryReplaceAppearance', 'CharacterLoadEffect', 'PoseRefresh',
-        'ChatRoomPublishAction', 'ServerSend'
-      ]),
-    };
-    result.integrity.network = {
-      serverSendCalls: countOf(result.actions.helperLoop, 'ServerSend') + countOf(result.actions.struggle, 'ServerSend') + countOf(result.actions.apply, 'ServerSend'),
-      chatRoomPublishActionCalls: countOf(result.actions.helperLoop, 'ChatRoomPublishAction') + countOf(result.actions.struggle, 'ChatRoomPublishAction') + countOf(result.actions.apply, 'ChatRoomPublishAction'),
-    };
+      result.integrity.helperLoop = {
+        ok: result.actions.helperLoop.ok === true,
+        resultsAllExpected: result.actions.helperLoop.allExpected === true,
+        digestStable: result.actions.helperLoop.digestStable === true,
+        digestMatchesBase: result.actions.helperLoop.digestMatchesBase === true,
+        baseDigestError: result.actions.helperLoop.baseDigestError || null,
+        perCheckBase: summaryCounts(result.actions.helperLoop, [
+          'InventoryAllow', 'InventoryDisallow', 'InventoryReplaceAppearance',
+          'CharacterLoadEffect', 'PoseRefresh', 'CharacterRefresh'
+        ]),
+      };
+      result.integrity.struggle = {
+        ok: result.actions.struggle.ok === true,
+        allFalse: result.actions.struggle.allFalse === true,
+        frames: result.actions.struggle.frames || 0,
+        samples: result.actions.struggle.samples || 0,
+        perFrameBase: (() => {
+          const frames = result.actions.struggle.frames || 1;
+          const samples = result.actions.struggle.samples || 1;
+          const out = {};
+          for (const name of ['InventoryAllow', 'InventoryDisallow', 'InventoryReplaceAppearance', 'CharacterLoadEffect', 'PoseRefresh']) {
+            out[name] = Math.round((countOf(result.actions.struggle, name) / (frames * samples)) * 100) / 100;
+          }
+          return out;
+        })(),
+      };
+      const applySamples = result.actions.apply.samples || 0;
+      const refreshCalls = result.actions.apply.refreshCalls || [];
+      result.integrity.apply = {
+        ok: result.actions.apply.ok === true,
+        verified: result.actions.apply.verified === true,
+        refreshCalls,
+        oneRefreshPerSample: applySamples > 0
+          && refreshCalls.length === applySamples
+          && refreshCalls.every((n) => n === 1),
+        perSampleBase: summaryCounts(result.actions.apply, [
+          'CharacterRefresh', 'InventoryReplaceAppearance', 'CharacterLoadEffect', 'PoseRefresh',
+          'ChatRoomPublishAction', 'ServerSend'
+        ]),
+      };
+      result.integrity.network = {
+        serverSendCalls: countOf(result.actions.helperLoop, 'ServerSend') + countOf(result.actions.struggle, 'ServerSend') + countOf(result.actions.apply, 'ServerSend'),
+        chatRoomPublishActionCalls: countOf(result.actions.helperLoop, 'ChatRoomPublishAction') + countOf(result.actions.struggle, 'ChatRoomPublishAction') + countOf(result.actions.apply, 'ChatRoomPublishAction'),
+      };
+    }
+
+    if (EXTRA) {
+      console.log('  actions: focused BodyHands helper loop');
+      result.actions.bodyHands = summarizeObject(await callPage(game, 'bodyHandsBench', SAMPLES, GAP_MS));
+      if (result.actions.bodyHands.ok !== true) console.log(`    BodyHands probe error: ${result.actions.bodyHands.error || 'unknown'}`);
+      console.log('  actions: focused cold helper miss loop');
+      result.actions.coldMiss = summarizeObject(await callPage(game, 'coldMissBench', SAMPLES, GAP_MS));
+      if (result.actions.coldMiss.ok !== true) console.log(`    cold-miss probe error: ${result.actions.coldMiss.error || 'unknown'}`);
+      result.integrity.bodyHands = {
+        ok: result.actions.bodyHands.ok === true,
+        bodyHands: result.actions.bodyHands.bodyHands || null,
+        bodyHandsAll: result.actions.bodyHands.bodyHandsAll === true,
+        resultsAllExpected: result.actions.bodyHands.allExpected === true,
+        digestStable: result.actions.bodyHands.digestStable === true,
+        digestMatchesBase: result.actions.bodyHands.digestMatchesBase === true,
+        baseDigestError: result.actions.bodyHands.baseDigestError || null,
+        perCheckBase: summaryCounts(result.actions.bodyHands, [
+          'InventoryAllow', 'InventoryDisallow', 'InventoryReplaceAppearance',
+          'CharacterLoadEffect', 'PoseRefresh', 'CharacterRefresh'
+        ]),
+      };
+      const coldBase = result.actions.coldMiss.perSampleBase || [];
+      const coldSum = (name) => coldBase.reduce((total, row) => total + (row && row[name] || 0), 0);
+      result.integrity.coldMiss = {
+        ok: result.actions.coldMiss.ok === true,
+        verified: result.actions.coldMiss.verified === true,
+        samples: result.actions.coldMiss.samples || 0,
+        perSampleBaseCalls: {
+          CharacterLoadEffect: coldSum('CharacterLoadEffect'),
+          PoseRefresh: coldSum('PoseRefresh'),
+          InventoryReplaceAppearance: coldSum('InventoryReplaceAppearance'),
+        },
+        oneEffectPosePerSample: coldBase.length === (result.actions.coldMiss.samples || 0)
+          && coldBase.length > 0
+          && coldBase.every((row) => row && row.CharacterLoadEffect === 1 && row.PoseRefresh === 1),
+      };
+    }
 
     console.log('  final diagnostics');
     result.finalDiag = JSON.parse(await evaluate(DIAG_EXPR));
     result.errors = game.consoleLines.filter((line) => line.type === 'exception' || line.type === 'error');
     result.consoleWarnings = game.consoleLines.filter((line) => line.type === 'warning').length;
-    const helperIntegrityOk = result.integrity.helperLoop.ok
+    const helperIntegrityOk = EXTRA_ONLY || (result.integrity.helperLoop.ok
       && result.integrity.helperLoop.resultsAllExpected
       && result.integrity.helperLoop.digestStable
-      && result.integrity.helperLoop.digestMatchesBase;
-    const struggleIntegrityOk = result.integrity.struggle.ok
+      && result.integrity.helperLoop.digestMatchesBase);
+    const struggleIntegrityOk = EXTRA_ONLY || (result.integrity.struggle.ok
       && result.integrity.struggle.allFalse
       && result.integrity.struggle.frames > 0
-      && result.integrity.struggle.samples > 0;
-    const applyIntegrityOk = result.integrity.apply.ok
+      && result.integrity.struggle.samples > 0);
+    const applyIntegrityOk = EXTRA_ONLY || (result.integrity.apply.ok
       && result.integrity.apply.verified
-      && result.integrity.apply.oneRefreshPerSample;
+      && result.integrity.apply.oneRefreshPerSample);
+    const extraIntegrityOk = !EXTRA || (result.integrity.bodyHands.ok
+      && result.integrity.bodyHands.bodyHandsAll
+      && result.integrity.bodyHands.resultsAllExpected
+      && result.integrity.bodyHands.digestStable
+      && result.integrity.bodyHands.digestMatchesBase
+      && result.integrity.coldMiss.ok
+      && result.integrity.coldMiss.verified
+      && result.integrity.coldMiss.oneEffectPosePerSample);
     result.ok = helperIntegrityOk
       && struggleIntegrityOk
       && applyIntegrityOk
+      && extraIntegrityOk
       && result.errors.length === 0
       && result.consoleWarnings === 0;
     return result;
@@ -1067,7 +1301,7 @@ function printVariantSummary(variants, crossVariant) {
   const names = Object.keys(variants);
   console.log('\n=== Focused summary (ms unless noted) ===');
   const rows = [
-    ['helper loop ms/check', (r) => r.actions.helperLoop && r.actions.helperLoop.summary && r.actions.helperLoop.summary.samples],
+    ['helper loop ms/check', (r) => r.actions.helperLoop && r.actions.helperLoop.summary && r.actions.helperLoop.summary.samples || null],
     ['helper loop InventoryAllow calls', (r) => ({ median: countOf(r.actions.helperLoop, 'InventoryAllow'), n: r.actions.helperLoop.samples || 1 })],
     ['helper loop InventoryDisallow calls', (r) => ({ median: countOf(r.actions.helperLoop, 'InventoryDisallow'), n: r.actions.helperLoop.samples || 1 })],
     ['helper loop ReplaceAppearance calls', (r) => ({ median: countOf(r.actions.helperLoop, 'InventoryReplaceAppearance'), n: r.actions.helperLoop.samples || 1 })],
@@ -1114,12 +1348,20 @@ function printVariantSummary(variants, crossVariant) {
       const h = helperDerivedFromDiag(r.finalDiag);
       return h ? { median: h.pose.baseCalls, n: 1 } : null;
     }],
+    ['BodyHands loop ms/check', (r) => r.actions.bodyHands && r.actions.bodyHands.summary && r.actions.bodyHands.summary.samples],
+    ['BodyHands loop Effect base calls', (r) => r.actions.bodyHands && r.actions.bodyHands.ok ? { median: countOf(r.actions.bodyHands, 'CharacterLoadEffect'), n: r.actions.bodyHands.samples || 1 } : null],
+    ['BodyHands loop Pose base calls', (r) => r.actions.bodyHands && r.actions.bodyHands.ok ? { median: countOf(r.actions.bodyHands, 'PoseRefresh'), n: r.actions.bodyHands.samples || 1 } : null],
+    ['BodyHands loop all BodyHands=true', (r) => r.integrity.bodyHands ? { median: r.integrity.bodyHands.bodyHandsAll ? 1 : 0, n: 1 } : null],
+    ['cold miss ms/check', (r) => r.actions.coldMiss && r.actions.coldMiss.summary && r.actions.coldMiss.summary.samples],
+    ['cold miss base calls CharacterLoadEffect', (r) => r.integrity.coldMiss ? { median: r.integrity.coldMiss.perSampleBaseCalls.CharacterLoadEffect, n: r.actions.coldMiss.samples || 1 } : null],
+    ['cold miss base calls PoseRefresh', (r) => r.integrity.coldMiss ? { median: r.integrity.coldMiss.perSampleBaseCalls.PoseRefresh, n: r.actions.coldMiss.samples || 1 } : null],
   ];
   for (const [label, getter] of rows) {
     let line = label.padEnd(40);
     for (const n of names) {
       const r = variants[n];
-      const s = getter(r);
+      let s = null;
+      try { s = getter(r); } catch { s = null; }
       const v = s ? s.median : null;
       line += ' ' + n + '=' + fmt(v) + (s && s.n ? '(' + s.n + ')' : '');
     }
@@ -1139,7 +1381,7 @@ async function main() {
   for (const variant of variants) {
     console.log(`queued ${variant.name}: ${variant.kind}${variant.label ? ' ' + variant.label : ''} ${variant.source ? Buffer.byteLength(variant.source) + ' bytes' : ''}`);
   }
-  console.log('BCO v1.7.0 focused other-player helper cache benchmark (headless Chrome, real R135 page, NOT logged in, synthetic player + synthetic online target).');
+  console.log('BCO focused other-player helper cache benchmark (headless Chrome, real R135 page, NOT logged in, synthetic player + synthetic online target).');
   console.log('Not logged-in gameplay; not the real struggle minigame; excludes network/server latency; scripted benches make no network calls (ambient wrapped ServerSend counts are recorded).');
   console.log(`browser: ${BROWSER || 'not found'}; settings: samples=${SAMPLES}, frames=${FRAMES}, gapMs=${GAP_MS}`);
 
@@ -1154,6 +1396,8 @@ async function main() {
       samples: SAMPLES,
       frames: FRAMES,
       gapMs: GAP_MS,
+      extra: EXTRA,
+      extraOnly: EXTRA_ONLY,
       variantsSpec: VARIANTS_SPEC,
     },
     notes: [
@@ -1177,10 +1421,13 @@ async function main() {
     if (!res.ok) console.log(`     ${res.error}`);
   }
 
-  const okVariants = Object.values(out.variants).filter((r) => r.ok);
-  const digests = okVariants.map((r) => JSON.stringify(r.actions.helperLoop && r.actions.helperLoop.helperDigest));
-  const groups = okVariants.map((r) => r.targetSetup && r.targetSetup.group);
-  const usable = okVariants.map((r) => r.targetSetup && r.targetSetup.usableCount);
+const okVariants = Object.values(out.variants).filter((r) => r.ok);
+  const extraDigestList = okVariants.map((r) => r.actions.bodyHands && r.actions.bodyHands.helperDigest).filter(Boolean);
+  const digests = EXTRA_ONLY
+    ? extraDigestList.map((d) => JSON.stringify(d))
+    : okVariants.map((r) => JSON.stringify((r.actions.helperLoop || r.actions.bodyHands || {}).helperDigest));
+  const groups = okVariants.map((r) => (r.actions.bodyHands && r.actions.bodyHands.group) || (r.targetSetup && r.targetSetup.group));
+  const usable = okVariants.map((r) => (r.actions.bodyHands && r.actions.bodyHands.candidateCount) || (r.targetSetup && r.targetSetup.usableCount));
   out.crossVariant = {
     okVariantCount: okVariants.length,
     helperDigestEqual: digests.length > 1 && digests.every((d) => d === digests[0]),

@@ -48,10 +48,11 @@ export function readSendQueue(win) {
  *   so the per-frame skip does not repeat property/type checks.
  * - In R135/R136Alpha1 the game queue is a top-level `const` array in
  *   Scripts/Server.js. Its binding and identity never change, so the lexical
- *   array reference is resolved once and reused. If a window property is
- *   present (tests, wrapped pages) it is still checked on every call so a
- *   replaced/removed window queue is always seen. Hostile getters fall back to
- *   the cached lexical queue, then to delegating to the base function.
+ *   array reference is resolved once and reused and takes precedence. A window
+ *   property is only a fallback when no lexical queue exists (tests, wrapped
+ *   pages); it is checked on every call so a replaced/removed window queue is
+ *   always seen. Hostile getters fall back to the cached lexical queue, then to
+ *   delegating to the base function.
  * - The skip rule is unchanged: skip only when the queue is readable and has
  *   length 0; otherwise call `next(args)` exactly once.
  * - v1.5 compatibility gate: when an optional `compat` service
@@ -128,25 +129,27 @@ export function createQueuePumpSkipper({ win, diagnostics, compat = null }) {
   let lexicalQueue = readLexicalQueue();
 
   /**
-   * Read the queue without allocating. The window property stays authoritative
-   * when it holds an array; the stable lexical binding is the fallback.
+   * Read the queue without allocating. The stable game lexical binding takes
+   * precedence; the window property is only a fallback when no lexical queue
+   * exists.
    *
    * @returns {any[] | null}
    */
   function readQueue() {
+    if (lexicalQueue === null) {
+      // The binding may not have existed at creation; try once more.
+      lexicalQueue = readLexicalQueue();
+    }
+    if (lexicalQueue !== null) return lexicalQueue;
     if (win) {
       try {
         const windowQueue = win.ServerSendRateLimitQueue;
         if (Array.isArray(windowQueue)) return windowQueue;
       } catch {
-        // Fall back to the cached lexical queue below.
+        // No readable window fallback either.
       }
     }
-    if (lexicalQueue === null) {
-      // The binding may not have existed at creation; try once more.
-      lexicalQueue = readLexicalQueue();
-    }
-    return lexicalQueue;
+    return null;
   }
 
   /**
@@ -175,7 +178,9 @@ export function createQueuePumpSkipper({ win, diagnostics, compat = null }) {
      */
     hook(args, next) {
       if (!disposed) {
-        const queue = readQueue();
+        // Common path: the resolved lexical queue is already cached.
+        let queue = lexicalQueue;
+        if (queue === null) queue = readQueue();
         // Only ask the addon compatibility gate when the queue is empty and a
         // skip is possible. On a non-empty queue the base always runs, so the
         // per-send gate call is unnecessary there.

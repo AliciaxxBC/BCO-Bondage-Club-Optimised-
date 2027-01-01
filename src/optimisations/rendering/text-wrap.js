@@ -699,8 +699,12 @@ export function createTextWrapController({
     if (cacheable && font !== null) {
       try {
         if (Array.isArray(result)) {
+          // Only report to the cache manager when size or byte estimate changed
+          // (a replacing set on an existing key keeps both unchanged).
+          const sizeBefore = cache.size;
+          const bytesBefore = cache.estimatedBytes;
           cache.set(font, text, maxWidth, result.slice());
-          managed.sync();
+          if (cache.size !== sizeBefore || cache.estimatedBytes !== bytesBefore) managed.sync();
         }
       } catch (error) {
         reportError('Text wrap cache store failed and was bypassed.', error);
@@ -827,8 +831,10 @@ export function createWrapSizeController({
       try {
         const finalFont = canvas.font;
         if (typeof finalFont === 'string' && finalFont.length > 0) {
+          const sizeBefore = cache.size;
+          const bytesBefore = cache.estimatedBytes;
           cache.set(startFont, text, width, maxLine, finalFont);
-          managed.sync();
+          if (cache.size !== sizeBefore || cache.estimatedBytes !== bytesBefore) managed.sync();
         }
       } catch (error) {
         reportError('Text wrap size cache store failed and was bypassed.', error);

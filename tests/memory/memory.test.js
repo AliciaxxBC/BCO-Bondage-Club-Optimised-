@@ -1,5 +1,6 @@
 import { afterEach, describe, it, expect, vi } from 'vitest';
 
+import { BCO_LIMITS } from '../../src/shared/constants.js';
 import { createMemoryModule, memoryModules } from '../../src/optimisations/memory/index.js';
 import { releaseOnlineCharacters, ROOM_CLEANUP_PRIORITY } from '../../src/optimisations/memory/room-cleanup.js';
 import { collectResourceStats } from '../../src/optimisations/memory/resource-report.js';
@@ -133,7 +134,7 @@ describe('room character cleanup', () => {
     return { win, baseLeave };
   }
 
-  it('releases Online-* character entries after a normal room leave', () => {
+  it('keeps Online-* character entries cached after a normal room leave within the limit', () => {
     const { win, baseLeave } = makeRoomWin();
     const { ctx, hooks, counters, errors } = createFakeCtx(win);
     createMemoryModule().init(ctx);
@@ -141,9 +142,31 @@ describe('room character cleanup', () => {
     expect(hooks.ChatRoomLeave.priority).toBe(ROOM_CLEANUP_PRIORITY);
     expect(invokeHook(hooks.ChatRoomLeave.callback, baseLeave, [])).toBe('left');
 
+    expect(win.CharacterDeleteAllOnline).not.toHaveBeenCalled();
+    expect(win.Character.map((character) => character.AccountName)).toEqual([
+      'Online-101',
+      'Online-102',
+      'Maid',
+      'Alicia',
+    ]);
+    expect(counters).toHaveLength(0);
+    expect(errors).toHaveLength(0);
+  });
+
+  it('releases Online-* character entries when the cache exceeds the limit', () => {
+    const { win, baseLeave } = makeRoomWin();
+    for (let i = 0; i < BCO_LIMITS.ONLINE_CHARACTER_CACHE_LIMIT; i++) {
+      win.Character.push({ AccountName: `Online-extra-${i}`, MemberNumber: 300 + i });
+    }
+    const { ctx, hooks, counters, errors } = createFakeCtx(win);
+    createMemoryModule().init(ctx);
+
+    expect(invokeHook(hooks.ChatRoomLeave.callback, baseLeave, [])).toBe('left');
     expect(win.CharacterDeleteAllOnline).toHaveBeenCalledTimes(1);
     expect(win.Character.map((character) => character.AccountName)).toEqual(['Maid', 'Alicia']);
-    expect(counterTotal(counters, 'memory.onlineCharactersReleased')).toBe(2);
+    expect(counterTotal(counters, 'memory.onlineCharactersReleased')).toBe(
+      BCO_LIMITS.ONLINE_CHARACTER_CACHE_LIMIT + 2,
+    );
     expect(errors).toHaveLength(0);
   });
 
@@ -187,6 +210,9 @@ describe('room character cleanup', () => {
 
   it('does not count when the game cleanup removes nothing', () => {
     const { win, baseLeave } = makeRoomWin();
+    for (let i = 0; i < BCO_LIMITS.ONLINE_CHARACTER_CACHE_LIMIT; i++) {
+      win.Character.push({ AccountName: `Online-extra-${i}`, MemberNumber: 300 + i });
+    }
     win.CharacterDeleteAllOnline = vi.fn(() => {});
     const { ctx, hooks, counters, errors } = createFakeCtx(win);
     createMemoryModule().init(ctx);
@@ -210,11 +236,30 @@ describe('room character cleanup', () => {
     expect(counters).toHaveLength(0);
   });
 
-  it('returns 0 from the helper when the room is not clear', () => {
+  it('returns 0 from the helper when the room is not clear or the count is within the limit', () => {
     const win = { ChatRoomData: { Name: 'Room' }, CharacterDeleteAllOnline: vi.fn() };
     expect(releaseOnlineCharacters(win)).toBe(0);
     expect(win.CharacterDeleteAllOnline).not.toHaveBeenCalled();
     expect(releaseOnlineCharacters(null)).toBe(0);
+
+    const cached = {
+      ChatRoomData: null,
+      Character: [
+        { AccountName: 'Online-1' },
+        { AccountName: 'Online-2' },
+        { AccountName: 'Maid' },
+      ],
+      CharacterDeleteAllOnline: vi.fn(function deleteOnline() {
+        cached.Character = cached.Character.filter(
+          (character) => !character.AccountName.startsWith('Online-'),
+        );
+      }),
+    };
+    expect(releaseOnlineCharacters(cached, null, 2)).toBe(0);
+    expect(cached.CharacterDeleteAllOnline).not.toHaveBeenCalled();
+    expect(releaseOnlineCharacters(cached, null, 1)).toBe(2);
+    expect(cached.CharacterDeleteAllOnline).toHaveBeenCalledTimes(1);
+    expect(cached.Character.map((character) => character.AccountName)).toEqual(['Maid']);
   });
 
   it('lets a base-game error propagate unchanged without calling cleanup', () => {
@@ -231,6 +276,9 @@ describe('room character cleanup', () => {
 
   it('reports a cleanup error once and still returns the base result', () => {
     const { win, baseLeave } = makeRoomWin();
+    for (let i = 0; i < BCO_LIMITS.ONLINE_CHARACTER_CACHE_LIMIT; i++) {
+      win.Character.push({ AccountName: `Online-extra-${i}`, MemberNumber: 300 + i });
+    }
     win.CharacterDeleteAllOnline = vi.fn(() => {
       throw new Error('cleanup failed');
     });

@@ -3,13 +3,15 @@
  *
  * Two independent cleanups run after the base `ChatRoomLeave`:
  *
- * 1. Release room-only `Online-*` character cache entries. Bondage Club loads
- *    every visible player as an "Online-*" entry in the global `Character`
- *    array. `ChatRoomLeave(true)` (hard exits) calls
- *    `CharacterDeleteAllOnline()`, but normal room exits call `ChatRoomLeave()`
- *    with no argument, so these entries stay cached for the whole session.
- *    BCO uses the game's own `CharacterDeleteAllOnline()` only when
- *    `ChatRoomData` is null. It never deletes characters itself and never
+ * 1. Bound retained `Online-*` character cache entries on normal room leave.
+ *    Bondage Club loads every visible player as an "Online-*" entry in the
+ *    global `Character` array. `ChatRoomLeave(true)` (hard exits) calls
+ *    `CharacterDeleteAllOnline()`. Normal exits (`ChatRoomLeave()`) keep these
+ *    entries cached so R135 `CharacterLoadOnline` can reuse unchanged
+ *    characters on re-entry. BCO preserves that reuse while the cached count is
+ *    at most `BCO_LIMITS.ONLINE_CHARACTER_CACHE_LIMIT`, and calls the game's
+ *    own `CharacterDeleteAllOnline()` only when `ChatRoomData` is null and the
+ *    count exceeds the limit. It never deletes characters itself and never
  *    mutates character objects.
  * 2. Clear the game's unbounded pure-computation memo caches (canvas text
  *    sizing, rectangle fitting and extended-item requirement messages) once
@@ -19,24 +21,63 @@
  * Each cleanup has its own failure latch so one failing cleanup cannot disable
  * the other. Base-game errors propagate unchanged.
  */
+import { BCO_LIMITS } from '../../shared/constants.js';
 import { clearGameMemoCaches } from './memo-caches.js';
 
 export const ROOM_CLEANUP_PRIORITY = -100;
 
 /**
- * Call the game's own online-character cleanup when the room is really gone.
+ * Call the game's own online-character cleanup when the room is really gone
+ * and the cached Online-* count exceeds the retention limit.
  *
  * @param {Window & typeof globalThis} win - Game window.
  * @param {{ counter?: (name: string, delta?: number) => void } | null} [diagnostics]
+ * @param {number} [limit] - Maximum Online-* entries kept across a normal leave.
  * @returns {number} Number of released Character entries (0 when nothing changed).
  */
-export function releaseOnlineCharacters(win, diagnostics = null) {
+export function releaseOnlineCharacters(
+  win,
+  diagnostics = null,
+  limit = BCO_LIMITS.ONLINE_CHARACTER_CACHE_LIMIT
+) {
   if (win == null || win.ChatRoomData != null) return 0;
   if (typeof win.CharacterDeleteAllOnline !== 'function') return 0;
+  const threshold =
+    typeof limit === 'number' && Number.isFinite(limit) && limit >= 0
+      ? Math.floor(limit)
+      : BCO_LIMITS.ONLINE_CHARACTER_CACHE_LIMIT;
 
-  const before = Array.isArray(win.Character) ? win.Character.length : null;
+  let all = null;
+  try {
+    all = win.Character;
+  } catch {
+    all = null;
+  }
+  if (Array.isArray(all)) {
+    let online = 0;
+    for (let i = 0; i < all.length; i++) {
+      const character = all[i];
+      if (
+        character &&
+        typeof character.AccountName === 'string' &&
+        character.AccountName.startsWith('Online-')
+      ) {
+        online += 1;
+        if (online > threshold) break;
+      }
+    }
+    if (online <= threshold) return 0;
+  }
+
+  const before = Array.isArray(all) ? all.length : null;
   win.CharacterDeleteAllOnline();
-  const after = Array.isArray(win.Character) ? win.Character.length : null;
+  let remaining = null;
+  try {
+    remaining = win.Character;
+  } catch {
+    remaining = null;
+  }
+  const after = Array.isArray(remaining) ? remaining.length : null;
 
   const removed = before != null && after != null && before > after ? before - after : 0;
   if (removed > 0 && diagnostics && typeof diagnostics.counter === 'function') {

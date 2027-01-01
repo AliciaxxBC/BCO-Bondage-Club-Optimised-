@@ -113,11 +113,6 @@ export const HOOK_POLICIES = Object.freeze({
     purpose: 'Reuse the InventoryAllow helper pose mappings only for an unchanged helper appearance and pose input snapshot',
     dependencies: Object.freeze(['InventoryAllow helper character', 'Character.ActivePose', 'Character.PoseMapping', 'Item.Property', 'Item.Asset', 'PoseRecord', 'PoseFemale3DCG']),
   }),
-  DialogInventoryBuild: Object.freeze({
-    module: 'warmup',
-    purpose: 'Observe built inventory dialogs and queue bounded idle warming of likely preview images',
-    dependencies: Object.freeze(['DialogInventory', 'AssetGetPreviewPath', 'DrawGetImage', 'DrawImageCache']),
-  }),
 });
 
 /**

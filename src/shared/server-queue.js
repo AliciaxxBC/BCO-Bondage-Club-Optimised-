@@ -3,8 +3,9 @@
  *
  * In R135 `ServerSendRateLimitQueue` is a top-level `const` in
  * Scripts/Server.js, so it is a global lexical binding rather than a window
- * property. The window property is checked first (tests and wrapped pages),
- * then the safe `typeof` lookup. Never throws and never modifies the queue.
+ * property. The lexical binding is preferred because it is the game's real
+ * queue; the window property is a fallback for tests and wrapped pages. Never
+ * throws and never modifies the queue.
  */
 
 /**
@@ -13,18 +14,18 @@
  */
 export function readServerSendQueue(win) {
   try {
-    if (win && Array.isArray(win.ServerSendRateLimitQueue)) {
-      return win.ServerSendRateLimitQueue;
-    }
-  } catch {
-    // Ignore cross-origin or exotic window objects.
-  }
-  try {
     if (typeof ServerSendRateLimitQueue !== 'undefined' && Array.isArray(ServerSendRateLimitQueue)) {
       return ServerSendRateLimitQueue;
     }
   } catch {
     // Ignore lookup errors.
+  }
+  try {
+    if (win && Array.isArray(win.ServerSendRateLimitQueue)) {
+      return win.ServerSendRateLimitQueue;
+    }
+  } catch {
+    // Ignore cross-origin or exotic window objects.
   }
   return null;
 }

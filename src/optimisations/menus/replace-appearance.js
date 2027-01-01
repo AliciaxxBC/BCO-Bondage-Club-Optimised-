@@ -31,6 +31,11 @@
  * Every other call (other characters, custom options, invalid/unnormalized
  * items, changed input or helper state) delegates to the base function. Base
  * errors propagate unchanged.
+ *
+ * v1.7.1: the slow-path membership check builds a Set for the current Asset
+ * table once and reuses it while the table identity, length and first/last
+ * anchors are unchanged. This replaces one O(Asset) `includes` scan per item
+ * with O(Asset) once per table state and O(1) per item.
  */
 import { CACHE_CATEGORIES, CACHE_PRIORITIES } from '../../shared/cache-manager.js';
 import { targetIsExclusive } from './compat-gate.js';
@@ -52,18 +57,51 @@ function isObject(value) {
 }
 
 /**
+ * Return a Set of the current Asset table, rebuilding it when the table
+ * identity, length or first/last anchors change (the same guard used by the
+ * helper snapshot). Set membership matches Array.prototype.includes semantics.
+ *
+ * @param {{ table: unknown[] | null, length: number, first: unknown, last: unknown, set: Set<unknown> | null }} lookup
+ * @param {unknown[]} assetTable
+ * @returns {Set<unknown>}
+ */
+function readAssetLookup(lookup, assetTable) {
+  const length = assetTable.length;
+  const first = assetTable[0];
+  const last = assetTable[length - 1];
+  if (
+    lookup.set !== null &&
+    lookup.table === assetTable &&
+    lookup.length === length &&
+    lookup.first === first &&
+    lookup.last === last
+  ) {
+    return lookup.set;
+  }
+  const set = new Set(assetTable);
+  lookup.table = assetTable;
+  lookup.length = length;
+  lookup.first = first;
+  lookup.last = last;
+  lookup.set = set;
+  return set;
+}
+
+/**
  * Validate every incoming item on a cache miss. Uses an explicit loop so
  * sparse arrays are handled the same way as the base filter.
  *
  * @param {unknown[]} items
  * @param {unknown[]} assetTable
+ * @param {{ table: unknown[] | null, length: number, first: unknown, last: unknown, set: Set<unknown> | null }} lookup
  * @returns {boolean}
  */
-function itemsAreValid(items, assetTable) {
+function itemsAreValid(items, assetTable, lookup) {
   if (!Array.isArray(items) || !Array.isArray(assetTable)) return false;
+  const validAssets = readAssetLookup(lookup, assetTable);
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
-    if (!isObject(item) || !assetTable.includes(item.Asset)) return false;
+    if (!isObject(item) || !validAssets.has(item.Asset)) return false;
   }
   return true;
 }
@@ -169,6 +207,14 @@ export function createReplaceAppearanceController({
    * @type {WeakMap<object, { input: unknown[], output: unknown[], assets: unknown[], outputAssets: unknown[], sharedWithInput: boolean[], assetTable: unknown[], assetLength: number, assetFirst: unknown, assetLast: unknown, bytes: number }>}
    */
   let helperSnapshots = new WeakMap();
+  /** Bounded Asset-table membership lookup for slow-path validation. */
+  const assetLookup = {
+    table: null,
+    length: -1,
+    first: undefined,
+    last: undefined,
+    set: null,
+  };
   /** Helper characters that currently have a snapshot (upper-bound memory estimate). */
   let trackedHelpers = new WeakSet();
   let snapshotCount = 0;
@@ -321,7 +367,7 @@ export function createReplaceAppearanceController({
       let eligible = false;
       if (exclusive && Array.isArray(assetTable)) {
         try {
-          eligible = itemsAreValid(items, assetTable);
+          eligible = itemsAreValid(items, assetTable, assetLookup);
         } catch {
           eligible = false;
         }

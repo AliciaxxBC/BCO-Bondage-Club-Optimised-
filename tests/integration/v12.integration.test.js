@@ -538,7 +538,9 @@ describe('BCO v1.2 - accelerated simulated long session', () => {
       if (cycle % 2 === 1) {
         win.ChatRoomLeave();
         expect(win.ChatRoomData).toBeNull();
-        expect(win.Character.filter((c) => c.AccountName.startsWith('Online-'))).toHaveLength(0);
+        // 3 cached Online-* entries are below the v1.7.1 retention limit and
+        // stay available for R135 CharacterLoadOnline reuse on re-entry.
+        expect(win.Character.filter((c) => c.AccountName.startsWith('Online-'))).toHaveLength(3);
         reenterSimulatedRoom(sim, characters);
       }
 

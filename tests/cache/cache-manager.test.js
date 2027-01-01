@@ -57,7 +57,7 @@ function categoryOf(snapshot, id) {
 }
 
 describe('createCacheManager', () => {
-  it('uses the 300 MiB total and five category budgets by default', () => {
+  it('uses the 300 MiB total and three category budgets by default', () => {
     const manager = createCacheManager({ now: () => 1 });
     expect(manager.getBudgetBytes()).toBe(BCO_LIMITS.CACHE_BUDGET_BYTES);
     expect(BCO_LIMITS.CACHE_BUDGET_BYTES).toBe(300 * 1024 * 1024);
@@ -68,20 +68,14 @@ describe('createCacheManager', () => {
       'menu',
       'appearance',
       'text',
-      'images',
-      'warmup',
     ]);
     expect(categoryOf(snapshot, 'menu').budgetBytes).toBe(BCO_LIMITS.CACHE_MENU_BUDGET_BYTES);
     expect(categoryOf(snapshot, 'appearance').budgetBytes).toBe(BCO_LIMITS.CACHE_APPEARANCE_BUDGET_BYTES);
     expect(categoryOf(snapshot, 'text').budgetBytes).toBe(BCO_LIMITS.CACHE_TEXT_BUDGET_BYTES);
-    expect(categoryOf(snapshot, 'images').budgetBytes).toBe(BCO_LIMITS.CACHE_IMAGE_BUDGET_BYTES);
-    expect(categoryOf(snapshot, 'warmup').budgetBytes).toBe(BCO_LIMITS.CACHE_WARMUP_BUDGET_BYTES);
     const sum =
       categoryOf(snapshot, 'menu').budgetBytes +
       categoryOf(snapshot, 'appearance').budgetBytes +
-      categoryOf(snapshot, 'text').budgetBytes +
-      categoryOf(snapshot, 'images').budgetBytes +
-      categoryOf(snapshot, 'warmup').budgetBytes;
+      categoryOf(snapshot, 'text').budgetBytes;
     expect(sum).toBe(300 * 1024 * 1024);
     for (const category of snapshot.categories) {
       expect(category.caches).toEqual([]);
@@ -170,7 +164,7 @@ describe('createCacheManager', () => {
     const hot = makeProvider('hot', CACHE_CATEGORIES.TEXT, { priority: CACHE_PRIORITIES.HOT });
     const normalOld = makeProvider('normal-old', CACHE_CATEGORIES.MENU, { priority: CACHE_PRIORITIES.NORMAL });
     const normalNew = makeProvider('normal-new', CACHE_CATEGORIES.MENU, { priority: CACHE_PRIORITIES.NORMAL });
-    const speculative = makeProvider('spec', CACHE_CATEGORIES.IMAGES, { priority: CACHE_PRIORITIES.SPECULATIVE });
+    const speculative = makeProvider('spec', CACHE_CATEGORIES.APPEARANCE, { priority: CACHE_PRIORITIES.SPECULATIVE });
     const hotHandle = manager.register(hot.definition);
     const oldHandle = manager.register(normalOld.definition);
     const newHandle = manager.register(normalNew.definition);
@@ -200,7 +194,7 @@ describe('createCacheManager', () => {
     const manager = createCacheManager({ budgetBytes: 1000, evictTargetRatio: 0.7, now: () => 1 });
     const trimmer = makeProvider('trimmer', CACHE_CATEGORIES.TEXT, { priority: CACHE_PRIORITIES.SPECULATIVE, trim: true });
     const thrower = makeProvider('thrower', CACHE_CATEGORIES.MENU, { priority: CACHE_PRIORITIES.NORMAL, trim: 'throw' });
-    const noop = makeProvider('noop', CACHE_CATEGORIES.WARMUP, { priority: CACHE_PRIORITIES.HOT });
+    const noop = makeProvider('noop', CACHE_CATEGORIES.APPEARANCE, { priority: CACHE_PRIORITIES.HOT });
     noop.definition.trimTo = () => {};
     const trimHandle = manager.register(trimmer.definition);
     const throwHandle = manager.register(thrower.definition);
@@ -221,8 +215,8 @@ describe('createCacheManager', () => {
     expect(noop.state.clears).toBe(0);
     expect(noopHandle).not.toBeNull();
     expect(manager.getBytes()).toBe(400);
-    expect(categoryOf(manager.snapshot(), 'images').caches).toEqual([]);
-    expect(categoryOf(manager.snapshot(), 'warmup').bytes).toBe(400);
+    expect(categoryOf(manager.snapshot(), 'menu').bytes).toBe(0);
+    expect(categoryOf(manager.snapshot(), 'appearance').bytes).toBe(400);
 
     // A trimTo that does not reduce reported bytes is cleared defensively.
     const stuckManager = createCacheManager({ budgetBytes: 100, evictTargetRatio: 0, now: () => 1 });
@@ -268,13 +262,13 @@ describe('createCacheManager', () => {
     const manager = createCacheManager({ budgetBytes: 1000, now: () => 1 });
     const handle = manager.register({
       id: 'no-stats',
-      category: 'warmup',
+      category: 'appearance',
       clear() {},
     });
     handle.report(100, 4);
     expect(manager.getBytes()).toBe(100);
     const snapshot = manager.snapshot();
-    const cache = categoryOf(snapshot, 'warmup').caches[0];
+    const cache = categoryOf(snapshot, 'appearance').caches[0];
     expect(cache).toMatchObject({ bytes: 100, entries: 4, hits: 0, misses: 0, evictions: 0 });
   });
 
@@ -361,14 +355,14 @@ describe('createCacheManager', () => {
     let clock = 5;
     const manager = createCacheManager({
       budgetBytes: 500,
-      categoryBudgets: { text: 123, images: -5, unknown: 1 },
+      categoryBudgets: { text: 123, appearance: -5, unknown: 1 },
       evictTargetRatio: 1,
       now: () => clock,
     });
     expect(manager.getBudgetBytes()).toBe(500);
     const snapshot = manager.snapshot();
     expect(categoryOf(snapshot, 'text').budgetBytes).toBe(123);
-    expect(categoryOf(snapshot, 'images').budgetBytes).toBe(BCO_LIMITS.CACHE_IMAGE_BUDGET_BYTES);
+    expect(categoryOf(snapshot, 'appearance').budgetBytes).toBe(BCO_LIMITS.CACHE_APPEARANCE_BUDGET_BYTES);
     expect(snapshot.categories.some((category) => category.id === 'unknown')).toBe(false);
 
     for (let i = 0; i < 3; i++) {

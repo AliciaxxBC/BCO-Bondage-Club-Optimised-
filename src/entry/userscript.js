@@ -16,11 +16,10 @@ import { networkingModules } from '../optimisations/networking/index.js';
 import { menuCacheModules } from '../optimisations/menus/index.js';
 import { menuPreloadModules } from '../optimisations/preload/index.js';
 
-// Predictive preview-image warm-up is intentionally not registered in
-// production since v1.5.1. Genuine-idle preview loads call the game's
-// ImageCache, which marks characters wearing those assets MustDraw = true and
-// forces extra redraws during play. The warmup/images modules and their tests
-// remain in the repository as an optional, disabled experiment.
+// Predictive preview-image warm-up is intentionally not part of production:
+// genuine-idle preview loads call the game's ImageCache, which marks
+// characters wearing those assets MustDraw = true and forces extra redraws
+// during play. The abandoned experiment was removed in v1.8.0.
 const modules = [
   ...chatModules,
   ...memoryModules,

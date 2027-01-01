@@ -22,7 +22,7 @@ Check each with file/line evidence:
 2. Item-application responsiveness (look for new slowdowns hidden behind fast menus).
 3. CPU overhead and main-thread task duration.
 4. Memory bounds, estimates vs real memory, allocation pressure.
-5. Preview/image warm-up interference with interaction. Production (since v1.5.1) must register no `warmup` module, `DialogInventoryBuild` hook, warm-up listener or idle callback; if the optional disabled source is redesigned, check R135 `ImageCache` `MustDraw` redraws and interaction claims.
+5. Preview/image warm-up interference with interaction. Production must register no `warmup` module, `DialogInventoryBuild` hook, warm-up listener or idle callback, and the unused experiment source/tests/limits must stay deleted (v1.8.0).
 6. Cache invalidation on inventory/appearance/asset/screen/room/addon/dispose changes. For v1.7 check helper derived-state snapshots: only `InventoryAllow` hits, full input validation (including catalog category sequence and fallback dependencies), fresh outputs, invalid-pose/base-log preservation and no stale snapshot after base error or dispose.
 7. Addon compatibility: any fast path bypassing an external hook.
 8. Mod SDK hook chaining, priorities, `this`, args, return values, errors.
@@ -41,7 +41,7 @@ Check each with file/line evidence:
 - Warm-up running during active interaction, after room/screen change, or without genuine idle.
 - External addon hook skipped by a cache/fast path or error swallowed.
 - Stale cache after in-place mutation/replacement; fresh-copy violations.
-- New timer, listener, rAF loop or leaked handle; scheduler polling.
+- New timer, listener, rAF loop or leaked handle; polling works for idle prefetch.
 - Benchmark excluding important work or comparing wrong artifacts.
 - Test that passes without exercising real behaviour; weakened assertion.
 - Protocol, ordering or validation change hidden as an optimisation.
@@ -50,7 +50,7 @@ Check each with file/line evidence:
 ## 4. Classify findings
 
 - **P0:** release blocker; correctness, data loss, serious compatibility or protocol issue.
-- **P1:** important performance/reliability defect, including production warm-up/preview interference (v1.5.1 ships none), `MustDraw` redraw risk or a skipped addon hook.
+- **P1:** important performance/reliability defect, including any preview warming (production ships none), `MustDraw` redraw risk or a skipped addon hook.
 - **P2:** meaningful improvement or missing coverage.
 - **P3:** optional minor improvement.
 

@@ -248,6 +248,34 @@ describe('runtime ServerSendQueueProcess idle pump skip', () => {
     expect(module.getStats()).toEqual({ hookRegistered: true, skipped: 2, basePumps: 3 });
   });
 
+  it('prefers the game lexical queue over a window shadow so queued messages cannot stall', () => {
+    const lexicalQueue = [];
+    const shadowQueue = [{ Message: 'ChatRoomChat', args: [{}] }];
+    globalThis.ServerSendRateLimitQueue = lexicalQueue;
+    try {
+      const win = { ServerSendRateLimitQueue: shadowQueue };
+      const env = createFakeCtx(win);
+      const module = createRuntimeModule();
+      module.init(env.ctx);
+      const base = vi.fn(() => 'sent');
+      const callback = env.hooks.ServerSendQueueProcess.callback;
+
+      // Lexical queue empty: idle skip is safe even with a window shadow.
+      expect(invokeHook(callback, base)).toBeUndefined();
+      expect(base).not.toHaveBeenCalled();
+
+      // Lexical queue non-empty while the window shadow is empty: base must pump.
+      lexicalQueue.push({ Message: 'ChatRoomChat', args: [{}] });
+      win.ServerSendRateLimitQueue = [];
+      expect(invokeHook(callback, base)).toBe('sent');
+      expect(base).toHaveBeenCalledTimes(1);
+      expect(module.getStats()).toEqual({ hookRegistered: true, skipped: 1, basePumps: 1 });
+      module.dispose();
+    } finally {
+      delete globalThis.ServerSendRateLimitQueue;
+    }
+  });
+
   it('delegates when the window queue getter throws after earlier idle skips', () => {
     const win = { ServerSendRateLimitQueue: [] };
     const env = createFakeCtx(win);
@@ -332,12 +360,24 @@ describe('runtime ServerSendQueueProcess idle pump skip', () => {
 });
 
 describe('readSendQueue helper', () => {
-  it('prefers the window property and ignores non-arrays', () => {
+  it('prefers the lexical queue, falls back to the window property and ignores non-arrays', () => {
     const queue = [];
     expect(readSendQueue({ ServerSendRateLimitQueue: queue })).toBe(queue);
     expect(readSendQueue({ ServerSendRateLimitQueue: {} })).toBeNull();
     expect(readSendQueue(null)).toBeNull();
     expect(readSendQueue(undefined)).toBeNull();
+
+    const lexicalQueue = [];
+    const shadowQueue = [{ Message: 'shadow' }];
+    globalThis.ServerSendRateLimitQueue = lexicalQueue;
+    try {
+      expect(readSendQueue({ ServerSendRateLimitQueue: shadowQueue })).toBe(lexicalQueue);
+      expect(readSendQueue(null)).toBe(lexicalQueue);
+      globalThis.ServerSendRateLimitQueue = {};
+      expect(readSendQueue({ ServerSendRateLimitQueue: shadowQueue })).toBe(shadowQueue);
+    } finally {
+      delete globalThis.ServerSendRateLimitQueue;
+    }
   });
 
   it('never throws for hostile windows', () => {
