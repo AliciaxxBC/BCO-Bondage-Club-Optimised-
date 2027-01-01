@@ -1,7 +1,7 @@
 /**
  * BCO menu-cache module (id: 'menu-cache').
  *
- * Three narrow, verified caches for frequent Bondage Club R135 menu work:
+ * Five narrow, verified caches for frequent Bondage Club R135 menu work:
  * 1. `AssetGetAllAppearanceForCharacter`: bounded map cache keyed by every
  *    input the R135 function reads (family, inventory names, module/screen,
  *    chat space, in-chat-room flag, Asset.length).
@@ -9,6 +9,11 @@
  *    as R135's per-comparison `localeCompare`, for string SortOrder arrays.
  * 3. `InventoryReplaceAppearance`: skip redundant rebuilds of the shared
  *    `"InventoryAllow"` helper character for identical valid input.
+ * 4. `CharacterLoadEffect`: reuse the helper's Effect/Attribute results only
+ *    when the helper appearance and effect/attribute inputs are unchanged.
+ * 5. `PoseRefresh`: reuse the helper's AllowedActivePoseMapping/PoseMapping
+ *    results only when the helper appearance, active pose and previous pose
+ *    mapping inputs are unchanged.
  *
  * All hooks are priority 0. Every fallback or internal error delegates to the
  * base function with `next(args)` exactly once; base errors propagate. When
@@ -30,6 +35,11 @@ import {
   REPLACE_APPEARANCE_TARGET,
   createReplaceAppearanceController,
 } from './replace-appearance.js';
+import {
+  CHARACTER_LOAD_EFFECT_TARGET,
+  POSE_REFRESH_TARGET,
+  createHelperDerivedCache,
+} from './helper-derived-cache.js';
 
 /** Hook priority for all menu-cache targets. */
 export const MENU_CACHE_PRIORITY = 0;
@@ -46,6 +56,11 @@ export {
   REPLACE_APPEARANCE_TARGET,
   createReplaceAppearanceController,
 } from './replace-appearance.js';
+export {
+  CHARACTER_LOAD_EFFECT_TARGET,
+  POSE_REFRESH_TARGET,
+  createHelperDerivedCache,
+} from './helper-derived-cache.js';
 
 /**
  * Create the `menu-cache` module.
@@ -56,10 +71,15 @@ export {
  *   dispose: () => void,
  *   clearCache: () => void,
  *   getStats: () => {
- *     hooks: { appearanceMap: boolean, inventorySort: boolean, replaceAppearance: boolean },
+ *     hooks: { appearanceMap: boolean, inventorySort: boolean, replaceAppearance: boolean, characterLoadEffect: boolean, poseRefresh: boolean },
  *     appearance: { size: number, limit: number, hits: number, misses: number, evictions: number, bypasses: number, estimatedBytes: number },
  *     inventorySort: { fastSorts: number, delegated: number },
  *     replaceAppearance: { fastPathHits: number, baseCalls: number, estimatedBytes: number },
+ *     helperDerived: {
+ *       effect: { fastPathHits: number, baseCalls: number },
+ *       pose: { fastPathHits: number, baseCalls: number },
+ *       estimatedBytes: number,
+ *     },
  *   },
  * }}
  */
@@ -69,7 +89,14 @@ export function createMenuCacheModule() {
   let appearance = null;
   let inventorySort = null;
   let replaceAppearance = null;
-  let hooks = { appearanceMap: false, inventorySort: false, replaceAppearance: false };
+  let helperDerived = null;
+  let hooks = {
+    appearanceMap: false,
+    inventorySort: false,
+    replaceAppearance: false,
+    characterLoadEffect: false,
+    poseRefresh: false,
+  };
 
   /**
    * @param {string} message
@@ -85,7 +112,7 @@ export function createMenuCacheModule() {
     }
   }
 
-  /** @param {{ appearance?: any, inventorySort?: any, replaceAppearance?: any } | null} set */
+  /** @param {{ appearance?: any, inventorySort?: any, replaceAppearance?: any, helperDerived?: any } | null} set */
   function disposeSet(set) {
     if (!set) return;
     try {
@@ -103,14 +130,26 @@ export function createMenuCacheModule() {
     } catch {
       // Ignore per-controller disposal problems.
     }
+    try {
+      if (set.helperDerived) set.helperDerived.dispose();
+    } catch {
+      // Ignore per-controller disposal problems.
+    }
   }
 
   function disposeControllers() {
-    const set = { appearance, inventorySort, replaceAppearance };
+    const set = { appearance, inventorySort, replaceAppearance, helperDerived };
     appearance = null;
     inventorySort = null;
     replaceAppearance = null;
-    hooks = { appearanceMap: false, inventorySort: false, replaceAppearance: false };
+    helperDerived = null;
+    hooks = {
+      appearanceMap: false,
+      inventorySort: false,
+      replaceAppearance: false,
+      characterLoadEffect: false,
+      poseRefresh: false,
+    };
     disposeSet(set);
   }
 
@@ -131,15 +170,22 @@ export function createMenuCacheModule() {
         appearance = createAppearanceMapCache({ win, cacheManager, compat });
         inventorySort = createInventorySortController({ win, compat });
         replaceAppearance = createReplaceAppearanceController({ win, cacheManager, compat });
-        localSet = { appearance, inventorySort, replaceAppearance };
-        hooks = { appearanceMap: false, inventorySort: false, replaceAppearance: false };
+        helperDerived = createHelperDerivedCache({ win, cacheManager, compat });
+        localSet = { appearance, inventorySort, replaceAppearance, helperDerived };
+        hooks = {
+          appearanceMap: false,
+          inventorySort: false,
+          replaceAppearance: false,
+          characterLoadEffect: false,
+          poseRefresh: false,
+        };
 
         const hookFn = ctx && typeof ctx.hook === 'function' ? ctx.hook : null;
-        /** @param {string} target @param {any} controller @param {'appearanceMap'|'inventorySort'|'replaceAppearance'} key */
+        /** @param {string} target @param {any} controller @param {'appearanceMap'|'inventorySort'|'replaceAppearance'|'characterLoadEffect'|'poseRefresh'} key */
         const register = (target, controller, key) => {
           if (hookFn === null) return;
           try {
-            const ok = hookFn.call(ctx, target, MENU_CACHE_PRIORITY, controller.hook);
+            const ok = hookFn.call(ctx, target, MENU_CACHE_PRIORITY, controller);
             hooks[key] = ok === true;
           } catch (error) {
             hooks[key] = false;
@@ -148,10 +194,12 @@ export function createMenuCacheModule() {
         };
 
         // Register each hook independently: one failing target must not stop
-        // the other two.
-        register(APPEARANCE_MAP_TARGET, appearance, 'appearanceMap');
-        register(INVENTORY_SORT_TARGET, inventorySort, 'inventorySort');
-        register(REPLACE_APPEARANCE_TARGET, replaceAppearance, 'replaceAppearance');
+        // the other hooks.
+        register(APPEARANCE_MAP_TARGET, appearance.hook, 'appearanceMap');
+        register(INVENTORY_SORT_TARGET, inventorySort.hook, 'inventorySort');
+        register(REPLACE_APPEARANCE_TARGET, replaceAppearance.hook, 'replaceAppearance');
+        register(CHARACTER_LOAD_EFFECT_TARGET, helperDerived.hookEffect, 'characterLoadEffect');
+        register(POSE_REFRESH_TARGET, helperDerived.hookPose, 'poseRefresh');
 
         if (ctx && typeof ctx.onDispose === 'function') {
           const capturedSet = localSet;
@@ -191,6 +239,11 @@ export function createMenuCacheModule() {
       } catch {
         // Ignore cache-clear problems.
       }
+      try {
+        if (helperDerived) helperDerived.clear();
+      } catch {
+        // Ignore cache-clear problems.
+      }
     },
 
     getStats() {
@@ -209,12 +262,21 @@ export function createMenuCacheModule() {
       const replaceStats = replaceAppearance
         ? replaceAppearance.getStats()
         : { fastPathHits: 0, baseCalls: 0, estimatedBytes: 0 };
+      const helperStats = helperDerived
+        ? helperDerived.getStats()
+        : {
+            effect: { fastPathHits: 0, baseCalls: 0 },
+            pose: { fastPathHits: 0, baseCalls: 0 },
+            estimatedBytes: 0,
+          };
 
       return {
         hooks: {
           appearanceMap: hooks.appearanceMap === true,
           inventorySort: hooks.inventorySort === true,
           replaceAppearance: hooks.replaceAppearance === true,
+          characterLoadEffect: hooks.characterLoadEffect === true,
+          poseRefresh: hooks.poseRefresh === true,
         },
         appearance: {
           size: appearanceStats.size,
@@ -233,6 +295,17 @@ export function createMenuCacheModule() {
           fastPathHits: replaceStats.fastPathHits,
           baseCalls: replaceStats.baseCalls,
           estimatedBytes: replaceStats.estimatedBytes,
+        },
+        helperDerived: {
+          effect: {
+            fastPathHits: helperStats.effect.fastPathHits,
+            baseCalls: helperStats.effect.baseCalls,
+          },
+          pose: {
+            fastPathHits: helperStats.pose.fastPathHits,
+            baseCalls: helperStats.pose.baseCalls,
+          },
+          estimatedBytes: helperStats.estimatedBytes,
         },
       };
     },

@@ -351,6 +351,21 @@ export function createSim(options = {}) {
     },
     GameplaySettings: {},
     ImmersionSettings: {},
+    ActivePoseMapping: { BodyLower: 'BaseLower', BodyUpper: 'BaseUpper' },
+    get ActivePose() {
+      return Object.values(this.ActivePoseMapping);
+    },
+    set ActivePose(poses) {
+      const list = Array.isArray(poses) ? poses : [poses];
+      const mapping = {};
+      for (const name of list) {
+        const pose = win.PoseRecord && win.PoseRecord[name];
+        if (pose) mapping[pose.Category] = name;
+      }
+      this.ActivePoseMapping = mapping;
+    },
+    AllowedActivePoseMapping: {},
+    PoseMapping: {},
     IsPlayer() {
       return true;
     },
@@ -402,6 +417,18 @@ export function createSim(options = {}) {
     });
     win.GameReadyState = { load: gameLoadPromise };
   }
+  // Deterministic R135-shaped pose metadata used by the BCO helper pose cache.
+  win.PoseRecord = {
+    BaseLower: { Name: 'BaseLower', Category: 'BodyLower' },
+    BaseUpper: { Name: 'BaseUpper', Category: 'BodyUpper' },
+    Kneel: { Name: 'Kneel', Category: 'BodyLower' },
+    KneelingSpread: { Name: 'KneelingSpread', Category: 'BodyLower' },
+    LegsClosed: { Name: 'LegsClosed', Category: 'BodyLower' },
+    Spread: { Name: 'Spread', Category: 'BodyLower' },
+    Hogtied: { Name: 'Hogtied', Category: 'BodyFull' },
+    TapedHands: { Name: 'TapedHands', Category: 'BodyHands' },
+  };
+  win.PoseFemale3DCG = Object.values(win.PoseRecord);
   win.CurrentModule = 'Character';
   win.CurrentScreen = 'Login';
   win.ScreenIsLoading = false;
@@ -1219,8 +1246,23 @@ export function createSim(options = {}) {
         this._Appearance = Array.isArray(value) ? value : [];
       },
       Effect: [],
+      Tints: [],
       Attribute: [],
+      _BlindLevel: undefined,
       AllowedActivePoseMapping: {},
+      ActivePoseMapping: { BodyLower: 'BaseLower', BodyUpper: 'BaseUpper' },
+      get ActivePose() {
+        return Object.values(this.ActivePoseMapping);
+      },
+      set ActivePose(poses) {
+        const list = Array.isArray(poses) ? poses : [poses];
+        const mapping = {};
+        for (const name of list) {
+          const pose = win.PoseRecord && win.PoseRecord[name];
+          if (pose) mapping[pose.Category] = name;
+        }
+        this.ActivePoseMapping = mapping;
+      },
       PoseMapping: {},
       IsPlayer() {
         return false;
@@ -1267,8 +1309,10 @@ export function createSim(options = {}) {
     recordCall('CharacterRefresh');
     void Push;
     void RefreshDialog;
-    fn.CharacterLoadEffect(C);
-    fn.PoseRefresh(C);
+    const loadEffect = typeof win.CharacterLoadEffect === 'function' ? win.CharacterLoadEffect : fn.CharacterLoadEffect;
+    loadEffect(C);
+    const poseRefresh = typeof win.PoseRefresh === 'function' ? win.PoseRefresh : fn.PoseRefresh;
+    poseRefresh(C);
     if (C) C.MustDraw = false;
     return undefined;
   };
@@ -1359,21 +1403,115 @@ export function createSim(options = {}) {
   };
   fn.CharacterLoadEffect = function CharacterLoadEffect(C) {
     recordCall('CharacterLoadEffect');
-    const effects = new Set();
+    if (C) {
+      C._BlindLevel ??= 0;
+      if (typeof C.IsPlayer === 'function') C.IsPlayer();
+      C._BlindLevel = undefined;
+    }
+    const effects = [];
     const attributes = new Set();
     for (const item of C.Appearance || []) {
-      for (const effect of item.Asset?.Effect || []) effects.add(effect);
-      for (const effect of item.Property?.Effect || []) effects.add(effect);
-      for (const attr of item.Asset?.Attribute || []) attributes.add(attr);
-      for (const attr of item.Property?.Attribute || []) attributes.add(attr);
+      if (item.Property && Array.isArray(item.Property.Effect)) {
+        for (const effect of item.Property.Effect) {
+          if (!effects.includes(effect)) effects.push(effect);
+        }
+      }
+      if (item.Asset && Array.isArray(item.Asset.Effect)) {
+        for (const effect of item.Asset.Effect) {
+          if (!effects.includes(effect)) effects.push(effect);
+        }
+      }
+      let itemAttrs = [];
+      if (item.Property && item.Property.Attribute !== undefined && item.Property.Attribute !== null) {
+        itemAttrs = item.Property.Attribute;
+      } else if (item.Asset && item.Asset.Attribute !== undefined && item.Asset.Attribute !== null) {
+        itemAttrs = item.Asset.Attribute;
+      }
+      if (Array.isArray(itemAttrs)) {
+        for (const attr of itemAttrs) attributes.add(attr);
+      }
     }
-    C.Effect = Array.from(effects);
+    C.Effect = effects;
     C.Attribute = Array.from(attributes);
   };
   fn.PoseRefresh = function PoseRefresh(C) {
     recordCall('PoseRefresh');
+    const poseRecord = win.PoseRecord || {};
+    const catalog = Array.isArray(win.PoseFemale3DCG) ? win.PoseFemale3DCG : Object.values(poseRecord);
+    const toMapping = (poses, prefix) => {
+      const mapping = {};
+      if (!Array.isArray(poses)) {
+        console.error(`${prefix}: Invalid pose array type: ${typeof poses}`);
+        return mapping;
+      }
+      for (const poseName of poses) {
+        const pose = poseRecord[poseName];
+        if (!pose) {
+          console.error(`${prefix}: Ignoring invalid "${poseName}" pose`);
+          continue;
+        }
+        if (mapping[pose.Category]) mapping[pose.Category].push(poseName);
+        else mapping[pose.Category] = [poseName];
+      }
+      return mapping;
+    };
+    const readProperty = (item, name) => {
+      if (!item.Asset) return [];
+      if (item.Property && item.Property[name] !== undefined && item.Property[name] !== null) {
+        return item.Property[name];
+      }
+      if (item.Asset[name] !== undefined && item.Asset[name] !== null) {
+        return item.Asset[name];
+      }
+      return [];
+    };
+    const oldMapping = C.PoseMapping || {};
     C.AllowedActivePoseMapping = {};
-    C.PoseMapping = {};
+    const setPose = {};
+    for (const item of C.Appearance || []) {
+      const allowList = readProperty(item, 'AllowActivePose');
+      if (!allowList || allowList.length === 0) continue;
+      const itemAllow = toMapping(allowList, 'Item.AllowActivePose');
+      const itemSet = toMapping(readProperty(item, 'SetPose') ?? [], 'Item.SetPose');
+      for (const [category, poses] of Object.entries(itemAllow)) {
+        if (!poses) continue;
+        const poseList = C.AllowedActivePoseMapping[category];
+        if (poseList) C.AllowedActivePoseMapping[category] = poseList.filter((p) => poses.includes(p));
+        else C.AllowedActivePoseMapping[category] = poses;
+      }
+      if ((itemAllow.BodyUpper || itemAllow.BodyLower) && !itemAllow.BodyFull) {
+        C.AllowedActivePoseMapping.BodyFull = [];
+      }
+      for (const [category, poses] of Object.entries(itemSet)) {
+        if (!poses) continue;
+        if (!setPose[category]) setPose[category] = new Set();
+        poses.forEach((p) => setPose[category].add(p));
+      }
+    }
+    const activePose = toMapping(C.ActivePose, 'Character.ActivePose');
+    for (const [category, poses] of Object.entries(setPose)) {
+      if (activePose[category]) activePose[category].push(...poses);
+      else activePose[category] = [...poses];
+    }
+    const poseMapping = {};
+    const categories = new Set(catalog.map((p) => p.Category));
+    for (const category of categories) {
+      const poses = C.AllowedActivePoseMapping[category];
+      const poseCandidate =
+        activePose[category] && activePose[category].find((p) => !poses || poses.includes(p));
+      if (poseCandidate) poseMapping[category] = poseCandidate;
+    }
+    if (poseMapping.BodyFull) {
+      delete poseMapping.BodyUpper;
+      delete poseMapping.BodyLower;
+    } else {
+      poseMapping.BodyUpper ??= oldMapping.BodyUpper ?? 'BaseUpper';
+      poseMapping.BodyLower ??= oldMapping.BodyLower ?? 'BaseLower';
+    }
+    if (oldMapping.BodyHands) {
+      delete oldMapping[!oldMapping.BodyUpper || oldMapping.BodyUpper === 'BaseUpper' ? 'BodyUpper' : 'BodyHands'];
+    }
+    C.PoseMapping = poseMapping;
   };
   fn.InventoryPrerequisiteMessage = function InventoryPrerequisiteMessage(C, Prerequisite, asset = null) {
     void asset;
@@ -1517,8 +1655,6 @@ export function createSim(options = {}) {
     'CharacterLoadSimple',
     'InventoryRemove',
     'InventoryWearItems',
-    'CharacterLoadEffect',
-    'PoseRefresh',
     'InventoryPrerequisiteMessage',
     'DialogSetStatus',
     'InventoryDisallow',
@@ -1534,6 +1670,8 @@ export function createSim(options = {}) {
     win.InventoryReplaceAppearance = fn.InventoryReplaceAppearance;
     win.DialogInventorySort = fn.DialogInventorySort;
     win.AssetGetAllAppearanceForCharacter = fn.AssetGetAllAppearanceForCharacter;
+    win.CharacterLoadEffect = fn.CharacterLoadEffect;
+    win.PoseRefresh = fn.PoseRefresh;
     win.TextPrefetch = fn.TextPrefetch;
     win.TextPrefetchFile = fn.TextPrefetchFile;
     win.TextLoad = fn.TextLoad;

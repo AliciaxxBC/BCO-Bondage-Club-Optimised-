@@ -660,6 +660,10 @@ check run-order bias. Raw files are `benchmarks/v1.6.1-live-raw.json` through `-
 p95 for each variant; they are headless runs, not logged-in gameplay, and action paths
 are scripted approximations.
 
+## v1.7 chat/action regression check
+
+The final v1.7.0 chat/action comparison reuses `scripts/benchmark-live-v161.mjs` with variants `plain=none;v1.6.1=git:f75b40f;candidate=file:dist/bco.user.js` (5 runs with rotated order, the same 24/8/12/250 ms settings and a fresh profile per variant). Raw runs are `benchmarks/v1.7-regression-raw.json` through `-5`; results are in [`v1.7-regression-results.md`](v1.7-regression-results.md). Limits are the same as the v1.6.1 report: headless Chrome, synthetic player/room, not logged in, no real addons, and the restraint path is a scripted `DialogStruggleStop` approximation.
+
 ## Limitations
 
 - **No layout engine in JSDOM.** JSDOM does not compute CSS layout, paint, scrolling, or

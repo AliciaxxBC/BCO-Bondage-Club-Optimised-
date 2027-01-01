@@ -15,7 +15,7 @@ Update together:
 - `src/shared/constants.js` (`BCO_VERSION`),
 - `package.json` and `package-lock.json`,
 - `AI/CURRENT-STATE.md` (version, artifact size/hash, test counts, benchmark summary, commit reference),
-- `PROGRESS.md`, `README.md`, `QUICKSTART.md`, `ARCHITECTURE-MAP.md`, `docs/INTEGRATION-CONTRACT.md`, current contract (`docs/V15-CONTRACT.md`),
+- `PROGRESS.md`, `README.md`, `QUICKSTART.md`, `ARCHITECTURE-MAP.md`, `docs/INTEGRATION-CONTRACT.md`, current contract (`docs/V17-CONTRACT.md`; earlier contracts are historical),
 - affected `AI/` maps, workflows/skills if rules changed,
 - `benchmarks/` final reports and `benchmarks/methodology.md`.
 
@@ -42,7 +42,7 @@ Run in a sensible order and record the exact commands and artifact hash:
 1. `npm run benchmark:browser`
 2. `node --expose-gc scripts/benchmark.mjs`
 3. `node scripts/benchmark-v15.mjs`
-4. `BCO_V14_GIT_REF=cf895db BCO_V15_LIVE_OUT=benchmarks/v1.5.1-live-raw.json node scripts/benchmark-live-v15.mjs` for the v1.2.0-vs-v1.5.1 comparison (or the verified previous release ref/output for a later version). The script's defaults target the historical v1.5.0 comparison; do not run them for a new release. Write a new versioned results report; never replace historical reports.
+4. For v1.7.0: `BCO_V17_VARIANTS='plain=none;v1.6.1=git:f75b40f;candidate=file:dist/bco.user.js' BCO_V17_SAMPLES=12 BCO_V17_FRAMES=120 BCO_V17_OUT=benchmarks/v1.7-live-raw.json node scripts/benchmark-live-v17.mjs` (headless R135 other-player/helper cache, not logged in). Use the verified previous-release ref/output for later versions; v1.5/v1.6 scripts and reports remain historical. Write a new versioned results report; never replace historical reports.
 5. `node scripts/check-ai-infra.js`
 
 Never report synthetic/headless results as logged-in gameplay. Keep historical reports intact.

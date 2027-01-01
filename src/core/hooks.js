@@ -103,6 +103,16 @@ export const HOOK_POLICIES = Object.freeze({
     purpose: 'Skip redundant rebuilds of the shared InventoryAllow check character for identical valid input',
     dependencies: Object.freeze(['InventoryAllow helper character', 'Asset']),
   }),
+  CharacterLoadEffect: Object.freeze({
+    module: 'menu-cache',
+    purpose: 'Reuse the InventoryAllow helper Effect and Attribute results only for an unchanged helper appearance snapshot',
+    dependencies: Object.freeze(['InventoryAllow helper character', 'Character.IsPlayer', 'Item.Property', 'Item.Asset']),
+  }),
+  PoseRefresh: Object.freeze({
+    module: 'menu-cache',
+    purpose: 'Reuse the InventoryAllow helper pose mappings only for an unchanged helper appearance and pose input snapshot',
+    dependencies: Object.freeze(['InventoryAllow helper character', 'Character.ActivePose', 'Character.PoseMapping', 'Item.Property', 'Item.Asset', 'PoseRecord', 'PoseFemale3DCG']),
+  }),
   DialogInventoryBuild: Object.freeze({
     module: 'warmup',
     purpose: 'Observe built inventory dialogs and queue bounded idle warming of likely preview images',

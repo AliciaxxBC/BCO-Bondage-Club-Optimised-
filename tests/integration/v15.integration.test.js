@@ -5,7 +5,7 @@
  * (JSDOM + official Mod SDK v1.2.0). This is a simulation, not the live game.
  *
  * Coverage:
- * - 7 modules / 16 hooks, no production `warmup` module or DialogInventoryBuild hook.
+ * - 7 modules / 18 hooks, no production `warmup` module or DialogInventoryBuild hook.
  * - DialogInventoryBuild does no preview-path, hidden-check, image or idle work.
  * - Appearance equip call order through the real R135 sequence
  *   (InventoryAllow -> InventoryReplaceAppearance/CharacterLoadEffect/
@@ -113,6 +113,8 @@ const FAST_PATH_TARGETS = [
   'AssetGetAllAppearanceForCharacter',
   'DialogInventorySort',
   'InventoryReplaceAppearance',
+  'CharacterLoadEffect',
+  'PoseRefresh',
   'fragmentText',
   'GetWrapTextSize',
   'ServerSendQueueProcess',
@@ -156,6 +158,10 @@ function exerciseFastPathTargets(sim) {
   win.InventoryReplaceAppearance(helper, items);
   win.InventoryReplaceAppearance(helper, items);
   const helperBuilt = helper.Appearance.some((item) => item.Asset.Name === 'HairDefault');
+  win.CharacterLoadEffect(helper);
+  win.CharacterLoadEffect(helper);
+  win.PoseRefresh(helper);
+  win.PoseRefresh(helper);
 
   sim.setMainCanvasFont('12px Arial');
   const wrapText = 'hello world this is a wrapped chat line for the external hook test';
@@ -175,11 +181,11 @@ function exerciseFastPathTargets(sim) {
 }
 
 describe('BCO v1.5.1 - startup, hooks and production warm-up removal', () => {
-  it('starts 7/7 modules with 16 hooks, one registration, no patches and no warmup module', async () => {
+  it('starts 7/7 modules with 18 hooks, one registration, no patches and no warmup module', async () => {
     const sim = track(await bootSim());
     const { window: win } = sim;
-    expect(win.BCO.version).toBe('1.6.1');
-    expect(BCO_VERSION).toBe('1.6.1');
+    expect(win.BCO.version).toBe('1.7.0');
+    expect(BCO_VERSION).toBe('1.7.0');
     const diag = win.BCO.getDiagnostics();
     expect(diag.modules.map((m) => m.id)).toEqual([
       'chat-retention',
@@ -192,8 +198,11 @@ describe('BCO v1.5.1 - startup, hooks and production warm-up removal', () => {
     ]);
     expect(diag.modules.filter((m) => m.status !== 'active')).toEqual([]);
     expect(diag.modules.find((m) => m.id === 'warmup')).toBeUndefined();
-    expect(diag.hooks).toHaveLength(16);
+    expect(diag.hooks).toHaveLength(18);
     expect(diag.hooks.find((hook) => hook.target === 'DialogInventoryBuild')).toBeUndefined();
+    const byTarget = Object.fromEntries(diag.hooks.map((hook) => [hook.target, hook]));
+    expect(byTarget.CharacterLoadEffect).toMatchObject({ module: 'menu-cache', priority: 0 });
+    expect(byTarget.PoseRefresh).toMatchObject({ module: 'menu-cache', priority: 0 });
 
     expect(win.bcModSdk.getModsInfo().filter((mod) => mod.name === 'BCO')).toHaveLength(1);
     for (const info of win.bcModSdk.getPatchingInfo().values()) {
@@ -216,6 +225,7 @@ describe('BCO v1.5.1 - startup, hooks and production warm-up removal', () => {
     ]);
     expect(cacheSnapshot(diag, 'rendering-text.wrap')).toBeTruthy();
     expect(cacheSnapshot(diag, 'menu-cache.appearance')).toBeTruthy();
+    expect(cacheSnapshot(diag, 'menu-cache.helperDerived')).toBeTruthy();
     expect(cacheSnapshot(diag, 'image-warm.images')).toBeNull();
     expect(sim.moduleStats('warmup')).toBeNull();
     expect(bcoErrors(sim)).toEqual([]);
@@ -294,15 +304,40 @@ describe('BCO v1.5 - item application call order and fast paths', () => {
     ]);
     let menuStats = sim.moduleStats('menu-cache');
     expect(menuStats.replaceAppearance).toMatchObject({ fastPathHits: 0, baseCalls: 1 });
+    expect(menuStats.helperDerived).toMatchObject({
+      effect: { fastPathHits: 0, baseCalls: 1 },
+      pose: { fastPathHits: 0, baseCalls: 1 },
+    });
 
     // Repeated check for the same group: fresh filtered input with the same
-    // item references hits the snapshot; game-owned effect/pose refresh still runs.
+    // item references hits the helper snapshot and both helper derived-state
+    // caches; InventoryDisallow and prerequisite checks still run.
     sim.clearCallOrder();
     expect(win.InventoryAllow(win.Player, clothB)).toBe(true);
     order = sim.callOrder();
-    expect(order).toEqual(['InventoryDisallow', 'CharacterLoadEffect', 'PoseRefresh']);
+    expect(order).toEqual(['InventoryDisallow']);
     menuStats = sim.moduleStats('menu-cache');
     expect(menuStats.replaceAppearance).toMatchObject({ fastPathHits: 1, baseCalls: 1 });
+    expect(menuStats.helperDerived).toMatchObject({
+      effect: { fastPathHits: 1, baseCalls: 1 },
+      pose: { fastPathHits: 1, baseCalls: 1 },
+    });
+    const helper = win.CharacterLoadSimple('InventoryAllow');
+    const reference = {
+      Appearance: helper.Appearance,
+      IsPlayer: () => false,
+      ActivePoseMapping: { BodyLower: 'BaseLower', BodyUpper: 'BaseUpper' },
+      get ActivePose() {
+        return Object.values(this.ActivePoseMapping);
+      },
+      PoseMapping: {},
+    };
+    sim.fn.CharacterLoadEffect(reference);
+    sim.fn.PoseRefresh(reference);
+    expect(helper.Effect).toEqual(reference.Effect);
+    expect(helper.Attribute).toEqual(reference.Attribute);
+    expect(helper.PoseMapping).toEqual(reference.PoseMapping);
+    expect(helper.AllowedActivePoseMapping).toEqual(reference.AllowedActivePoseMapping);
 
     // Equip click sequence from R135 Appearance.js:1541-1563.
     sim.clearCallOrder();
@@ -382,6 +417,9 @@ describe('BCO v1.5 - item application call order and fast paths', () => {
     win.DialogInventory = [{ SortOrder: 123 }, { SortOrder: 456 }];
     expect(() => win.DialogInventorySort()).toThrow(TypeError);
     expect(() => win.InventoryReplaceAppearance(win.CharacterLoadSimple('InventoryAllow'), null)).toThrow();
+    expect(() => win.CharacterLoadEffect(null)).toThrow(TypeError);
+    expect(() => win.PoseRefresh(null)).toThrow(TypeError);
+    expect(sim.diagnostics().diagnostics.counters['hooks.errors'] ?? 0).toBe(0);
     expect(bcoErrors(sim)).toEqual([]);
   });
 });
@@ -511,7 +549,7 @@ describe('BCO v1.5.1 - lifecycle, cleanup and traffic preservation', () => {
     const second = await sim.waitForBco();
     expect(second).toBeTruthy();
     expect(second.status).toBe('active');
-    expect(second.getDiagnostics().hooks).toHaveLength(16);
+    expect(second.getDiagnostics().hooks).toHaveLength(18);
     expect(second.getDiagnostics().modules).toHaveLength(7);
     expect(second.getDiagnostics().modules.every((mod) => mod.status === 'active')).toBe(true);
     expect(bcoErrors(sim)).toEqual([]);
@@ -523,7 +561,7 @@ describe('BCO v1.5.1 - lifecycle, cleanup and traffic preservation', () => {
     const diag = win.BCO.getDiagnostics();
     expect(diag.modules).toHaveLength(7);
     expect(diag.modules.filter((m) => m.status !== 'active')).toEqual([]);
-    expect(diag.hooks.length).toBeLessThan(16);
+    expect(diag.hooks.length).toBeLessThan(18);
     expect(diag.diagnostics.counters['hooks.skipped']).toBeGreaterThan(0);
     expect(bcoErrors(sim)).toEqual([]);
     expect(sim.capture.windowErrors).toEqual([]);

@@ -37,7 +37,7 @@ Required userscript metadata from `scripts/build.mjs`/`scripts/verify-dist.mjs`:
 Update with accurate final values:
 - `AI/CURRENT-STATE.md` (version, artifact bytes/hash, test counts, benchmark summary, commit reference),
 - `PROGRESS.md` (release history),
-- `README.md`, `QUICKSTART.md`, `ARCHITECTURE-MAP.md`, `docs/INTEGRATION-CONTRACT.md`, current contract (`docs/V16-CONTRACT.md`),
+- `README.md`, `QUICKSTART.md`, `ARCHITECTURE-MAP.md`, `docs/INTEGRATION-CONTRACT.md`, current contract (`docs/V17-CONTRACT.md`; earlier contracts are historical),
 - affected `AI/` maps, skills, workflows,
 - `benchmarks/methodology.md` and the new versioned final benchmark reports (do not overwrite historical reports),
 - `AI/TASK-HANDOFF.md` cleared when complete.
@@ -51,6 +51,7 @@ node scripts/build.mjs
 npm run check                 # build + full Vitest + verify-dist
 node scripts/verify-dist.mjs
 node scripts/check-ai-infra.js
+BCO_V17_VARIANTS='plain=none;v1.6.1=git:f75b40f;candidate=file:dist/bco.user.js' BCO_V17_SAMPLES=12 BCO_V17_FRAMES=120 BCO_V17_OUT=benchmarks/v1.7-live-raw.json node scripts/benchmark-live-v17.mjs
 BCO_V161_VARIANTS='plain=none;v1.6.0=git:633fee1;candidate=file:dist/bco.user.js' BCO_V161_CHAT_SAMPLES=24 BCO_V161_WRAP_ROUNDS=8 BCO_V161_ACTION_SAMPLES=12 BCO_V161_GAP_MS=250 BCO_V161_OUT=benchmarks/v1.6.1-live-raw.json node scripts/benchmark-live-v161.mjs
 node scripts/benchmark-v15.mjs
 ```

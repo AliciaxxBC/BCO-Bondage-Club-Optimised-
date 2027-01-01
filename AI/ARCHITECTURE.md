@@ -59,14 +59,14 @@ Shared services (`src/shared/`):
 | `rendering-text` | `src/optimisations/rendering/text-wrap.js` | `fragmentText` (0), `GetWrapTextSize` (0) | Two bounded nested-Map caches (2,048 entries each), cache-manager ids `rendering-text.wrap` and `rendering-text.wrapSize` |
 | `runtime` | `src/optimisations/runtime/` | `ServerSendQueueProcess` (-10000) | None |
 | `networking` | `src/optimisations/networking/` | `ServerSend` (0), `ChatRoomMessage` (0), `ServerConnect` (0), `ServerDisconnect` (0), `ServerReconnecting` (0) | Bounded 32-entry pending chat list with lazy TTL for emitted entries |
-| `menu-cache` | `src/optimisations/menus/` | `AssetGetAllAppearanceForCharacter` (0), `DialogInventorySort` (0), `InventoryReplaceAppearance` (0) | 16-entry LRU appearance map (`scope: room`), WeakMap helper snapshots (`scope: session`), one reused collator |
+| `menu-cache` | `src/optimisations/menus/` | `AssetGetAllAppearanceForCharacter` (0), `DialogInventorySort` (0), `InventoryReplaceAppearance` (0), `CharacterLoadEffect` (0), `PoseRefresh` (0) | 16-entry LRU appearance map (`scope: room`), WeakMap helper snapshots (`scope: session`), one reused collator, helper derived-state snapshot (`menu-cache.helperDerived`, `scope: session`) |
 | `menu-preload` | `src/optimisations/preload/` | None | Fixed 11-entry prefetch queue, one idle/timeout handle |
 
-Total in production: **7 modules, 16 SDK hooks**. `src/core/hooks.js` owns the authoritative policy table; it also retains a policy entry for the optional disabled `DialogInventoryBuild` warm-up hook. `ChatRoomChatInputChangeHandler` is not hooked in v1.6.1; R135 runs its synchronous handler directly.
+Total in production: **7 modules, 18 SDK hooks**. `src/core/hooks.js` owns the authoritative policy table; it also retains a policy entry for the optional disabled `DialogInventoryBuild` warm-up hook. `ChatRoomChatInputChangeHandler` is not hooked since v1.6.1; R135 runs its synchronous handler directly.
 
 ### Fast-path compatibility gate
 
-Six hooks may skip `next(args)`: `fragmentText` cache hit, `GetWrapTextSize` cache hit, `ServerSendQueueProcess` empty-queue skip, `AssetGetAllAppearanceForCharacter` cache hit, `DialogInventorySort` fast sort, and `InventoryReplaceAppearance` helper fast path.
+Eight hooks may skip `next(args)`: `fragmentText` cache hit, `GetWrapTextSize` cache hit, `ServerSendQueueProcess` empty-queue skip, `AssetGetAllAppearanceForCharacter` cache hit, `DialogInventorySort` fast sort, `InventoryReplaceAppearance` helper fast path, `CharacterLoadEffect` helper snapshot hit, and `PoseRefresh` helper snapshot hit.
 
 Each controller receives `ctx.compat`. Before skipping, it calls `compat.isTargetExclusive(target)`:
 
@@ -87,7 +87,11 @@ R135 Appearance equip click (`Screens/Character/Appearance/Appearance.js:1541-15
 
 `InventoryAllow` → `InventoryDisallow` (`InventoryReplaceAppearance`, `CharacterLoadEffect`, `PoseRefresh`) → `CharacterAppearanceSetItem` → `CharacterRefresh` → `DialogInventoryBuild` → `AppearancePreviewBuild` → `AppearanceMenuBuild`.
 
-BCO does **not** hook `DialogInventoryBuild`. That function runs the base game implementation, which calls `DialogInventorySort` (a gated BCO fast path); BCO schedules no preview selection, preview path lookup, hidden-item check, image request or idle callback from it or from input events. The only main-thread BCO work on the equip path is the narrow `InventoryReplaceAppearance` helper snapshot, the reused-comparator sort and the single-pass appearance map cache. `CharacterRefresh` is required base work: BCO does not hook or duplicate it (one base call per ordinary item action in the v1.6.1 headless probe).
+BCO does **not** hook `DialogInventoryBuild`. That function runs the base game implementation, which calls `DialogInventorySort` (a gated BCO fast path); BCO schedules no preview selection, preview path lookup, hidden-item check, image request or idle callback from it or from input events. The only main-thread BCO work on the equip path is the narrow `InventoryReplaceAppearance` helper snapshot, the helper derived-state cache for `InventoryAllow` (`CharacterLoadEffect`/`PoseRefresh`), the reused-comparator sort and the single-pass appearance map cache. `CharacterRefresh` is required base work: BCO does not hook or duplicate it (one base call per ordinary item action in the v1.6.1 headless probe).
+
+### Helper derived-state cache (v1.7.0)
+
+R135 `InventoryDisallow` reuses one shared `CharacterLoadSimple("InventoryAllow")` helper and, after `InventoryReplaceAppearance`, calls `CharacterLoadEffect(helper)` and `PoseRefresh(helper)` for each prerequisite check. `src/optimisations/menus/helper-derived-cache.js` caches those two results only for that helper. A snapshot is stored only after a successful base call with clean inputs and is used only when every base input matches: helper appearance items/assets, effective effect/attribute arrays, `AllowActivePose`/`SetPose`, `ActivePose`, pose input validity, `PoseRecord` entries, the full `PoseFemale3DCG` category sequence and previous `PoseMapping` fallback values where the previous result depended on them. `CharacterLoadEffect` also preserves the non-player `_BlindLevel` reset; `PoseRefresh` delegates whenever current `PoseMapping.BodyHands` is truthy so the base legacy-key deletion side effect is kept. Hits assign fresh arrays/objects so caller mutation cannot poison snapshots. Both hooks delegate immediately for non-helper characters, are gated by `ctx.compat.isTargetExclusive(target)`, propagate base/addon errors and drop their snapshot on error or `clear()`/`dispose()`. The controller registers provider `menu-cache.helperDerived` (`appearance`, priority HOT/3, scope `session`); estimated bytes include the pose catalog. See [`../docs/V17-CONTRACT.md`](../docs/V17-CONTRACT.md).
 
 ### Optional disabled warm-up experiment
 
@@ -97,11 +101,11 @@ BCO does **not** hook `DialogInventoryBuild`. That function runs the base game i
 
 `BCO.dispose()`: registry disposes modules in reverse order, runs `onDispose` cleanups, removes hooks, disposes cache manager, disposes compat gate, calls `api.unload()`, clears `__BCO_LOADED__`, marks status `disposed`. No production module has warm-up listeners or idle handles. The optional scheduler removes passive listeners and cancels its handle if it were ever registered.
 
-`memory` on real room leave (`ChatRoomData == null`): clears R135 memo caches (`DrawingGetTextSize`, `RectFitIntoRect`, `ExtendedItemRequirementCheckMessageMemo` when safe) and calls `cacheManager.clearRoomScoped()` (in production this clears `menu-cache.appearance`; `image-warm.images` would only exist if the optional warm-up module were registered). Session caches and game caches stay.
+`memory` on real room leave (`ChatRoomData == null`): clears R135 memo caches (`DrawingGetTextSize`, `RectFitIntoRect`, `ExtendedItemRequirementCheckMessageMemo` when safe) and calls `cacheManager.clearRoomScoped()` (in production this clears `menu-cache.appearance`; `image-warm.images` would only exist if the optional warm-up module were registered). Session caches, including `menu-cache.helperDerived`, and game caches stay.
 
 ## Cache manager
 
-`createCacheManager({ win, now, budgetBytes, categoryBudgets, evictTargetRatio })` registers providers with `{ id, category, priority, scope, getStats, trimTo, clear }` and returns a handle with `report(bytes, entries?)` and `unregister()`. Categories: `menu`, `appearance`, `text`, `images`, `warmup`. It owns no data. Totals are rough estimates; eviction runs only over budget, lowest priority then oldest report then largest, down to 90% of budget. `BCO.getDiagnostics().caches` exposes the snapshot; `compat` exposes `{ available, checkedAt, externalTargets }`.
+`createCacheManager({ win, now, budgetBytes, categoryBudgets, evictTargetRatio })` registers providers with `{ id, category, priority, scope, getStats, trimTo, clear }` and returns a handle with `report(bytes, entries?)` and `unregister()`. Production providers in v1.7.0: `rendering-text.wrap`, `rendering-text.wrapSize`, `menu-cache.appearance`, `menu-cache.replaceAppearance` and `menu-cache.helperDerived`. Categories: `menu`, `appearance`, `text`, `images`, `warmup`. It owns no data. Totals are rough estimates; eviction runs only over budget, lowest priority then oldest report then largest, down to 90% of budget. `BCO.getDiagnostics().caches` exposes the snapshot; `compat` exposes `{ available, checkedAt, externalTargets }`.
 
 ## Adding a module
 

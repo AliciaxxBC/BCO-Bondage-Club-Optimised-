@@ -1,4 +1,4 @@
-# BCO Architecture Map (v1.6.1)
+# BCO Architecture Map (v1.7.0)
 
 This is the compact map of how the pieces connect. The maintained detailed description is [`AI/ARCHITECTURE.md`](AI/ARCHITECTURE.md); module optimisations and invalidation are in [`AI/OPTIMISATION-MAP.md`](AI/OPTIMISATION-MAP.md), and the module/context contract is in [`docs/INTEGRATION-CONTRACT.md`](docs/INTEGRATION-CONTRACT.md).
 
@@ -31,7 +31,7 @@ flowchart TD
   Mods --> RendText["rendering-text"] --> T4["fragmentText, GetWrapTextSize"]
   Mods --> Runtime["runtime"] --> T5["ServerSendQueueProcess(-10000)"]
   Mods --> Net["networking"] --> T6["ServerSend, ChatRoomMessage, ServerConnect/Disconnect/Reconnecting"]
-  Mods --> Menu["menu-cache"] --> T7["AssetGetAllAppearanceForCharacter, DialogInventorySort, InventoryReplaceAppearance"]
+  Mods --> Menu["menu-cache"] --> T7["AssetGetAllAppearanceForCharacter, DialogInventorySort, InventoryReplaceAppearance, CharacterLoadEffect, PoseRefresh (helper cache)"]
   Mods --> Preload["menu-preload"] --> T8["11 TextPrefetch/TextPrefetchFile targets (no hooks)"]
 ```
 
@@ -43,8 +43,8 @@ The optional `warmup`/`images`/`warmup-scheduler` source is **not imported** in 
 2. Bootstrap checks duplicate load (`__BCO_LOADED__`), resolves `window.bcModSdk` v1.2.0 (`apiVersion === 1`), waits for core game functions, registers mod `BCO` once with `registerMod` (never `allowReplace`).
 3. Core creates diagnostics, cache manager, addon compatibility gate and hook manager (`lightHooks: true` in production), then creates the registry with `{ win, api, diagnostics, hookManager, now, caches, compat }`. Modules init in fixed order: `chat-retention`, `memory`, `rendering-text`, `runtime`, `networking`, `menu-cache`, `menu-preload`.
 4. `ctx.hook` checks the target exists, registers through `api.hookFunction` only and lets base/addon errors propagate. Production uses the light hook adapter: each callback isolates its own BCO work errors and calls `next(args)` once or takes a compat-gated fast path; the default defensive adapter (central isolation/disable/report) remains for generic callbacks/tests. Missing targets are skipped. One owner per target is enforced by `HOOK_POLICIES` (the table also retains an entry for the optional disabled `DialogInventoryBuild` warm-up hook).
-5. Active modules' `publicApi` functions merge into frozen `window.BCO` (`version`, live `status`, `dispose()`, `getDiagnostics()`). Startup logs one line: `[BCO] v1.6.1 active: 7/7 modules.`
-6. `BCO.dispose()` disposes modules (reverse order), runs cleanups, removes hooks, disposes cache manager and compat gate, calls `api.unload()`, clears `__BCO_LOADED__`. `memory` clears game memo caches and room-scoped BCO caches only after a real room leave (`ChatRoomData == null`); in production `clearRoomScoped()` clears `menu-cache.appearance`.
+5. Active modules' `publicApi` functions merge into frozen `window.BCO` (`version`, live `status`, `dispose()`, `getDiagnostics()`). Startup logs one line: `[BCO] v1.7.0 active: 7/7 modules.`
+6. `BCO.dispose()` disposes modules (reverse order), runs cleanups, removes hooks, disposes cache manager and compat gate, calls `api.unload()`, clears `__BCO_LOADED__`. `memory` clears game memo caches and room-scoped BCO caches only after a real room leave (`ChatRoomData == null`); in production `clearRoomScoped()` clears `menu-cache.appearance`; session caches including `menu-cache.helperDerived` stay.
 
 ## Core and shared files
 
@@ -62,7 +62,7 @@ The optional `warmup`/`images`/`warmup-scheduler` source is **not imported** in 
 | `src/shared/warmup-scheduler.js` | Optional disabled experiment: bounded idle scheduler; not imported in production |
 | `src/shared/server-queue.js` | Read-only queue reader for runtime/networking |
 
-## Modules and hooks (7 modules, 16 hooks)
+## Modules and hooks (7 modules, 18 hooks)
 
 | Module | Source | Hooks (priority) | Non-hook resources |
 | --- | --- | --- | --- |
@@ -71,10 +71,10 @@ The optional `warmup`/`images`/`warmup-scheduler` source is **not imported** in 
 | `rendering-text` | `src/optimisations/rendering/text-wrap.js` | `fragmentText` (0), `GetWrapTextSize` (0) | Two 2,048-entry caches; compat-gated; ids `rendering-text.wrap`, `rendering-text.wrapSize` |
 | `runtime` | `src/optimisations/runtime/server-queue.js` | `ServerSendQueueProcess` (-10000) | Empty-queue skip; compat-gated |
 | `networking` | `src/optimisations/networking/` | `ServerSend`, `ChatRoomMessage`, `ServerConnect`, `ServerDisconnect`, `ServerReconnecting` (0) | 32-entry pending list with lazy TTL for emitted entries; echo monitor skips reads when pending is empty |
-| `menu-cache` | `src/optimisations/menus/` | `AssetGetAllAppearanceForCharacter`, `DialogInventorySort`, `InventoryReplaceAppearance` (0) | 16-entry LRU (`scope: room`), WeakMap snapshots (`scope: session`), one bound collator; all compat-gated |
+| `menu-cache` | `src/optimisations/menus/` | `AssetGetAllAppearanceForCharacter`, `DialogInventorySort`, `InventoryReplaceAppearance`, `CharacterLoadEffect`, `PoseRefresh` (0) | 16-entry LRU (`scope: room`), WeakMap helper snapshots (`scope: session`), one bound collator, helper derived-state snapshot (`menu-cache.helperDerived`, `scope: session`); all compat-gated |
 | `menu-preload` | `src/optimisations/preload/` | None | Fixed 11-entry prefetch queue, one idle/timeout handle |
 
-Six hooks can skip `next(args)`: `fragmentText`, `GetWrapTextSize`, `ServerSendQueueProcess`, `AssetGetAllAppearanceForCharacter`, `DialogInventorySort` and `InventoryReplaceAppearance`. Each calls `ctx.compat.isTargetExclusive(target)` first. When an external addon hook or patch exists (or metadata is unavailable), BCO delegates `next(args)` once. All other hooks always call `next(args)`. `ChatRoomChatInputChangeHandler` has no BCO hook since v1.6.1; R135 runs it synchronously for every input event.
+Eight hooks can skip `next(args)`: `fragmentText`, `GetWrapTextSize`, `ServerSendQueueProcess`, `AssetGetAllAppearanceForCharacter`, `DialogInventorySort`, `InventoryReplaceAppearance`, `CharacterLoadEffect` and `PoseRefresh`. Each calls `ctx.compat.isTargetExclusive(target)` first. When an external addon hook or patch exists (or metadata is unavailable), BCO delegates `next(args)` once. All other hooks always call `next(args)`. `ChatRoomChatInputChangeHandler` has no BCO hook since v1.6.1; R135 runs it synchronously for every input event.
 
 **Not registered in production:** `warmup` (`src/optimisations/warmup/`, `src/optimisations/images/`) would hook `DialogInventoryBuild` and use `warmup-scheduler.js`. It is kept as an optional disabled experiment; no production preview warm-up exists since v1.5.1.
 
@@ -82,7 +82,7 @@ Six hooks can skip `next(args)`: `fragmentText`, `GetWrapTextSize`, `ServerSendQ
 
 R135 Appearance equip click runs `InventoryAllow` → `InventoryDisallow` (`InventoryReplaceAppearance`, `CharacterLoadEffect`, `PoseRefresh`) → `CharacterAppearanceSetItem` → `CharacterRefresh` → `DialogInventoryBuild` → `AppearancePreviewBuild` → `AppearanceMenuBuild`.
 
-BCO does **not** hook `DialogInventoryBuild`. The base game builds the dialog and calls `DialogInventorySort`, which is a gated BCO fast path. No preview path lookup, hidden-item check, image request, idle callback or input listener runs from BCO on this path. `InventoryReplaceAppearance` keeps its narrow `InventoryAllow` helper snapshot and the appearance-map cache returns fresh Map/arrays on hits.
+BCO does **not** hook `DialogInventoryBuild`. The base game builds the dialog and calls `DialogInventorySort`, which is a gated BCO fast path. No preview path lookup, hidden-item check, image request, idle callback or input listener runs from BCO on this path. `InventoryReplaceAppearance` keeps its narrow `InventoryAllow` helper snapshot, `CharacterLoadEffect` and `PoseRefresh` reuse that shared helper's derived state only when every input still matches, and the appearance-map cache returns fresh Map/arrays on hits. `CharacterRefresh` is not hooked or skipped. Helper cache details: [`docs/V17-CONTRACT.md`](docs/V17-CONTRACT.md).
 
 Background preview loads through R135 `ImageCache` can mark characters wearing the asset `MustDraw = true` (`ImageCache._refreshCharactersForImage`). That redraw cost is why production preview warm-up was removed.
 
@@ -93,4 +93,4 @@ Background preview loads through R135 `ImageCache` can mark characters wearing t
 - Module map, invalidation and tests: [`AI/OPTIMISATION-MAP.md`](AI/OPTIMISATION-MAP.md)
 - Compatibility matrix: [`AI/HOOK-COMPATIBILITY.md`](AI/HOOK-COMPATIBILITY.md)
 - Performance/cache/design decisions: [`AI/PERFORMANCE-RULES.md`](AI/PERFORMANCE-RULES.md), [`AI/DECISIONS/README.md`](AI/DECISIONS/README.md)
-- Current design record: [`docs/V16-CONTRACT.md`](docs/V16-CONTRACT.md); earlier [`docs/V15-CONTRACT.md`](docs/V15-CONTRACT.md); module API: [`docs/INTEGRATION-CONTRACT.md`](docs/INTEGRATION-CONTRACT.md)
+- Current design record: [`docs/V17-CONTRACT.md`](docs/V17-CONTRACT.md); earlier [`docs/V16-CONTRACT.md`](docs/V16-CONTRACT.md) and [`docs/V15-CONTRACT.md`](docs/V15-CONTRACT.md); module API: [`docs/INTEGRATION-CONTRACT.md`](docs/INTEGRATION-CONTRACT.md)

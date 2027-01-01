@@ -4,7 +4,7 @@ Use a checkpoint for substantial multi-step tasks so work survives interruption.
 
 ## Current checkpoint
 
-None active. See [`CURRENT-STATE.md`](CURRENT-STATE.md) for the verified v1.6.1 snapshot and [`../PROGRESS.md`](../PROGRESS.md) for release history, including the v1.6.1 input-hook removal, light production hooks and v1.6.0 comparison.
+None active. See [`CURRENT-STATE.md`](CURRENT-STATE.md) for the v1.7.0 snapshot and [`../PROGRESS.md`](../PROGRESS.md) for release history. v1.7.0 adds the gated helper derived-state cache (`CharacterLoadEffect`, `PoseRefresh` for the `InventoryAllow` helper only; 7 modules / 18 hooks; 43 test files). Final benchmark: [`../benchmarks/v1.7-live-results.md`](../benchmarks/v1.7-live-results.md); chat/action regression check: [`../benchmarks/v1.7-regression-results.md`](../benchmarks/v1.7-regression-results.md). Released on `main`; live logged-in gameplay, real desktop interaction and real addon installs remain **NOT TESTED**.
 
 ## Template
 

@@ -128,6 +128,8 @@ describe('BCO built userscript - registration and SDK integration', () => {
       'AssetGetAllAppearanceForCharacter',
       'DialogInventorySort',
       'InventoryReplaceAppearance',
+      'CharacterLoadEffect',
+      'PoseRefresh',
     ];
     for (const target of hookedTargets) {
       const info = patching.get(target);

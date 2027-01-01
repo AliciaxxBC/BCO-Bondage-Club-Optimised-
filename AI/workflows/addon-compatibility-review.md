@@ -26,7 +26,7 @@ Use `src/core/hooks.js` (`HOOK_POLICIES`) and the table in `AI/HOOK-COMPATIBILIT
 Known source-inspected facts live in `docs/INTEGRATION-CONTRACT.md` (CRABS, BCX). Update that file when a new fact is established.
 
 - Check whether the addon hooks any BCO target or any game function inside a skipped fast-path region.
-- Pay special attention to: `AssetGetAllAppearanceForCharacter`, `DialogInventorySort`, `InventoryReplaceAppearance`, `DialogInventoryBuild`, `fragmentText`, `GetWrapTextSize`, `ServerSendQueueProcess`, `CharacterRefresh`, `InventoryWear`, `InventoryRemove`, `DrawGetImage`, `DrawImageCache.get`.
+- Pay special attention to: `AssetGetAllAppearanceForCharacter`, `DialogInventorySort`, `InventoryReplaceAppearance`, `CharacterLoadEffect`, `PoseRefresh`, `DialogInventoryBuild`, `fragmentText`, `GetWrapTextSize`, `ServerSendQueueProcess`, `CharacterRefresh`, `InventoryWear`, `InventoryRemove`, `DrawGetImage`, `DrawImageCache.get`. Since v1.7.0 `CharacterLoadEffect` and `PoseRefresh` are gated skip fast paths for the `InventoryAllow` helper only; an external hook on either target must make BCO delegate that target while the other target may still hit.
 - If an addon source is unavailable (for example BCTweaks unless verified), state **NOT TESTED** and do not claim compatibility.
 - Do not overwrite another addon's hooks, change priorities at runtime or register duplicate SDK hooks.
 

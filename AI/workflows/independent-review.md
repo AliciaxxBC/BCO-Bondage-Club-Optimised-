@@ -22,8 +22,8 @@ Check each with file/line evidence:
 2. Item-application responsiveness (look for new slowdowns hidden behind fast menus).
 3. CPU overhead and main-thread task duration.
 4. Memory bounds, estimates vs real memory, allocation pressure.
-5. Preview/image warm-up interference with interaction. Production v1.5.1 must register no `warmup` module, `DialogInventoryBuild` hook, warm-up listener or idle callback; if the optional disabled source is redesigned, check R135 `ImageCache` `MustDraw` redraws and interaction claims.
-6. Cache invalidation on inventory/appearance/asset/screen/room/addon/dispose changes.
+5. Preview/image warm-up interference with interaction. Production (since v1.5.1) must register no `warmup` module, `DialogInventoryBuild` hook, warm-up listener or idle callback; if the optional disabled source is redesigned, check R135 `ImageCache` `MustDraw` redraws and interaction claims.
+6. Cache invalidation on inventory/appearance/asset/screen/room/addon/dispose changes. For v1.7 check helper derived-state snapshots: only `InventoryAllow` hits, full input validation (including catalog category sequence and fallback dependencies), fresh outputs, invalid-pose/base-log preservation and no stale snapshot after base error or dispose.
 7. Addon compatibility: any fast path bypassing an external hook.
 8. Mod SDK hook chaining, priorities, `this`, args, return values, errors.
 9. Queue order, rate limits, duplicate sends.

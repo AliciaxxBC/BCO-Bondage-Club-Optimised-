@@ -18,7 +18,7 @@ Goal: implement a verified optimisation safely, with tests and evidence.
    - visuals, animations, sorting, previews, messages and protocol;
    - addon hooks: fast paths check the compat gate and delegate when an external hook/patch exists.
 4. No permanent timers, polling, always-on rAF loops, synchronous bursts, forced GC or dummy allocations.
-5. Production v1.5.1 has **no** preview warm-up: do not import/register the optional `warmup` module without live evidence that interaction improves and a design that avoids R135 `ImageCache` `MustDraw` redraws. If the optional disabled warm-up source is ever redesigned: use `createWarmupScheduler`; request-only hook; bounded idle slices (2–4 ms target); adaptive selection batches; pause for interaction/busy/no-idle; clear the callback on timeout/no-idle without a retry and re-arm only on a fresh `schedule()`; cancel stale work; event-driven image completion; use game cache only.
+5. Production has **no** preview warm-up since v1.5.1: do not import/register the optional `warmup` module without live evidence that interaction improves and a design that avoids R135 `ImageCache` `MustDraw` redraws. If the optional disabled warm-up source is ever redesigned: use `createWarmupScheduler`; request-only hook; bounded idle slices (2–4 ms target); adaptive selection batches; pause for interaction/busy/no-idle; clear the callback on timeout/no-idle without a retry and re-arm only on a fresh `schedule()`; cancel stale work; event-driven image completion; use game cache only.
 6. For caches: cheap hit path, bounded size, correct invalidation, copy-on-return where required, fallback on uncertainty. Remove or narrow any cache that costs more than it saves.
 7. For fast paths: single-pass validation where possible without weakening checks; compat gate first.
 8. Keep diagnostics/stat keys bounded and useful. Update `getStats()` deliberately; document changed keys.
@@ -39,7 +39,7 @@ Goal: implement a verified optimisation safely, with tests and evidence.
 4. Full `npm run check` before release.
 5. Relevant benchmarks on the final build:
    - synthetic: `node scripts/benchmark-v15.mjs`;
-   - live page: `BCO_V14_GIT_REF=cf895db BCO_V15_LIVE_OUT=benchmarks/v1.5.1-live-raw.json node scripts/benchmark-live-v15.mjs` (or the verified previous release ref for a later version);
+   - live page (v1.7 focused helper cache): `BCO_V17_VARIANTS='plain=none;v1.6.1=git:f75b40f;candidate=file:dist/bco.user.js' BCO_V17_SAMPLES=12 BCO_V17_FRAMES=120 BCO_V17_OUT=benchmarks/v1.7-live-raw.json node scripts/benchmark-live-v17.mjs` (or the current focused/chat-action harness for the version being changed);
    - proxies: `npm run benchmark:browser`, `node --expose-gc scripts/benchmark.mjs`.
 6. Record only observed results with environment and evidence level. If something was not observed, write **NOT TESTED**.
 

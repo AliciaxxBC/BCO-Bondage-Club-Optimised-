@@ -2,7 +2,7 @@ BCO — AI ORIENTATION POINTER
 
 The maintained entry point is AGENTS.md. Start with:
   AI/CURRENT-STATE.md   verified version, artifact, tests and benchmark snapshot
-  AI/ARCHITECTURE.md    bootstrap, core services, modules, hooks, warm-up flow
+  AI/ARCHITECTURE.md    bootstrap, core services, modules, hooks, helper cache
   AI/OPTIMISATION-MAP.md  what each module optimises, invalidates and tests
   AI/HOOK-COMPATIBILITY.md  SDK facts, hook table, addon compatibility matrix
   AI/PERFORMANCE-RULES.md   CPU, warm-up, cache, networking and evidence rules
@@ -10,11 +10,12 @@ The maintained entry point is AGENTS.md. Start with:
   AI/DECISIONS/README.md  durable design decisions
   AI/TASK-HANDOFF.md    short checkpoint for interrupted work (none active)
   AI/workflows/         9 task, bug, performance, compat, benchmark, audit, release, handoff workflows
-  .agents/skills/       8 on-demand specialist skills (SKILL.md)
+  .agents/skills/       10 on-demand specialist skills (SKILL.md)
   scripts/check-ai-infra.js  validates files, links, paths, budgets and version facts
 
 Detailed release history is in PROGRESS.md. Benchmarks are in benchmarks/.
 Live numbers belong only in AI/CURRENT-STATE.md and the benchmark reports.
 
 Source, package.json and dist/bco.user.js win over every document.
-v1.6.1 removed the chat input hook (7 modules / 16 hooks) and uses the light production hook adapter with self-isolating callbacks. Live logged-in gameplay, real desktop interaction feel, real addon installs (CRABS/BCX/BCTweaks) and Violentmonkey installs are NOT TESTED.
+v1.7.0 is released on `main`: 7 modules / 18 SDK hooks, 43 test files. Final focused results are in `benchmarks/v1.7-live-results.md`; the chat/action regression check is in `benchmarks/v1.7-regression-results.md`.
+It adds gated helper-only `CharacterLoadEffect`/`PoseRefresh` caching (8 gated skip fast paths) and keeps the v1.6.1 vanilla chat input and light production hook adapter. Live logged-in gameplay, real desktop interaction feel, real addon installs (CRABS/BCX/BCTweaks) and Violentmonkey installs are NOT TESTED.

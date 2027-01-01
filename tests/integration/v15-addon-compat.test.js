@@ -39,6 +39,8 @@ function clothGroup(win) {
 const FAST_PATH_TARGETS = [
   'InventoryReplaceAppearance',
   'DialogInventorySort',
+  'CharacterLoadEffect',
+  'PoseRefresh',
   'fragmentText',
   'GetWrapTextSize',
   'ServerSendQueueProcess',
@@ -114,6 +116,10 @@ describe('BCO v1.5 - addon hooks are preserved on fast-path targets', () => {
     expect(count(log, 'base:InventoryReplaceAppearance')).toBeGreaterThan(0);
     expect(count(log, 'inner:DialogInventorySort')).toBeGreaterThan(0);
     expect(count(log, 'base:DialogInventorySort')).toBeGreaterThan(0);
+    expect(count(log, 'inner:CharacterLoadEffect')).toBeGreaterThan(0);
+    expect(count(log, 'base:CharacterLoadEffect')).toBeGreaterThan(0);
+    expect(count(log, 'inner:PoseRefresh')).toBeGreaterThan(0);
+    expect(count(log, 'base:PoseRefresh')).toBeGreaterThan(0);
     const orders = win.DialogInventory.map((item) => item.SortOrder);
     expect(orders).toEqual(
       [...orders].sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' })),
@@ -220,6 +226,56 @@ describe('BCO v1.5 - addon hooks are preserved on fast-path targets', () => {
     expect(sim.capture.error.filter((line) => line.includes('[BCO]'))).toEqual([]);
   });
 
+  it('delegates CharacterLoadEffect and PoseRefresh to external hooks and propagates their errors', async () => {
+    const sim = track(createSim());
+    const { window: win } = sim;
+    const ext = registerExternal(win, 'HelperAddon');
+    const effectError = new Error('external effect failure');
+    const poseError = new Error('external pose failure');
+    let effectCalls = 0;
+    let poseCalls = 0;
+    ext.hookFunction('CharacterLoadEffect', -10, () => {
+      effectCalls += 1;
+      throw effectError;
+    });
+    ext.hookFunction('PoseRefresh', -10, () => {
+      poseCalls += 1;
+      throw poseError;
+    });
+    sim.loadBco();
+    await sim.waitForBco();
+    expect(win.BCO.status).toBe('active');
+
+    const helper = win.CharacterLoadSimple('InventoryAllow');
+    expect(() => win.CharacterLoadEffect(helper)).toThrow(effectError);
+    expect(() => win.PoseRefresh(helper)).toThrow(poseError);
+    expect(effectCalls).toBe(1);
+    expect(poseCalls).toBe(1);
+
+    const diag = win.BCO.getDiagnostics();
+    expect(diag.hooks.find((record) => record.target === 'CharacterLoadEffect')).toMatchObject({
+      owner: 'BCO',
+      module: 'menu-cache',
+      lifecycle: 'active',
+    });
+    expect(diag.hooks.find((record) => record.target === 'PoseRefresh')).toMatchObject({
+      owner: 'BCO',
+      module: 'menu-cache',
+      lifecycle: 'active',
+    });
+    expect(diag.diagnostics.counters['hooks.errors'] ?? 0).toBe(0);
+    expect(sim.capture.error.filter((line) => line.includes('[BCO]'))).toEqual([]);
+  });
+
+  it('propagates base CharacterLoadEffect and PoseRefresh errors unchanged', async () => {
+    const sim = track(await bootSim());
+    const { window: win } = sim;
+    expect(() => win.CharacterLoadEffect(null)).toThrow(TypeError);
+    expect(() => win.PoseRefresh(null)).toThrow(TypeError);
+    expect(sim.diagnostics().diagnostics.counters['hooks.errors'] ?? 0).toBe(0);
+    expect(sim.capture.error.filter((line) => line.includes('[BCO]'))).toEqual([]);
+  });
+
   it('sees an external hook added after BCO after the lazy compatibility refresh interval', async () => {
     const sim = track(await bootSim());
     const { window: win } = sim;
@@ -294,6 +350,8 @@ describe('BCO v1.5 - fast paths still work with no external addon', () => {
     expect(menuStats.inventorySort.fastSorts).toBeGreaterThanOrEqual(1);
     expect(menuStats.inventorySort.delegated).toBe(0);
     expect(menuStats.replaceAppearance.fastPathHits).toBeGreaterThanOrEqual(1);
+    expect(menuStats.helperDerived.effect.fastPathHits).toBeGreaterThanOrEqual(1);
+    expect(menuStats.helperDerived.pose.fastPathHits).toBeGreaterThanOrEqual(1);
 
     // Appearance map cache hit returns a fresh Map without recomputing.
     const firstMap = win.AssetGetAllAppearanceForCharacter(win.Player);

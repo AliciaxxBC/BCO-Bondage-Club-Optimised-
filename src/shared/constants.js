@@ -4,7 +4,7 @@
  * This file is owned by the lead integrator. Modules may import it read-only.
  * `BCO_VERSION` must match package.json (scripts/build.mjs enforces this).
  */
-export const BCO_VERSION = '1.6.1';
+export const BCO_VERSION = '1.7.0';
 export const BCO_NAME = 'BCO';
 export const BCO_FULL_NAME = 'Bondage Club Optimised';
 export const BCO_REPOSITORY = 'https://github.com/AliciaxxBC/BCO-Bondage-Club-Optimised-';

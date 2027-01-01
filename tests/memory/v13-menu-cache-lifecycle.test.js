@@ -69,6 +69,14 @@ function createMenuWindow(overrides = {}) {
     ChatSearchGetSpace: () => 'Mixed',
     ServerPlayerIsInChatRoom: () => false,
     DialogInventory: [],
+    PoseRecord: {
+      BaseLower: { Name: 'BaseLower', Category: 'BodyLower' },
+      BaseUpper: { Name: 'BaseUpper', Category: 'BodyUpper' },
+    },
+    PoseFemale3DCG: [
+      { Name: 'BaseLower', Category: 'BodyLower' },
+      { Name: 'BaseUpper', Category: 'BodyUpper' },
+    ],
     ...overrides,
   };
 }
@@ -81,6 +89,50 @@ function createChar(overrides = {}) {
   };
 }
 
+function createDerivedHelper() {
+  return {
+    CharacterID: 'InventoryAllow',
+    Type: 'simple',
+    IsPlayer() {
+      return this.Type === 'player';
+    },
+    _Appearance: [],
+    get Appearance() {
+      return this._Appearance;
+    },
+    set Appearance(value) {
+      this._Appearance = value;
+    },
+    _BlindLevel: undefined,
+    Effect: [],
+    Attribute: [],
+    Tints: [],
+    ActivePoseMapping: { BodyLower: 'BaseLower', BodyUpper: 'BaseUpper' },
+    get ActivePose() {
+      return Object.values(this.ActivePoseMapping);
+    },
+    PoseMapping: { BodyLower: 'BaseLower', BodyUpper: 'BaseUpper' },
+    AllowedActivePoseMapping: {},
+  };
+}
+
+function createDerivedEffectBase() {
+  return vi.fn((C) => {
+    C._BlindLevel = undefined;
+    C.Effect = ['Tape'];
+    C.Attribute = ['Attached'];
+    return undefined;
+  });
+}
+
+function createDerivedPoseBase() {
+  return vi.fn((C) => {
+    C.AllowedActivePoseMapping = { BodyLower: ['BaseLower'], BodyUpper: ['BaseUpper'] };
+    C.PoseMapping = { BodyLower: 'BaseLower', BodyUpper: 'BaseUpper' };
+    return undefined;
+  });
+}
+
 function createMenuHarness(win, options = {}) {
   const env = createFakeCtx(win, options);
   const module = createMenuCacheModule();
@@ -89,7 +141,13 @@ function createMenuHarness(win, options = {}) {
 }
 
 const EXPECTED_STATS_SHAPE = {
-  hooks: { appearanceMap: false, inventorySort: false, replaceAppearance: false },
+  hooks: {
+    appearanceMap: false,
+    inventorySort: false,
+    replaceAppearance: false,
+    characterLoadEffect: false,
+    poseRefresh: false,
+  },
   appearance: {
     size: 0,
     limit: BCO_LIMITS.MENU_APPEARANCE_CACHE_ENTRIES,
@@ -101,6 +159,19 @@ const EXPECTED_STATS_SHAPE = {
   },
   inventorySort: { fastSorts: 0, delegated: 0 },
   replaceAppearance: { fastPathHits: 0, baseCalls: 0, estimatedBytes: 0 },
+  helperDerived: {
+    effect: { fastPathHits: 0, baseCalls: 0 },
+    pose: { fastPathHits: 0, baseCalls: 0 },
+    estimatedBytes: 0,
+  },
+};
+
+const ALL_HOOK_FLAGS = {
+  appearanceMap: true,
+  inventorySort: true,
+  replaceAppearance: true,
+  characterLoadEffect: true,
+  poseRefresh: true,
 };
 
 function createAppearanceBase(win) {
@@ -139,23 +210,27 @@ describe('v1.3 menu-cache module shape and registration', () => {
     expect(module.getStats().appearance.limit).toBe(BCO_LIMITS.MENU_APPEARANCE_CACHE_ENTRIES);
   });
 
-  it('registers exactly the three priority-0 hooks once and registers a dispose callback', () => {
+  it('registers exactly the five priority-0 hooks in order and registers a dispose callback', () => {
     const win = createMenuWindow();
     const env = createFakeCtx(win);
     const module = createMenuCacheModule();
 
     expect(() => module.init(env.ctx)).not.toThrow();
-    expect(env.ctx.hook).toHaveBeenCalledTimes(3);
+    expect(env.ctx.hook).toHaveBeenCalledTimes(5);
     const registrations = env.ctx.hook.mock.calls.map(([target, priority]) => [target, priority]);
     expect(registrations).toEqual([
       ['AssetGetAllAppearanceForCharacter', 0],
       ['DialogInventorySort', 0],
       ['InventoryReplaceAppearance', 0],
+      ['CharacterLoadEffect', 0],
+      ['PoseRefresh', 0],
     ]);
     expect(Object.keys(env.hooks).sort()).toEqual([
       'AssetGetAllAppearanceForCharacter',
+      'CharacterLoadEffect',
       'DialogInventorySort',
       'InventoryReplaceAppearance',
+      'PoseRefresh',
     ]);
     for (const hook of Object.values(env.hooks)) {
       expect(typeof hook.callback).toBe('function');
@@ -165,15 +240,15 @@ describe('v1.3 menu-cache module shape and registration', () => {
     expect(env.counters).toEqual([]);
     expect(module.getStats()).toEqual({
       ...EXPECTED_STATS_SHAPE,
-      hooks: { appearanceMap: true, inventorySort: true, replaceAppearance: true },
+      hooks: ALL_HOOK_FLAGS,
     });
   });
 
-  it('keeps registering the other hooks when one target is missing or throws', () => {
+  it('keeps registering the other hooks when targets are missing or throw', () => {
     const win = createMenuWindow();
     const env = createFakeCtx(win, {
-      missing: ['DialogInventorySort'],
-      throwOn: ['InventoryReplaceAppearance'],
+      missing: ['DialogInventorySort', 'CharacterLoadEffect'],
+      throwOn: ['InventoryReplaceAppearance', 'PoseRefresh'],
     });
     const module = createMenuCacheModule();
 
@@ -183,11 +258,15 @@ describe('v1.3 menu-cache module shape and registration', () => {
       appearanceMap: true,
       inventorySort: false,
       replaceAppearance: false,
+      characterLoadEffect: false,
+      poseRefresh: false,
     });
     expect(env.hooks.AssetGetAllAppearanceForCharacter).toBeTruthy();
     expect(env.hooks.DialogInventorySort).toBeUndefined();
-    expect(env.errors.length).toBeGreaterThanOrEqual(1);
+    expect(env.hooks.CharacterLoadEffect).toBeUndefined();
+    expect(env.errors.length).toBeGreaterThanOrEqual(2);
     expect(env.errors.some((entry) => /InventoryReplaceAppearance/.test(entry.message))).toBe(true);
+    expect(env.errors.some((entry) => /PoseRefresh/.test(entry.message))).toBe(true);
 
     // The working hook still caches.
     const { base } = createAppearanceBase(win);
@@ -202,7 +281,13 @@ describe('v1.3 menu-cache module shape and registration', () => {
   it('does not throw and reports errors when every hook registration throws', () => {
     const win = createMenuWindow();
     const env = createFakeCtx(win, {
-      throwOn: ['AssetGetAllAppearanceForCharacter', 'DialogInventorySort', 'InventoryReplaceAppearance'],
+      throwOn: [
+        'AssetGetAllAppearanceForCharacter',
+        'DialogInventorySort',
+        'InventoryReplaceAppearance',
+        'CharacterLoadEffect',
+        'PoseRefresh',
+      ],
     });
     const module = createMenuCacheModule();
 
@@ -211,6 +296,8 @@ describe('v1.3 menu-cache module shape and registration', () => {
       appearanceMap: false,
       inventorySort: false,
       replaceAppearance: false,
+      characterLoadEffect: false,
+      poseRefresh: false,
     });
     expect(env.errors.length).toBeGreaterThanOrEqual(1);
     expect(env.hooks).toEqual({});
@@ -676,11 +763,7 @@ describe('v1.3 menu-cache AssetGetAllAppearanceForCharacter lifecycle', () => {
     // Every miss adds one entry and evicts exactly one once the cache is full.
     expect(stats.evictions).toBe(stats.misses - limit);
     expect(base).toHaveBeenCalledTimes(limit + 1000);
-    expect(env.module.getStats().hooks).toEqual({
-      appearanceMap: true,
-      inventorySort: true,
-      replaceAppearance: true,
-    });
+    expect(env.module.getStats().hooks).toEqual(ALL_HOOK_FLAGS);
   });
 });
 
@@ -1314,6 +1397,11 @@ describe('v1.3 menu-cache dispose, re-init and repeated cycles', () => {
       C.Appearance = incomingItems.slice();
       return undefined;
     });
+    const derivedHelper = createDerivedHelper();
+    const effectHook = env.hooks.CharacterLoadEffect.callback;
+    const poseHook = env.hooks.PoseRefresh.callback;
+    const effectBase = createDerivedEffectBase();
+    const poseBase = createDerivedPoseBase();
 
     // Prime every controller so caches and counters are non-zero.
     const appearanceHook = env.hooks.AssetGetAllAppearanceForCharacter.callback;
@@ -1324,12 +1412,21 @@ describe('v1.3 menu-cache dispose, re-init and repeated cycles', () => {
     invokeHook(replaceHook, replaceBase, [helper, items.slice(), undefined]);
     win.DialogInventory = [{ SortOrder: 'b' }, { SortOrder: 'a' }];
     invokeHook(env.hooks.DialogInventorySort.callback, vi.fn(), []);
+    invokeHook(effectHook, effectBase, [derivedHelper]);
+    invokeHook(effectHook, effectBase, [derivedHelper]);
+    invokeHook(poseHook, poseBase, [derivedHelper]);
+    invokeHook(poseHook, poseBase, [derivedHelper]);
     expect(env.module.getStats()).toMatchObject({
-      hooks: { appearanceMap: true, inventorySort: true, replaceAppearance: true },
+      hooks: ALL_HOOK_FLAGS,
       appearance: { size: 1, hits: 1, misses: 1 },
       inventorySort: { fastSorts: 1, delegated: 0 },
       replaceAppearance: { fastPathHits: 1, baseCalls: 1 },
+      helperDerived: {
+        effect: { fastPathHits: 1, baseCalls: 1 },
+        pose: { fastPathHits: 1, baseCalls: 1 },
+      },
     });
+    expect(env.module.getStats().helperDerived.estimatedBytes).toBeGreaterThan(0);
 
     expect(env.disposeCallbacks).toHaveLength(1);
     expect(() => {
@@ -1362,7 +1459,116 @@ describe('v1.3 menu-cache dispose, re-init and repeated cycles', () => {
     expect(postReplace).toBe('replace-after-dispose');
     expect(postReplaceBase).toHaveBeenCalledTimes(1);
 
+    const staleEffectBase = vi.fn(() => 'effect-after-dispose');
+    const stalePoseBase = vi.fn(() => 'pose-after-dispose');
+    expect(invokeHook(effectHook, staleEffectBase, [derivedHelper])).toBe('effect-after-dispose');
+    expect(invokeHook(poseHook, stalePoseBase, [derivedHelper])).toBe('pose-after-dispose');
+    expect(staleEffectBase).toHaveBeenCalledTimes(1);
+    expect(stalePoseBase).toHaveBeenCalledTimes(1);
+
     expect(env.module.getStats()).toEqual(EXPECTED_STATS_SHAPE);
+  });
+
+  it('caches helper effect and pose results, drops snapshots on clearCache and resets on dispose', () => {
+    const win = createMenuWindow();
+    const env = createMenuHarness(win);
+    const helper = createDerivedHelper();
+    const effectBase = createDerivedEffectBase();
+    const poseBase = createDerivedPoseBase();
+    const effectHook = env.hooks.CharacterLoadEffect.callback;
+    const poseHook = env.hooks.PoseRefresh.callback;
+
+    expect(invokeHook(effectHook, effectBase, [helper])).toBeUndefined();
+    expect(helper.Effect).toEqual(['Tape']);
+    expect(helper.Attribute).toEqual(['Attached']);
+    expect(helper._BlindLevel).toBeUndefined();
+    expect(invokeHook(effectHook, effectBase, [helper])).toBeUndefined();
+    expect(effectBase).toHaveBeenCalledTimes(1);
+    expect(invokeHook(poseHook, poseBase, [helper])).toBeUndefined();
+    expect(helper.PoseMapping).toEqual({ BodyLower: 'BaseLower', BodyUpper: 'BaseUpper' });
+    expect(helper.AllowedActivePoseMapping).toEqual({
+      BodyLower: ['BaseLower'],
+      BodyUpper: ['BaseUpper'],
+    });
+    expect(invokeHook(poseHook, poseBase, [helper])).toBeUndefined();
+    expect(poseBase).toHaveBeenCalledTimes(1);
+    expect(env.module.getStats().helperDerived).toEqual({
+      effect: { fastPathHits: 1, baseCalls: 1 },
+      pose: { fastPathHits: 1, baseCalls: 1 },
+      estimatedBytes: expect.any(Number),
+    });
+    expect(env.module.getStats().helperDerived.estimatedBytes).toBeGreaterThan(0);
+
+    // Mutating hit outputs must not corrupt later hits.
+    const effectRef = helper.Effect;
+    const poseRef = helper.PoseMapping;
+    const allowedRef = helper.AllowedActivePoseMapping;
+    helper.Effect.push('Poison');
+    helper.AllowedActivePoseMapping.BodyLower.push('Poison');
+    helper.PoseMapping.Extra = 'Poison';
+    expect(invokeHook(effectHook, effectBase, [helper])).toBeUndefined();
+    expect(effectBase).toHaveBeenCalledTimes(1);
+    expect(helper.Effect).not.toBe(effectRef);
+    expect(helper.Effect).toEqual(['Tape']);
+    expect(invokeHook(poseHook, poseBase, [helper])).toBeUndefined();
+    expect(poseBase).toHaveBeenCalledTimes(1);
+    expect(helper.PoseMapping).not.toBe(poseRef);
+    expect(helper.AllowedActivePoseMapping).not.toBe(allowedRef);
+    expect(helper.PoseMapping).toEqual({ BodyLower: 'BaseLower', BodyUpper: 'BaseUpper' });
+    expect(helper.AllowedActivePoseMapping).toEqual({
+      BodyLower: ['BaseLower'],
+      BodyUpper: ['BaseUpper'],
+    });
+    expect(env.module.getStats().helperDerived).toMatchObject({
+      effect: { fastPathHits: 2, baseCalls: 1 },
+      pose: { fastPathHits: 2, baseCalls: 1 },
+    });
+
+    // clearCache drops snapshots and bytes but keeps hook state and counters.
+    env.module.clearCache();
+    expect(env.module.getStats().hooks).toEqual(ALL_HOOK_FLAGS);
+    expect(env.module.getStats().helperDerived).toEqual({
+      effect: { fastPathHits: 2, baseCalls: 1 },
+      pose: { fastPathHits: 2, baseCalls: 1 },
+      estimatedBytes: 0,
+    });
+    expect(invokeHook(effectHook, effectBase, [helper])).toBeUndefined();
+    expect(invokeHook(poseHook, poseBase, [helper])).toBeUndefined();
+    expect(effectBase).toHaveBeenCalledTimes(2);
+    expect(poseBase).toHaveBeenCalledTimes(2);
+    expect(env.module.getStats().helperDerived).toMatchObject({
+      effect: { fastPathHits: 2, baseCalls: 2 },
+      pose: { fastPathHits: 2, baseCalls: 2 },
+    });
+    expect(env.module.getStats().helperDerived.estimatedBytes).toBeGreaterThan(0);
+
+    // dispose resets stats; captured callbacks delegate without counting.
+    env.module.dispose();
+    expect(env.module.getStats()).toEqual(EXPECTED_STATS_SHAPE);
+    const lateEffectBase = vi.fn(() => 'late-effect');
+    const latePoseBase = vi.fn(() => 'late-pose');
+    expect(invokeHook(effectHook, lateEffectBase, [helper])).toBe('late-effect');
+    expect(invokeHook(poseHook, latePoseBase, [helper])).toBe('late-pose');
+    expect(lateEffectBase).toHaveBeenCalledTimes(1);
+    expect(latePoseBase).toHaveBeenCalledTimes(1);
+    expect(env.module.getStats()).toEqual(EXPECTED_STATS_SHAPE);
+
+    // Fresh init after dispose caches helper derived state again.
+    const env2 = createMenuHarness(createMenuWindow());
+    const helper2 = createDerivedHelper();
+    const effectBase2 = createDerivedEffectBase();
+    const poseBase2 = createDerivedPoseBase();
+    invokeHook(env2.hooks.CharacterLoadEffect.callback, effectBase2, [helper2]);
+    invokeHook(env2.hooks.CharacterLoadEffect.callback, effectBase2, [helper2]);
+    invokeHook(env2.hooks.PoseRefresh.callback, poseBase2, [helper2]);
+    invokeHook(env2.hooks.PoseRefresh.callback, poseBase2, [helper2]);
+    expect(effectBase2).toHaveBeenCalledTimes(1);
+    expect(poseBase2).toHaveBeenCalledTimes(1);
+    expect(env2.module.getStats().helperDerived).toMatchObject({
+      effect: { fastPathHits: 1, baseCalls: 1 },
+      pose: { fastPathHits: 1, baseCalls: 1 },
+    });
+    env2.module.dispose();
   });
 
   it('allows re-initialisation after dispose and isolates stale dispose callbacks', () => {
@@ -1383,11 +1589,7 @@ describe('v1.3 menu-cache dispose, re-init and repeated cycles', () => {
     const env2 = createFakeCtx(win2);
     const { base: base2 } = createAppearanceBase(win2);
     module.init(env2.ctx);
-    expect(module.getStats().hooks).toEqual({
-      appearanceMap: true,
-      inventorySort: true,
-      replaceAppearance: true,
-    });
+    expect(module.getStats().hooks).toEqual(ALL_HOOK_FLAGS);
     expect(module.getStats().appearance).toMatchObject({ size: 0, hits: 0, misses: 0 });
     const secondHook = env2.hooks.AssetGetAllAppearanceForCharacter.callback;
     invokeHook(secondHook, base2, [char]);
@@ -1397,11 +1599,7 @@ describe('v1.3 menu-cache dispose, re-init and repeated cycles', () => {
 
     // Running the old context's cleanup must not disturb the new controllers.
     env.disposeCallbacks.forEach((fn) => fn());
-    expect(module.getStats().hooks).toEqual({
-      appearanceMap: true,
-      inventorySort: true,
-      replaceAppearance: true,
-    });
+    expect(module.getStats().hooks).toEqual(ALL_HOOK_FLAGS);
     invokeHook(secondHook, base2, [char]);
     expect(base2).toHaveBeenCalledTimes(1);
 

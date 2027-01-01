@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         BCO - Bondage Club Optimised
 // @namespace    https://github.com/AliciaxxBC/BCO-Bondage-Club-Optimised-
-// @version      1.6.1
+// @version      1.7.0
 // @description  Makes Bondage Club faster and more stable in long sessions. Same game, same look, same features.
 // @author       AliciaxxBC
 // @homepageURL  https://github.com/AliciaxxBC/BCO-Bondage-Club-Optimised-
@@ -26,7 +26,7 @@
 // License: MIT. Source: https://github.com/AliciaxxBC/BCO-Bondage-Club-Optimised-
 (() => {
   // src/shared/constants.js
-  var BCO_VERSION = "1.6.1";
+  var BCO_VERSION = "1.7.0";
   var BCO_NAME = "BCO";
   var BCO_FULL_NAME = "Bondage Club Optimised";
   var BCO_REPOSITORY = "https://github.com/AliciaxxBC/BCO-Bondage-Club-Optimised-";
@@ -356,6 +356,16 @@
       module: "menu-cache",
       purpose: "Skip redundant rebuilds of the shared InventoryAllow check character for identical valid input",
       dependencies: Object.freeze(["InventoryAllow helper character", "Asset"])
+    }),
+    CharacterLoadEffect: Object.freeze({
+      module: "menu-cache",
+      purpose: "Reuse the InventoryAllow helper Effect and Attribute results only for an unchanged helper appearance snapshot",
+      dependencies: Object.freeze(["InventoryAllow helper character", "Character.IsPlayer", "Item.Property", "Item.Asset"])
+    }),
+    PoseRefresh: Object.freeze({
+      module: "menu-cache",
+      purpose: "Reuse the InventoryAllow helper pose mappings only for an unchanged helper appearance and pose input snapshot",
+      dependencies: Object.freeze(["InventoryAllow helper character", "Character.ActivePose", "Character.PoseMapping", "Item.Property", "Item.Asset", "PoseRecord", "PoseFemale3DCG"])
     }),
     DialogInventoryBuild: Object.freeze({
       module: "warmup",
@@ -5060,6 +5070,609 @@
     };
   }
 
+  // src/optimisations/menus/helper-derived-cache.js
+  var CHARACTER_LOAD_EFFECT_TARGET = "CharacterLoadEffect";
+  var POSE_REFRESH_TARGET = "PoseRefresh";
+  var HELPER_CHARACTER_ID2 = "InventoryAllow";
+  var EMPTY_ARRAY = Object.freeze([]);
+  var CACHE_ID3 = "menu-cache.helperDerived";
+  var CACHE_SCOPE3 = "session";
+  function isObject3(value) {
+    return !!value && typeof value === "object" && !Array.isArray(value);
+  }
+  function sameValue(a, b) {
+    return a === b || a !== a && b !== b;
+  }
+  function sameArray(actual, expected) {
+    const length = actual.length;
+    if (length !== expected.length) return false;
+    for (let i = 0; i < length; i++) {
+      if (!sameValue(actual[i], expected[i])) return false;
+    }
+    return true;
+  }
+  function sameNullableArray(actual, expected) {
+    if (actual === null) return expected === null;
+    if (expected === null) return false;
+    return sameArray(actual, expected);
+  }
+  function isNonPlayer(C) {
+    try {
+      return typeof C.IsPlayer === "function" && C.IsPlayer() === false;
+    } catch {
+      return false;
+    }
+  }
+  function resolveArrayProperty(item, name) {
+    const property = item.Property;
+    if (isObject3(property)) {
+      const value = property[name];
+      if (value !== void 0 && value !== null) return value;
+    }
+    const asset = item.Asset;
+    if (isObject3(asset)) {
+      const value = asset[name];
+      if (value !== void 0 && value !== null) return value;
+    }
+    return EMPTY_ARRAY;
+  }
+  function readPoseRecord(win) {
+    try {
+      if (win && win.PoseRecord !== void 0 && win.PoseRecord !== null) return win.PoseRecord;
+    } catch {
+    }
+    try {
+      return typeof PoseRecord !== "undefined" ? PoseRecord : void 0;
+    } catch {
+      return void 0;
+    }
+  }
+  function readPoseCatalog(win) {
+    try {
+      if (win && win.PoseFemale3DCG !== void 0 && win.PoseFemale3DCG !== null) return win.PoseFemale3DCG;
+    } catch {
+    }
+    try {
+      return typeof PoseFemale3DCG !== "undefined" ? PoseFemale3DCG : void 0;
+    } catch {
+      return void 0;
+    }
+  }
+  function poseNamesAreCacheable(list, poseRecord, usedNames) {
+    for (let i = 0; i < list.length; i++) {
+      const name = list[i];
+      if (typeof name !== "string") return false;
+      const entry = poseRecord[name];
+      if (!isObject3(entry) || typeof entry.Category !== "string") return false;
+      usedNames.add(name);
+    }
+    return true;
+  }
+  function readEffectInputs(C) {
+    if (!isObject3(C) || C.CharacterID !== HELPER_CHARACTER_ID2) return null;
+    if (!isNonPlayer(C)) return null;
+    const appearance = C.Appearance;
+    if (!Array.isArray(appearance)) return null;
+    const length = appearance.length;
+    const items = new Array(length);
+    const assets = new Array(length);
+    const propEffects = new Array(length);
+    const assetEffects = new Array(length);
+    const attributes = new Array(length);
+    for (let i = 0; i < length; i++) {
+      const item = appearance[i];
+      if (!isObject3(item)) return null;
+      const asset = item.Asset;
+      const property = item.Property;
+      if (!isObject3(asset) || !isObject3(property)) return null;
+      const propEffect = Array.isArray(property.Effect) ? property.Effect : null;
+      const assetEffect = Array.isArray(asset.Effect) ? asset.Effect : null;
+      let attribute = property.Attribute;
+      if (attribute === void 0 || attribute === null) attribute = asset.Attribute;
+      if (attribute === void 0 || attribute === null) attribute = EMPTY_ARRAY;
+      if (!Array.isArray(attribute)) return null;
+      items[i] = item;
+      assets[i] = asset;
+      propEffects[i] = propEffect === null ? null : propEffect.slice();
+      assetEffects[i] = assetEffect === null ? null : assetEffect.slice();
+      attributes[i] = attribute.length === 0 ? EMPTY_ARRAY : attribute.slice();
+    }
+    return { items, assets, propEffects, assetEffects, attributes };
+  }
+  function effectSnapshotMatches(snapshot, C) {
+    if (!isNonPlayer(C)) return false;
+    const appearance = C.Appearance;
+    if (!Array.isArray(appearance) || appearance.length !== snapshot.items.length) return false;
+    const items = snapshot.items;
+    const assets = snapshot.assets;
+    const propEffects = snapshot.propEffects;
+    const assetEffects = snapshot.assetEffects;
+    const attributes = snapshot.attributes;
+    for (let i = 0; i < items.length; i++) {
+      const item = appearance[i];
+      if (item !== items[i] || !isObject3(item)) return false;
+      const asset = item.Asset;
+      if (!isObject3(asset) || asset !== assets[i]) return false;
+      const property = item.Property;
+      if (!isObject3(property)) return false;
+      const propEffect = Array.isArray(property.Effect) ? property.Effect : null;
+      if (!sameNullableArray(propEffect, propEffects[i])) return false;
+      const assetEffect = Array.isArray(asset.Effect) ? asset.Effect : null;
+      if (!sameNullableArray(assetEffect, assetEffects[i])) return false;
+      let attribute = property.Attribute;
+      if (attribute === void 0 || attribute === null) attribute = asset.Attribute;
+      if (attribute === void 0 || attribute === null) {
+        if (attributes[i].length !== 0) return false;
+      } else {
+        if (!Array.isArray(attribute) || !sameArray(attribute, attributes[i])) return false;
+      }
+    }
+    return true;
+  }
+  function readPoseInputs(C, win) {
+    if (!isObject3(C) || C.CharacterID !== HELPER_CHARACTER_ID2) return null;
+    const appearance = C.Appearance;
+    if (!Array.isArray(appearance)) return null;
+    const poseRecord = readPoseRecord(win);
+    const catalog = readPoseCatalog(win);
+    if (!isObject3(poseRecord) || !Array.isArray(catalog)) return null;
+    const catalogCategories = new Array(catalog.length);
+    for (let i = 0; i < catalog.length; i++) {
+      catalogCategories[i] = catalog[i].Category;
+    }
+    const length = appearance.length;
+    const items = new Array(length);
+    const assets = new Array(length);
+    const itemPoseInputs = new Array(length);
+    const usedPoseNames = /* @__PURE__ */ new Set();
+    for (let i = 0; i < length; i++) {
+      const item = appearance[i];
+      if (!isObject3(item)) return null;
+      const asset = item.Asset;
+      const property = item.Property;
+      if (!isObject3(asset) || !isObject3(property)) return null;
+      items[i] = item;
+      assets[i] = asset;
+      let allow = resolveArrayProperty(item, "AllowActivePose");
+      if (!allow) {
+        itemPoseInputs[i] = null;
+        continue;
+      }
+      if (allow.length === 0) {
+        itemPoseInputs[i] = null;
+        continue;
+      }
+      if (!Array.isArray(allow) || !poseNamesAreCacheable(allow, poseRecord, usedPoseNames)) {
+        return null;
+      }
+      let setPose = resolveArrayProperty(item, "SetPose");
+      if (!Array.isArray(setPose) || !poseNamesAreCacheable(setPose, poseRecord, usedPoseNames)) {
+        return null;
+      }
+      itemPoseInputs[i] = { allow: allow.slice(), set: setPose.slice() };
+    }
+    let activePose;
+    try {
+      activePose = C.ActivePose;
+    } catch {
+      return null;
+    }
+    if (!Array.isArray(activePose) || !poseNamesAreCacheable(activePose, poseRecord, usedPoseNames)) {
+      return null;
+    }
+    const poseMapping = C.PoseMapping;
+    if (!isObject3(poseMapping)) return null;
+    const prevUpper = poseMapping.BodyUpper;
+    const prevLower = poseMapping.BodyLower;
+    const poseDefs = [];
+    for (const name of usedPoseNames) {
+      const entry = poseRecord[name];
+      if (!isObject3(entry) || typeof entry.Category !== "string") return null;
+      poseDefs.push({ name, entry, category: entry.Category });
+    }
+    return {
+      items,
+      assets,
+      itemPoseInputs,
+      activePose: activePose.slice(),
+      prevUpper,
+      prevLower,
+      poseDefs,
+      catalogRef: catalog,
+      catalogLength: catalog.length,
+      catalogFirst: catalog[0],
+      catalogLast: catalog[catalog.length - 1],
+      catalogCategories
+    };
+  }
+  function poseSnapshotMatches(snapshot, C, win) {
+    if (!isObject3(C) || C.CharacterID !== HELPER_CHARACTER_ID2) return false;
+    const appearance = C.Appearance;
+    if (!Array.isArray(appearance) || appearance.length !== snapshot.items.length) return false;
+    const poseRecord = readPoseRecord(win);
+    const catalog = readPoseCatalog(win);
+    if (!isObject3(poseRecord) || !Array.isArray(catalog)) return false;
+    if (catalog !== snapshot.catalogRef || catalog.length !== snapshot.catalogLength || catalog[0] !== snapshot.catalogFirst || catalog[catalog.length - 1] !== snapshot.catalogLast || catalog.length !== snapshot.catalogCategories.length) {
+      return false;
+    }
+    for (let i = 0; i < catalog.length; i++) {
+      if (catalog[i] === null || catalog[i] === void 0) return false;
+      if (!sameValue(catalog[i].Category, snapshot.catalogCategories[i])) return false;
+    }
+    const items = snapshot.items;
+    const assets = snapshot.assets;
+    const inputs = snapshot.itemPoseInputs;
+    for (let i = 0; i < items.length; i++) {
+      const item = appearance[i];
+      if (item !== items[i] || !isObject3(item)) return false;
+      const asset = item.Asset;
+      const property = item.Property;
+      if (asset !== assets[i] || !isObject3(asset) || !isObject3(property)) return false;
+      const allow = resolveArrayProperty(item, "AllowActivePose");
+      const storedInput = inputs[i];
+      if (!allow || allow.length === 0) {
+        if (storedInput !== null) return false;
+        continue;
+      }
+      if (storedInput === null || !Array.isArray(allow) || !sameArray(allow, storedInput.allow)) {
+        return false;
+      }
+      const setPose = resolveArrayProperty(item, "SetPose");
+      if (!Array.isArray(setPose) || !sameArray(setPose, storedInput.set)) return false;
+    }
+    const activePose = C.ActivePose;
+    if (!Array.isArray(activePose) || !sameArray(activePose, snapshot.activePose)) return false;
+    const poseMapping = C.PoseMapping;
+    if (!isObject3(poseMapping)) return false;
+    if (poseMapping.BodyHands) return false;
+    if (!snapshot.pose.BodyFull) {
+      if (snapshot.upperDependsOnOld && !sameValue(poseMapping.BodyUpper ?? "BaseUpper", snapshot.pose.BodyUpper)) {
+        return false;
+      }
+      if (snapshot.lowerDependsOnOld && !sameValue(poseMapping.BodyLower ?? "BaseLower", snapshot.pose.BodyLower)) {
+        return false;
+      }
+    }
+    const poseDefs = snapshot.poseDefs;
+    for (let i = 0; i < poseDefs.length; i++) {
+      const def = poseDefs[i];
+      const entry = poseRecord[def.name];
+      if (entry !== def.entry || !isObject3(entry) || entry.Category !== def.category) {
+        return false;
+      }
+    }
+    return true;
+  }
+  function copyAllowedMapping(mapping) {
+    if (!isObject3(mapping)) return null;
+    const keys = Object.keys(mapping);
+    const copy = {};
+    for (let i = 0; i < keys.length; i++) {
+      const key = keys[i];
+      const value = mapping[key];
+      if (!Array.isArray(value)) return null;
+      copy[key] = value.slice();
+    }
+    return copy;
+  }
+  function copyPoseMapping(mapping) {
+    if (!isObject3(mapping)) return null;
+    const keys = Object.keys(mapping);
+    const copy = {};
+    for (let i = 0; i < keys.length; i++) {
+      const key = keys[i];
+      copy[key] = mapping[key];
+    }
+    return copy;
+  }
+  function estimateEffectBytes(snapshot) {
+    let elements = snapshot.effect.length + snapshot.attribute.length;
+    for (let i = 0; i < snapshot.items.length; i++) {
+      if (snapshot.propEffects[i] !== null) elements += snapshot.propEffects[i].length;
+      if (snapshot.assetEffects[i] !== null) elements += snapshot.assetEffects[i].length;
+      elements += snapshot.attributes[i].length;
+    }
+    return 160 + snapshot.items.length * 48 + elements * 8;
+  }
+  function estimatePoseBytes(snapshot) {
+    let elements = snapshot.activePose.length + snapshot.poseDefs.length * 3 + snapshot.catalogCategories.length;
+    for (let i = 0; i < snapshot.items.length; i++) {
+      const input = snapshot.itemPoseInputs[i];
+      if (input !== null) elements += input.allow.length + input.set.length;
+    }
+    const allowedKeys = Object.keys(snapshot.allowed);
+    for (let i = 0; i < allowedKeys.length; i++) {
+      elements += snapshot.allowed[allowedKeys[i]].length + 1;
+    }
+    elements += Object.keys(snapshot.pose).length;
+    return 224 + snapshot.items.length * 64 + elements * 8;
+  }
+  function createHelperDerivedCache({ win = null, cacheManager = null, compat = null } = {}) {
+    let snapshots = /* @__PURE__ */ new WeakMap();
+    let trackedHelpers = /* @__PURE__ */ new WeakSet();
+    let snapshotCount = 0;
+    let estimatedBytes = 0;
+    let effectHits = 0;
+    let effectBaseCalls = 0;
+    let poseHits = 0;
+    let poseBaseCalls = 0;
+    let disposed = false;
+    let managerHandle = null;
+    function reportToManager() {
+      if (!managerHandle || typeof managerHandle.report !== "function") return;
+      try {
+        managerHandle.report(estimatedBytes, snapshotCount);
+      } catch {
+      }
+    }
+    function clearSnapshots() {
+      snapshots = /* @__PURE__ */ new WeakMap();
+      trackedHelpers = /* @__PURE__ */ new WeakSet();
+      snapshotCount = 0;
+      estimatedBytes = 0;
+      reportToManager();
+    }
+    function readHelperCandidate(args) {
+      try {
+        const C = args ? args[0] : void 0;
+        if (isObject3(C) && C.CharacterID === HELPER_CHARACTER_ID2) return C;
+      } catch {
+      }
+      return null;
+    }
+    function setSnapshot(C, key, snapshot) {
+      const existing = snapshots.get(C);
+      const previousBytes = existing && typeof existing.bytes === "number" ? existing.bytes : 0;
+      const entry = existing || { effect: null, pose: null, bytes: 0 };
+      entry[key] = snapshot;
+      entry.bytes = (entry.effect ? entry.effect.bytes : 0) + (entry.pose ? entry.pose.bytes : 0);
+      snapshots.set(C, entry);
+      if (!trackedHelpers.has(C)) {
+        trackedHelpers.add(C);
+        snapshotCount += 1;
+      }
+      estimatedBytes += entry.bytes - previousBytes;
+      if (estimatedBytes < 0) estimatedBytes = 0;
+      reportToManager();
+    }
+    function deleteSnapshot(C, key) {
+      const entry = snapshots.get(C);
+      if (!entry || !entry[key]) return;
+      const previousBytes = entry.bytes;
+      entry[key] = null;
+      entry.bytes = (entry.effect ? entry.effect.bytes : 0) + (entry.pose ? entry.pose.bytes : 0);
+      if (!entry.effect && !entry.pose) {
+        snapshots.delete(C);
+        if (trackedHelpers.has(C)) {
+          trackedHelpers.delete(C);
+          snapshotCount -= 1;
+        }
+      }
+      estimatedBytes += entry.bytes - previousBytes;
+      if (estimatedBytes < 0) estimatedBytes = 0;
+      reportToManager();
+    }
+    if (cacheManager && typeof cacheManager.register === "function") {
+      try {
+        managerHandle = cacheManager.register({
+          id: CACHE_ID3,
+          category: CACHE_CATEGORIES.APPEARANCE,
+          priority: CACHE_PRIORITIES.HOT,
+          scope: CACHE_SCOPE3,
+          getStats: () => ({
+            bytes: estimatedBytes,
+            entries: snapshotCount,
+            hits: effectHits + poseHits,
+            misses: effectBaseCalls + poseBaseCalls,
+            evictions: 0
+          }),
+          trimTo: () => {
+            clearSnapshots();
+          },
+          clear: () => {
+            clearSnapshots();
+          }
+        });
+        if (!managerHandle) managerHandle = null;
+      } catch {
+        managerHandle = null;
+      }
+    }
+    function hookEffect(args, next) {
+      if (disposed) return next(args);
+      const C = readHelperCandidate(args);
+      if (C === null) return next(args);
+      let exclusive = false;
+      try {
+        exclusive = targetIsExclusive(compat, CHARACTER_LOAD_EFFECT_TARGET);
+      } catch {
+        exclusive = false;
+      }
+      if (!exclusive) {
+        effectBaseCalls += 1;
+        return next(args);
+      }
+      let hitSnapshot = null;
+      try {
+        const existing = snapshots.get(C);
+        const candidate = existing ? existing.effect : null;
+        if (candidate && effectSnapshotMatches(candidate, C)) hitSnapshot = candidate;
+      } catch {
+        hitSnapshot = null;
+      }
+      if (hitSnapshot !== null) {
+        try {
+          const effect = hitSnapshot.effect.slice();
+          const attribute = hitSnapshot.attribute.slice();
+          C._BlindLevel ?? (C._BlindLevel = 0);
+          C._BlindLevel = void 0;
+          C.Effect = effect;
+          C.Attribute = attribute;
+          effectHits += 1;
+          return void 0;
+        } catch {
+        }
+      }
+      let preInputs = null;
+      try {
+        preInputs = readEffectInputs(C);
+      } catch {
+        preInputs = null;
+      }
+      effectBaseCalls += 1;
+      let result;
+      try {
+        result = next(args);
+      } catch (error) {
+        try {
+          deleteSnapshot(C, "effect");
+        } catch {
+        }
+        throw error;
+      }
+      if (preInputs !== null) {
+        try {
+          const effect = C.Effect;
+          const attribute = C.Attribute;
+          if (Array.isArray(effect) && Array.isArray(attribute)) {
+            const snapshot = {
+              items: preInputs.items,
+              assets: preInputs.assets,
+              propEffects: preInputs.propEffects,
+              assetEffects: preInputs.assetEffects,
+              attributes: preInputs.attributes,
+              effect: effect.slice(),
+              attribute: attribute.slice(),
+              bytes: 0
+            };
+            snapshot.bytes = estimateEffectBytes(snapshot);
+            setSnapshot(C, "effect", snapshot);
+          }
+        } catch {
+        }
+      }
+      return result;
+    }
+    function hookPose(args, next) {
+      if (disposed) return next(args);
+      const C = readHelperCandidate(args);
+      if (C === null) return next(args);
+      let exclusive = false;
+      try {
+        exclusive = targetIsExclusive(compat, POSE_REFRESH_TARGET);
+      } catch {
+        exclusive = false;
+      }
+      if (!exclusive) {
+        poseBaseCalls += 1;
+        return next(args);
+      }
+      let hitSnapshot = null;
+      try {
+        const existing = snapshots.get(C);
+        const candidate = existing ? existing.pose : null;
+        if (candidate && poseSnapshotMatches(candidate, C, win)) hitSnapshot = candidate;
+      } catch {
+        hitSnapshot = null;
+      }
+      if (hitSnapshot !== null) {
+        try {
+          const allowed = copyAllowedMapping(hitSnapshot.allowed);
+          const pose = copyPoseMapping(hitSnapshot.pose);
+          if (allowed !== null && pose !== null) {
+            C.AllowedActivePoseMapping = allowed;
+            C.PoseMapping = pose;
+            poseHits += 1;
+            return void 0;
+          }
+        } catch {
+        }
+      }
+      let preInputs = null;
+      try {
+        preInputs = readPoseInputs(C, win);
+      } catch {
+        preInputs = null;
+      }
+      poseBaseCalls += 1;
+      let result;
+      try {
+        result = next(args);
+      } catch (error) {
+        try {
+          deleteSnapshot(C, "pose");
+        } catch {
+        }
+        throw error;
+      }
+      if (preInputs !== null) {
+        try {
+          const allowed = copyAllowedMapping(C.AllowedActivePoseMapping);
+          const pose = copyPoseMapping(C.PoseMapping);
+          if (allowed !== null && pose !== null) {
+            const hasBodyFull = !!pose.BodyFull;
+            const snapshot = {
+              items: preInputs.items,
+              assets: preInputs.assets,
+              itemPoseInputs: preInputs.itemPoseInputs,
+              activePose: preInputs.activePose,
+              upperDependsOnOld: !hasBodyFull && sameValue(pose.BodyUpper, preInputs.prevUpper ?? "BaseUpper"),
+              lowerDependsOnOld: !hasBodyFull && sameValue(pose.BodyLower, preInputs.prevLower ?? "BaseLower"),
+              poseDefs: preInputs.poseDefs,
+              catalogRef: preInputs.catalogRef,
+              catalogLength: preInputs.catalogLength,
+              catalogFirst: preInputs.catalogFirst,
+              catalogLast: preInputs.catalogLast,
+              catalogCategories: preInputs.catalogCategories,
+              allowed,
+              pose,
+              bytes: 0
+            };
+            snapshot.bytes = estimatePoseBytes(snapshot);
+            setSnapshot(C, "pose", snapshot);
+          }
+        } catch {
+        }
+      }
+      return result;
+    }
+    return {
+      effectTarget: CHARACTER_LOAD_EFFECT_TARGET,
+      poseTarget: POSE_REFRESH_TARGET,
+      hookEffect,
+      hookPose,
+      /** Drop all helper snapshots without touching counters or hook state. */
+      clear() {
+        clearSnapshots();
+      },
+      /** Drop snapshots and reset stats. Idempotent. */
+      dispose() {
+        if (disposed) return;
+        disposed = true;
+        clearSnapshots();
+        effectHits = 0;
+        effectBaseCalls = 0;
+        poseHits = 0;
+        poseBaseCalls = 0;
+        if (managerHandle) {
+          const handle = managerHandle;
+          managerHandle = null;
+          try {
+            if (typeof handle.unregister === "function") handle.unregister();
+          } catch {
+          }
+        }
+      },
+      getStats() {
+        return {
+          effect: { fastPathHits: effectHits, baseCalls: effectBaseCalls },
+          pose: { fastPathHits: poseHits, baseCalls: poseBaseCalls },
+          estimatedBytes
+        };
+      }
+    };
+  }
+
   // src/optimisations/menus/index.js
   var MENU_CACHE_PRIORITY = 0;
   function createMenuCacheModule() {
@@ -5068,7 +5681,14 @@
     let appearance = null;
     let inventorySort = null;
     let replaceAppearance = null;
-    let hooks = { appearanceMap: false, inventorySort: false, replaceAppearance: false };
+    let helperDerived = null;
+    let hooks = {
+      appearanceMap: false,
+      inventorySort: false,
+      replaceAppearance: false,
+      characterLoadEffect: false,
+      poseRefresh: false
+    };
     function reportError2(message, error) {
       try {
         if (diagnostics && typeof diagnostics.error === "function") {
@@ -5091,13 +5711,24 @@
         if (set.replaceAppearance) set.replaceAppearance.dispose();
       } catch {
       }
+      try {
+        if (set.helperDerived) set.helperDerived.dispose();
+      } catch {
+      }
     }
     function disposeControllers() {
-      const set = { appearance, inventorySort, replaceAppearance };
+      const set = { appearance, inventorySort, replaceAppearance, helperDerived };
       appearance = null;
       inventorySort = null;
       replaceAppearance = null;
-      hooks = { appearanceMap: false, inventorySort: false, replaceAppearance: false };
+      helperDerived = null;
+      hooks = {
+        appearanceMap: false,
+        inventorySort: false,
+        replaceAppearance: false,
+        characterLoadEffect: false,
+        poseRefresh: false
+      };
       disposeSet(set);
     }
     return {
@@ -5113,22 +5744,31 @@
           appearance = createAppearanceMapCache({ win, cacheManager, compat });
           inventorySort = createInventorySortController({ win, compat });
           replaceAppearance = createReplaceAppearanceController({ win, cacheManager, compat });
-          localSet = { appearance, inventorySort, replaceAppearance };
-          hooks = { appearanceMap: false, inventorySort: false, replaceAppearance: false };
+          helperDerived = createHelperDerivedCache({ win, cacheManager, compat });
+          localSet = { appearance, inventorySort, replaceAppearance, helperDerived };
+          hooks = {
+            appearanceMap: false,
+            inventorySort: false,
+            replaceAppearance: false,
+            characterLoadEffect: false,
+            poseRefresh: false
+          };
           const hookFn = ctx && typeof ctx.hook === "function" ? ctx.hook : null;
           const register = (target, controller, key) => {
             if (hookFn === null) return;
             try {
-              const ok = hookFn.call(ctx, target, MENU_CACHE_PRIORITY, controller.hook);
+              const ok = hookFn.call(ctx, target, MENU_CACHE_PRIORITY, controller);
               hooks[key] = ok === true;
             } catch (error) {
               hooks[key] = false;
               reportError2(`Menu cache hook '${target}' failed to register.`, error);
             }
           };
-          register(APPEARANCE_MAP_TARGET, appearance, "appearanceMap");
-          register(INVENTORY_SORT_TARGET, inventorySort, "inventorySort");
-          register(REPLACE_APPEARANCE_TARGET, replaceAppearance, "replaceAppearance");
+          register(APPEARANCE_MAP_TARGET, appearance.hook, "appearanceMap");
+          register(INVENTORY_SORT_TARGET, inventorySort.hook, "inventorySort");
+          register(REPLACE_APPEARANCE_TARGET, replaceAppearance.hook, "replaceAppearance");
+          register(CHARACTER_LOAD_EFFECT_TARGET, helperDerived.hookEffect, "characterLoadEffect");
+          register(POSE_REFRESH_TARGET, helperDerived.hookPose, "poseRefresh");
           if (ctx && typeof ctx.onDispose === "function") {
             const capturedSet = localSet;
             try {
@@ -5161,6 +5801,10 @@
           if (replaceAppearance) replaceAppearance.clear();
         } catch {
         }
+        try {
+          if (helperDerived) helperDerived.clear();
+        } catch {
+        }
       },
       getStats() {
         const appearanceStats = appearance ? appearance.getStats() : {
@@ -5174,11 +5818,18 @@
         };
         const sortStats = inventorySort ? inventorySort.getStats() : { fastSorts: 0, delegated: 0 };
         const replaceStats = replaceAppearance ? replaceAppearance.getStats() : { fastPathHits: 0, baseCalls: 0, estimatedBytes: 0 };
+        const helperStats = helperDerived ? helperDerived.getStats() : {
+          effect: { fastPathHits: 0, baseCalls: 0 },
+          pose: { fastPathHits: 0, baseCalls: 0 },
+          estimatedBytes: 0
+        };
         return {
           hooks: {
             appearanceMap: hooks.appearanceMap === true,
             inventorySort: hooks.inventorySort === true,
-            replaceAppearance: hooks.replaceAppearance === true
+            replaceAppearance: hooks.replaceAppearance === true,
+            characterLoadEffect: hooks.characterLoadEffect === true,
+            poseRefresh: hooks.poseRefresh === true
           },
           appearance: {
             size: appearanceStats.size,
@@ -5197,6 +5848,17 @@
             fastPathHits: replaceStats.fastPathHits,
             baseCalls: replaceStats.baseCalls,
             estimatedBytes: replaceStats.estimatedBytes
+          },
+          helperDerived: {
+            effect: {
+              fastPathHits: helperStats.effect.fastPathHits,
+              baseCalls: helperStats.effect.baseCalls
+            },
+            pose: {
+              fastPathHits: helperStats.pose.fastPathHits,
+              baseCalls: helperStats.pose.baseCalls
+            },
+            estimatedBytes: helperStats.estimatedBytes
           }
         };
       }

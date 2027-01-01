@@ -223,8 +223,10 @@ describe('BCO v1.3 - menu-preload integration', () => {
       appearanceMap: false,
       inventorySort: false,
       replaceAppearance: false,
+      characterLoadEffect: false,
+      poseRefresh: false,
     });
-    expect(diag.diagnostics.counters['hooks.skipped'] || 0).toBeGreaterThanOrEqual(3);
+    expect(diag.diagnostics.counters['hooks.skipped'] || 0).toBeGreaterThanOrEqual(5);
 
     sim.resolveGameReady();
     await sim.sleep(5);
@@ -256,7 +258,13 @@ describe('BCO v1.3 - menu-cache AssetGetAllAppearanceForCharacter integration', 
 
     const stats = () => sim.moduleStats('menu-cache');
     expect(stats().appearance.limit).toBe(BCO_LIMITS.MENU_APPEARANCE_CACHE_ENTRIES);
-    expect(stats().hooks).toEqual({ appearanceMap: true, inventorySort: true, replaceAppearance: true });
+    expect(stats().hooks).toEqual({
+      appearanceMap: true,
+      inventorySort: true,
+      replaceAppearance: true,
+      characterLoadEffect: true,
+      poseRefresh: true,
+    });
 
     // First call: miss, correct R135 result.
     const first = win.AssetGetAllAppearanceForCharacter(win.Player);

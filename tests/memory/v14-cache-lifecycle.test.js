@@ -118,6 +118,14 @@ function createFakeWindow() {
     CurrentScreen: 'Appearance',
     ScreenIsLoading: false,
     DialogInventory: [],
+    PoseRecord: {
+      BaseLower: { Name: 'BaseLower', Category: 'BodyLower' },
+      BaseUpper: { Name: 'BaseUpper', Category: 'BodyUpper' },
+    },
+    PoseFemale3DCG: [
+      { Name: 'BaseLower', Category: 'BodyLower' },
+      { Name: 'BaseUpper', Category: 'BodyUpper' },
+    ],
     DrawImageCache: image.cache,
     DrawGetImage(url) {
       const entry = win.DrawImageCache.get(url);
@@ -251,6 +259,17 @@ function createHarness() {
     fake.win.DialogInventory = fake.win.__nextItems || [];
     return undefined;
   });
+  const effectBase = vi.fn((C) => {
+    C._BlindLevel = undefined;
+    C.Effect = ['Tape'];
+    C.Attribute = ['Attached'];
+    return undefined;
+  });
+  const poseBase = vi.fn((C) => {
+    C.AllowedActivePoseMapping = { BodyLower: ['BaseLower'], BodyUpper: ['BaseUpper'] };
+    C.PoseMapping = { BodyLower: 'BaseLower', BodyUpper: 'BaseUpper' };
+    return undefined;
+  });
 
   const player = {
     AssetFamily: 'Female3DCG',
@@ -259,6 +278,10 @@ function createHarness() {
   };
   const helper = {
     CharacterID: 'InventoryAllow',
+    Type: 'simple',
+    IsPlayer() {
+      return this.Type === 'player';
+    },
     _Appearance: [],
     get Appearance() {
       return this._Appearance;
@@ -266,6 +289,16 @@ function createHarness() {
     set Appearance(value) {
       this._Appearance = Array.isArray(value) ? value : [];
     },
+    _BlindLevel: undefined,
+    Effect: [],
+    Attribute: [],
+    Tints: [],
+    ActivePoseMapping: { BodyLower: 'BaseLower', BodyUpper: 'BaseUpper' },
+    get ActivePose() {
+      return Object.values(this.ActivePoseMapping);
+    },
+    PoseMapping: { BodyLower: 'BaseLower', BodyUpper: 'BaseUpper' },
+    AllowedActivePoseMapping: {},
   };
 
   return {
@@ -282,6 +315,8 @@ function createHarness() {
     appearanceBase,
     replaceBase,
     buildBase,
+    effectBase,
+    poseBase,
     player,
     helper,
     callFragment(text, width = 100) {
@@ -295,6 +330,12 @@ function createHarness() {
     },
     callReplace(C, items) {
       return invokeHook(hooks.InventoryReplaceAppearance.callback, replaceBase, [C, items]);
+    },
+    callEffect(C = this.helper) {
+      return invokeHook(hooks.CharacterLoadEffect.callback, effectBase, [C]);
+    },
+    callPose(C = this.helper) {
+      return invokeHook(hooks.PoseRefresh.callback, poseBase, [C]);
     },
     callBuild(C, group, items) {
       this.win.__nextItems = items;
@@ -337,12 +378,13 @@ describe('v1.4 cache lifecycle - registration and bounded use of real modules', 
       [
         'image-warm.images',
         'menu-cache.appearance',
+        'menu-cache.helperDerived',
         'menu-cache.replaceAppearance',
         'rendering-text.wrap',
         'rendering-text.wrapSize',
       ].sort(),
     );
-    expect(h.caches.size()).toBe(5);
+    expect(h.caches.size()).toBe(6);
     expect(h.caches.getBudgetBytes()).toBe(BCO_LIMITS.CACHE_BUDGET_BYTES);
 
     // Populate every cache at least once.
@@ -353,6 +395,8 @@ describe('v1.4 cache lifecycle - registration and bounded use of real modules', 
       h.helper,
       [{ Asset: h.win.Asset[1], Property: {}, Color: ['#fff'], Difficulty: 0 }],
     );
+    h.callEffect(h.helper);
+    h.callPose(h.helper);
     h.callBuild(h.player, { Name: 'Cloth' }, h.makeItems('Cycle0_', 4));
     h.flushIdle();
 
@@ -367,6 +411,12 @@ describe('v1.4 cache lifecycle - registration and bounded use of real modules', 
       .caches.find((c) => c.id === 'menu-cache.appearance');
     expect(appearance.bytes).toBe(h.menu.getStats().appearance.estimatedBytes);
     expect(appearance.bytes).toBeGreaterThan(0);
+    const helperDerived = after.categories
+      .find((c) => c.id === 'appearance')
+      .caches.find((c) => c.id === 'menu-cache.helperDerived');
+    expect(helperDerived.bytes).toBe(h.menu.getStats().helperDerived.estimatedBytes);
+    expect(helperDerived.bytes).toBeGreaterThan(0);
+    expect(helperDerived.entries).toBe(1);
     const images = after.categories
       .find((c) => c.id === 'images')
       .caches.find((c) => c.id === 'image-warm.images');
@@ -412,12 +462,12 @@ describe('v1.4 cache lifecycle - registration and bounded use of real modules', 
 
   it('does not duplicate cache registrations when modules are re-initialised', () => {
     const h = createHarness();
-    expect(h.caches.size()).toBe(5);
+    expect(h.caches.size()).toBe(6);
     const env = createCtx(h.win, h.caches, h.hooks, h.disposeCallbacks);
     h.menu.init(env.ctx);
     h.rendering.init(env.ctx);
     h.warmup.init(env.ctx);
-    expect(h.caches.size()).toBe(5);
+    expect(h.caches.size()).toBe(6);
     const snap = h.caches.snapshot();
     const ids = snap.categories.flatMap((category) => category.caches.map((cache) => cache.id));
     expect(new Set(ids).size).toBe(ids.length);
@@ -432,6 +482,8 @@ describe('v1.4 cache lifecycle - room cleanup, clearCache and disposal', () => {
     h.callFragment('session scoped text with words', 70);
     h.callWrapSize('session scoped wrap size text', 70, 2);
     h.callAppearance();
+    h.callEffect(h.helper);
+    h.callPose(h.helper);
     h.callBuild(h.player, { Name: 'Cloth' }, h.makeItems('Room_', 5));
     // First idle slice selects the 5 preview URLs (incremental, no load yet);
     // the next idle slice warms/tracks one image and the rest stays pending.
@@ -460,6 +512,9 @@ describe('v1.4 cache lifecycle - room cleanup, clearCache and disposal', () => {
     expect(menuAfter.appearance.hits).toBe(menuBefore.appearance.hits);
     expect(menuAfter.appearance.misses).toBe(menuBefore.appearance.misses);
     expect(menuAfter.hooks).toEqual(menuBefore.hooks);
+    // helperDerived snapshots are session-scoped and survive room cleanup.
+    expect(menuBefore.helperDerived.estimatedBytes).toBeGreaterThan(0);
+    expect(menuAfter.helperDerived).toEqual(menuBefore.helperDerived);
 
     const warmupAfter = h.warmup.getStats();
     expect(warmupAfter.pending).toBe(0);
@@ -475,7 +530,10 @@ describe('v1.4 cache lifecycle - room cleanup, clearCache and disposal', () => {
 
     const snap = h.caches.snapshot();
     expect(snap.roomClears).toBeGreaterThanOrEqual(1);
-    expect(snap.categories.find((c) => c.id === 'appearance').bytes).toBe(0);
+    const appearanceCategory = snap.categories.find((c) => c.id === 'appearance');
+    expect(appearanceCategory.caches.find((c) => c.id === 'menu-cache.appearance').bytes).toBe(0);
+    expect(appearanceCategory.bytes).toBe(menuAfter.helperDerived.estimatedBytes);
+    expect(appearanceCategory.bytes).toBeGreaterThan(0);
     expect(snap.categories.find((c) => c.id === 'images').bytes).toBe(0);
     expect(snap.categories.find((c) => c.id === 'text').bytes).toBeGreaterThan(0);
     // Shared game cache entries remain for the game's own purge.
@@ -495,10 +553,13 @@ describe('v1.4 cache lifecycle - room cleanup, clearCache and disposal', () => {
     h.callFragment('clear me wrap text with some words', 60);
     h.callWrapSize('clear me wrap size text with words', 60, 2);
     h.callAppearance();
+    h.callEffect(h.helper);
+    h.callPose(h.helper);
     h.callBuild(h.player, { Name: 'Cloth' }, h.makeItems('Clear_', 6));
     const menuBefore = h.menu.getStats();
     const renderingBefore = h.rendering.getStats();
     expect(menuBefore.appearance.size).toBe(1);
+    expect(menuBefore.helperDerived.estimatedBytes).toBeGreaterThan(0);
     expect(renderingBefore.cacheSize).toBe(1);
     expect(h.warmup.getStats().selectionPending).toBeGreaterThan(0);
     expect(h.warmup.getStats().pending).toBe(0);
@@ -512,6 +573,10 @@ describe('v1.4 cache lifecycle - room cleanup, clearCache and disposal', () => {
     expect(menuAfter.appearance.estimatedBytes).toBe(0);
     expect(menuAfter.appearance.misses).toBe(menuBefore.appearance.misses);
     expect(menuAfter.hooks).toEqual(menuBefore.hooks);
+    expect(menuAfter.helperDerived).toEqual({
+      ...menuBefore.helperDerived,
+      estimatedBytes: 0,
+    });
     const renderingAfter = h.rendering.getStats();
     expect(renderingAfter.cacheSize).toBe(0);
     expect(renderingAfter.cacheBytes).toBe(0);
@@ -533,7 +598,10 @@ describe('v1.4 cache lifecycle - room cleanup, clearCache and disposal', () => {
     const h = createHarness();
     h.callFragment('dispose wrap text with enough words', 60);
     h.callAppearance();
+    h.callEffect(h.helper);
+    h.callPose(h.helper);
     h.callBuild(h.player, { Name: 'Cloth' }, h.makeItems('Dispose_', 5));
+    expect(h.menu.getStats().helperDerived.estimatedBytes).toBeGreaterThan(0);
     expect(h.idleQueue.size).toBe(1);
     const imagesBefore = h.image.cache.totalImages();
 
@@ -541,6 +609,7 @@ describe('v1.4 cache lifecycle - room cleanup, clearCache and disposal', () => {
     h.rendering.dispose();
     h.warmup.dispose();
     expect(h.idleQueue.size).toBe(0);
+    expect(h.menu.getStats().helperDerived.estimatedBytes).toBe(0);
     expect(h.caches.size()).toBe(0);
     expect(h.caches.getBytes()).toBe(0);
     const disposedSnap = h.caches.snapshot();
@@ -558,7 +627,7 @@ describe('v1.4 cache lifecycle - room cleanup, clearCache and disposal', () => {
 
     // Re-init with a fresh manager and contexts.
     const fresh = createHarness();
-    expect(fresh.caches.size()).toBe(5);
+    expect(fresh.caches.size()).toBe(6);
     fresh.callFragment('fresh text after re-init', 60);
     fresh.callAppearance();
     expect(fresh.caches.getBytes()).toBeGreaterThan(0);

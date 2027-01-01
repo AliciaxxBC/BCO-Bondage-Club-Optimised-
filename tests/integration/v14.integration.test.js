@@ -54,11 +54,11 @@ function clothGroup(win) {
 }
 
 describe('BCO v1.4 - startup, registry and cache-budget manager', () => {
-  it('starts 7/7 modules with 16 hooks, no production warm-up hook and a five-category cache snapshot', async () => {
+  it('starts 7/7 modules with 18 hooks, no production warm-up hook and a five-category cache snapshot', async () => {
     const sim = track(await bootSim());
     const { window: win } = sim;
     expect(win.BCO.version).toBe(BCO_VERSION);
-    expect(BCO_VERSION).toBe('1.6.1');
+    expect(BCO_VERSION).toBe('1.7.0');
 
     const diag = win.BCO.getDiagnostics();
     expect(diag.modules.map((m) => m.id)).toEqual([
@@ -72,9 +72,11 @@ describe('BCO v1.4 - startup, registry and cache-budget manager', () => {
     ]);
     expect(diag.modules.filter((m) => m.status !== 'active')).toEqual([]);
     expect(diag.modules.find((m) => m.id === 'warmup')).toBeUndefined();
-    expect(diag.hooks).toHaveLength(16);
+    expect(diag.hooks).toHaveLength(18);
     const byTarget = Object.fromEntries(diag.hooks.map((hook) => [hook.target, hook]));
     expect(byTarget.DialogInventoryBuild).toBeUndefined();
+    expect(byTarget.CharacterLoadEffect).toMatchObject({ module: 'menu-cache', priority: 0 });
+    expect(byTarget.PoseRefresh).toMatchObject({ module: 'menu-cache', priority: 0 });
 
     // One BCO registration, no direct patches, one startup line.
     expect(win.bcModSdk.getModsInfo().filter((mod) => mod.name === 'BCO')).toHaveLength(1);
@@ -85,7 +87,7 @@ describe('BCO v1.4 - startup, registry and cache-budget manager', () => {
     expect(buildInfo ? buildInfo.hookedByMods.includes('BCO') : false).toBe(false);
     const infoLines = sim.capture.info.filter((line) => line.includes('[BCO]'));
     expect(infoLines).toHaveLength(1);
-    expect(infoLines[0]).toContain('v1.6.1 active: 7/7 modules.');
+    expect(infoLines[0]).toContain('v1.7.0 active: 7/7 modules.');
 
     // Central cache manager snapshot shape and category budgets.
     expect(diag.caches).toBeTruthy();
@@ -136,6 +138,11 @@ describe('BCO v1.4 - startup, registry and cache-budget manager', () => {
       scope: 'room',
     });
     expect(cacheSnapshot(diag, 'menu-cache.replaceAppearance')).toMatchObject({
+      category: 'appearance',
+      priority: 3,
+      scope: 'session',
+    });
+    expect(cacheSnapshot(diag, 'menu-cache.helperDerived')).toMatchObject({
       category: 'appearance',
       priority: 3,
       scope: 'session',
@@ -204,6 +211,7 @@ describe('BCO v1.4 - larger bounded caches and byte accounting', () => {
     expect(stats.appearance.size).toBe(1);
     expect(stats.appearance.estimatedBytes).toBeGreaterThan(0);
     expect(stats.replaceAppearance.estimatedBytes).toBeGreaterThanOrEqual(0);
+    expect(stats.helperDerived.estimatedBytes).toBeGreaterThanOrEqual(0);
 
     const diag = win.BCO.getDiagnostics();
     const appearanceCache = cacheSnapshot(diag, 'menu-cache.appearance');

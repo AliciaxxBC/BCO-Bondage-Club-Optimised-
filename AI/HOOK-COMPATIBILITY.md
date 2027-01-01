@@ -19,7 +19,7 @@ compatibility specialist and linked from `AGENTS.md`. Verified game/addon facts 
   The SDK rebuilds this data after every hook/patch change and after `api.unload()`.
 - `api.unload()` removes all hooks of that mod. External hooks on other targets are unaffected.
 
-## 2. BCO hook ownership table (16 hooks, 7 modules in production)
+## 2. BCO hook ownership table (18 hooks, 7 modules in production)
 
 | # | Module | Target | Priority | Can skip `next`? | Notes |
 | --- | --- | --- | ---: | --- | --- |
@@ -39,12 +39,14 @@ compatibility specialist and linked from `AGENTS.md`. Verified game/addon facts 
 | 14 | `menu-cache` | `AssetGetAllAppearanceForCharacter` | 0 | **Yes** (cache hit) | Fresh Map/arrays returned; delegates when an external hook/patch exists. |
 | 15 | `menu-cache` | `DialogInventorySort` | 0 | **Yes** (fast sort) | Same order; same `undefined` return; delegates on external hooks. |
 | 16 | `menu-cache` | `InventoryReplaceAppearance` | 0 | **Yes** (helper fast path) | Narrow `InventoryAllow` helper snapshot; delegates otherwise. |
+| 17 | `menu-cache` | `CharacterLoadEffect` | 0 | **Yes** (helper cache hit) | Only `InventoryAllow` helper; full appearance/effect/attribute input snapshot; fresh outputs; delegates for other characters or mismatches. |
+| 18 | `menu-cache` | `PoseRefresh` | 0 | **Yes** (helper cache hit) | Only `InventoryAllow` helper; validates pose inputs, `PoseRecord`, `PoseFemale3DCG` and fallback dependencies; delegates for other characters, invalid pose input or truthy `BodyHands`. |
 
 `DialogInventoryBuild` is **not hooked** in production since v1.5.1. `ChatRoomChatInputChangeHandler`
 is **not hooked** since v1.6.1; R135 runs its synchronous handler directly, so there is no BCO
 input hook to defer or gate. The optional, disabled `warmup` source and its policy entry remain
 in the repository for future experiments only; importing it would add one module and hook.
-Production has 7 modules / 16 hooks.
+Production has 7 modules / 18 hooks; eight hooks have gated skip fast paths (the six earlier paths plus `CharacterLoadEffect` and `PoseRefresh`).
 
 Production hooks use the light hook adapter (`lightHooks: true`). Each audited callback catches
 and isolates its own BCO work errors, preserves `this`/arguments/return values, calls
@@ -111,12 +113,13 @@ with a synthetic player and no addons.
 - Unit: `tests/compat/addon-compat.test.js` covers the real SDK metadata, before/after BCO
   hooks, priority positions, external patches, removal/unload, lazy refresh throttling,
   malformed/missing metadata, snapshots and dispose.
-- Integration simulation: `tests/integration/v15-addon-compat.test.js` covers delegated fast
-  paths with internal/external hooks, external hook errors, late addons, dispose and no-addon
+- Integration simulation: `tests/integration/v15-addon-compat.test.js` covers delegated   fast paths with internal/external hooks, external hook errors, late addons, dispose and no-addon
   fast paths. It also verifies that production does not register the optional `warmup` module,
-  a `DialogInventoryBuild` hook or a `ChatRoomChatInputChangeHandler` hook. The v1.6.1 live
-  harness has a simulated Mod SDK addon mode (`BCO_V161_ADDON=1`) that installs external hooks
-  on fast-path targets and checks equality/delegation (headless simulation, not a real addon).
+  a `DialogInventoryBuild` hook or a `ChatRoomChatInputChangeHandler` hook. `tests/integration/v17.integration.test.js`
+  covers external hooks on `CharacterLoadEffect` and `PoseRefresh`: each disables only that
+  target's helper fast path while the other target still hits, and base errors propagate. The
+  v1.6.1 live harness has a simulated Mod SDK addon mode (`BCO_V161_ADDON=1`) for the earlier
+  fast-path targets (headless simulation, not a real addon).
 - **Remaining risk:** a hook added by another mod is seen only after the next lazy refresh
   (at most `ADDON_COMPAT_REFRESH_MS` = 2000 ms). An addon that registers a hook and calls the
   target in that short window could have its hook skipped once. BCO does not scan on every

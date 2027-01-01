@@ -103,10 +103,12 @@ describe('BCO v1.2 - hook registry and startup', () => {
       'AssetGetAllAppearanceForCharacter',
       'DialogInventorySort',
       'InventoryReplaceAppearance',
+      'CharacterLoadEffect',
+      'PoseRefresh',
     ];
     const hooks = Array.isArray(diag.hooks) ? diag.hooks : [];
     const targets = hooks.map((h) => h.target);
-    expect(hooks).toHaveLength(16);
+    expect(hooks).toHaveLength(18);
     expect(new Set(targets).size).toBe(targets.length);
     for (const target of requiredTargets) expect(targets).toContain(target);
     expect(targets).not.toContain('ChatRoomSendChat');
@@ -132,6 +134,10 @@ describe('BCO v1.2 - hook registry and startup', () => {
     expect(byTarget.DialogInventorySort.priority).toBe(0);
     expect(byTarget.InventoryReplaceAppearance.module).toBe('menu-cache');
     expect(byTarget.InventoryReplaceAppearance.priority).toBe(0);
+    expect(byTarget.CharacterLoadEffect.module).toBe('menu-cache');
+    expect(byTarget.CharacterLoadEffect.priority).toBe(0);
+    expect(byTarget.PoseRefresh.module).toBe('menu-cache');
+    expect(byTarget.PoseRefresh.priority).toBe(0);
 
     const patching = win.bcModSdk.getPatchingInfo();
     for (const info of patching.values()) expect(info.patchedByMods).toEqual([]);
